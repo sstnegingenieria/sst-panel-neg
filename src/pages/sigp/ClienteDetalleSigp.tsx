@@ -17,6 +17,7 @@ import { toast } from '../../components/shared/Toast'
 import { useAuth } from '../../contexts/AuthContext'
 import { puedeGestionarClientesUI, puedeGestionarLpusUI } from '../../types/sigp/permisos'
 import type { Cliente } from '../../types/sigp/cliente'
+import { tipoIdentificacionDe, TIPO_IDENTIFICACION_CLIENTE_CORTA } from '../../types/sigp/cliente'
 
 type Pestana = 'info' | 'lpu'
 
@@ -109,12 +110,12 @@ export default function ClienteDetalleSigp() {
           <h1 className="text-2xl font-bold text-gray-800">{c.nombre}</h1>
           <p className="text-sm text-gray-500 mt-0.5">
             {c.identificacion_pendiente ? (
-              <span title="La entidad aún no tiene NIT asignado por la DIAN. Cuando llegue: ✎ Editar → desmarcar «Identificación en trámite» → registrar el NIT — la marca se quita sola."
+              <span title="La entidad aún no tiene identificación asignada. Cuando llegue: ✎ Editar → desmarcar «Identificación en trámite» → registrarla — la marca se quita sola."
                 className="inline-flex px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 cursor-help">
                 Identificación en trámite
               </span>
             ) : (
-              <>NIT {c.nit}</>
+              <>{TIPO_IDENTIFICACION_CLIENTE_CORTA[tipoIdentificacionDe(c)]} {c.nit}</>
             )}
             <span className={`ml-2 inline-flex px-2 py-0.5 rounded-full text-xs font-semibold ${
               c.estado === 'activo' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-500'

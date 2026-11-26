@@ -5,8 +5,11 @@ import Modal from '../../shared/Modal'
 import TextField from '../../shared/TextField'
 import SelectField from '../../shared/SelectField'
 import { useFirestore } from '../../../hooks/useFirestore'
-import type { Cliente, Contacto, CondicionesComerciales } from '../../../types/sigp/cliente'
-import { validarDvNit, clientePorNit, nitSoloDigitos } from '../../../types/sigp/cliente'
+import type { Cliente, Contacto, CondicionesComerciales, TipoIdentificacionCliente } from '../../../types/sigp/cliente'
+import {
+  clientePorIdentificacion, nitSoloDigitos, validarIdentificacionCliente,
+  TIPOS_IDENTIFICACION_CLIENTE, TIPO_IDENTIFICACION_CLIENTE_LABEL,
+} from '../../../types/sigp/cliente'
 
 /** Datos que el formulario entrega al guardar (sin id ni sellos de fecha). */
 export interface ClienteFormData {
@@ -16,6 +19,7 @@ export interface ClienteFormData {
    *  va vacío y el doc lleva la marca. Convertir SIEMPRE con
    *  `payloadCliente()` — la resolución elimina el campo, no lo pone en false. */
   identificacion_pendiente: boolean
+  tipo_identificacion: TipoIdentificacionCliente
   estado: 'activo' | 'inactivo'
   usa_preventivos: boolean
   /** C1.1: vocabulario controlado de contratos (alcance de LPUs). */
@@ -50,7 +54,6 @@ interface ClientesFormProps {
   initial?: Cliente | null
 }
 
-const NIT_RE = /^\d{3}\.\d{3}\.\d{3}-\d$/
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 // ── Estado interno (todo string para inputs controlados) ──────────────────────
@@ -65,6 +68,7 @@ interface FormState {
   nombre: string
   nit: string
   identificacionPendiente: boolean
+  tipoIdent: TipoIdentificacionCliente
   estado: 'activo' | 'inactivo'
   usaPreventivos: boolean
   contratos: string[]
@@ -79,7 +83,7 @@ const EMPTY_CONTACTO: ContactoRow = { nombre: '', cargo: '', email: '', telefono
 function toFormState(c: Cliente | null | undefined): FormState {
   if (!c) {
     return {
-      nombre: '', nit: '', identificacionPendiente: false, estado: 'activo', usaPreventivos: false,
+      nombre: '', nit: '', identificacionPendiente: false, tipoIdent: 'nit', estado: 'activo', usaPreventivos: false,
       contratos: [], contratoNuevo: '',
       contactos: [{ ...EMPTY_CONTACTO }],
       esquema: 'iva_pleno',
@@ -91,6 +95,7 @@ function toFormState(c: Cliente | null | undefined): FormState {
     nombre: c.nombre,
     nit: c.nit,
     identificacionPendiente: c.identificacion_pendiente === true,
+    tipoIdent: c.tipo_identificacion ?? 'nit', // migración perezosa: ausente = NIT
     estado: c.estado,
     usaPreventivos: c.usa_preventivos ?? false,
     contratos: c.contratos ?? [],
@@ -136,9 +141,11 @@ function toFormData(s: FormState): ClienteFormData {
 
   return {
     nombre: s.nombre.trim(),
-    // En trámite ⇒ nit VACÍO y marcado — jamás un número de relleno.
+    // En trámite ⇒ nit VACÍO y marcado — jamás un número de relleno. El
+    // TIPO se guarda igual (la marca dice "aún sin número", no "sin tipo").
     nit: s.identificacionPendiente ? '' : s.nit.trim(),
     identificacion_pendiente: s.identificacionPendiente,
+    tipo_identificacion: s.tipoIdent,
     estado: s.estado,
     usa_preventivos: s.usaPreventivos,
     contratos: s.contratos,
@@ -184,14 +191,16 @@ export default function ClientesForm({ isOpen, onClose, onSave, initial }: Clien
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen])
 
-  // En EDICIÓN con el NIT intacto no se chequea (IHS/Vertis comparten NIT
-  // legítimamente — misma entidad); solo si el NIT se está cambiando.
+  // En EDICIÓN con la identificación intacta no se chequea (IHS/Vertis
+  // comparten NIT legítimamente — misma entidad); solo si se está cambiando.
+  // El chequeo compara SOLO dígitos sin importar el tipo: una cédula repetida
+  // es tan duplicado como un NIT repetido.
   const duplicado = useMemo(() => {
-    if (form.identificacionPendiente) return null   // sin NIT no hay con qué comparar
-    const nitOriginal = initial ? nitSoloDigitos(initial.nit) : null
-    if (nitOriginal && nitSoloDigitos(form.nit) === nitOriginal) return null
-    return clientePorNit(form.nit, existentes, initial?.id)
-  }, [form.nit, form.identificacionPendiente, existentes, initial])
+    if (form.identificacionPendiente) return null   // sin número no hay con qué comparar
+    const identOriginal = initial ? nitSoloDigitos(initial.nit) : null
+    if (identOriginal && nitSoloDigitos(form.nit) === identOriginal) return null
+    return clientePorIdentificacion(form.nit, form.tipoIdent, existentes, initial?.id)
+  }, [form.nit, form.tipoIdent, form.identificacionPendiente, existentes, initial])
 
   const set = <K extends keyof FormState>(key: K, val: FormState[K]) => {
     setForm(f => ({ ...f, [key]: val }))
@@ -220,20 +229,20 @@ export default function ClientesForm({ isOpen, onClose, onSave, initial }: Clien
     const e: Errors = {}
     if (!form.nombre.trim() || form.nombre.trim().length < 3)
       e.nombre = 'Mínimo 3 caracteres'
-    // Identificación EN TRÁMITE: el cliente existe sin NIT (marcado) — se
-    // omiten TODAS las validaciones del NIT; vuelven al desmarcar.
-    if (form.identificacionPendiente) { /* sin chequeos de NIT */ }
-    else if (!form.nit.trim()) e.nit = 'El NIT es requerido'
-    else if (!NIT_RE.test(form.nit.trim())) e.nit = 'Formato: 123.456.789-6'
+    // Identificación EN TRÁMITE (01-dic): el cliente existe sin número — se
+    // omiten TODAS las validaciones (ni DV, ni cédula, ni duplicado),
+    // cualquiera que sea el tipo; vuelven al desmarcar.
+    if (form.identificacionPendiente) { /* sin chequeos de identificación */ }
     else {
-      // 04-nov (caso IHS/Vertis): el dígito de verificación DIAN se valida
-      // al guardar — un DV errado no entra. (Un relleno DV-válido sí pasa:
-      // el DV atrapa typos, no inventos.)
-      const dv = validarDvNit(form.nit.trim())
-      if (!dv.ok) e.nit = `El dígito de verificación no corresponde${dv.dv !== null ? ` — para esa base el DV es ${dv.dv}` : ''}`
-      // NIT único: si ya existe, NO se crea otro (el aviso bajo el campo
-      // dice cuál es y ofrece abrirlo).
-      else if (duplicado) e.nit = `Ya existe un cliente con este NIT: ${duplicado.nombre}`
+      // 26-nov: la validación depende del TIPO — el DV DIAN solo aplica a NIT
+      // (04-nov, caso IHS/Vertis: un DV errado no entra; un relleno DV-válido
+      // sí pasa — el DV atrapa typos, no inventos). Cédula: reglas del
+      // normalizador de nómina (6–12 dígitos, sin letras).
+      const ident = validarIdentificacionCliente(form.tipoIdent, form.nit)
+      if (!ident.ok) e.nit = ident.error
+      // Identificación única: si ya existe, NO se crea otro (el aviso bajo el
+      // campo dice cuál es y ofrece abrirlo).
+      else if (duplicado) e.nit = `Ya existe un cliente con esta identificación: ${duplicado.nombre}`
     }
 
     const contactErrs = form.contactos.map(c => {
@@ -288,16 +297,34 @@ export default function ClientesForm({ isOpen, onClose, onSave, initial }: Clien
           required
         />
 
-        <TextField
-          label="NIT"
-          value={form.identificacionPendiente ? '' : form.nit}
-          onChange={v => set('nit', v)}
-          error={errors.nit}
-          placeholder={form.identificacionPendiente ? 'En trámite ante la DIAN' : '900.123.456-8'}
-          hint={form.identificacionPendiente ? undefined : 'Formato: 900.123.456-8'}
-          required={!form.identificacionPendiente}
-          disabled={form.identificacionPendiente}
-        />
+        <div className="grid grid-cols-1 sm:grid-cols-[14rem_1fr] gap-3">
+          <SelectField
+            label="Tipo de identificación"
+            value={form.tipoIdent}
+            onChange={v => set('tipoIdent', v as TipoIdentificacionCliente)}
+            options={TIPOS_IDENTIFICACION_CLIENTE.map(t => ({
+              value: t, label: TIPO_IDENTIFICACION_CLIENTE_LABEL[t],
+            }))}
+          />
+          {/* Con la marca activa el número va vacío, deshabilitado y SIN
+              validaciones, cualquiera que sea el tipo (01-dic). */}
+          <TextField
+            label={TIPO_IDENTIFICACION_CLIENTE_LABEL[form.tipoIdent]}
+            value={form.identificacionPendiente ? '' : form.nit}
+            onChange={v => set('nit', v)}
+            error={errors.nit}
+            placeholder={form.identificacionPendiente
+              ? 'En trámite'
+              : form.tipoIdent === 'nit' ? '900.123.456-8' : '1.234.567.890'}
+            hint={form.identificacionPendiente
+              ? undefined
+              : form.tipoIdent === 'nit'
+                ? 'Formato: 900.123.456-8'
+                : 'Solo dígitos (6 a 12); puntos y espacios opcionales'}
+            required={!form.identificacionPendiente}
+            disabled={form.identificacionPendiente}
+          />
+        </div>
 
         {/* Identificación en trámite — patrón pendiente_rut de proveedores:
             el cliente existe SIN NIT, marcado; la marca se quita sola al
@@ -312,9 +339,9 @@ export default function ClientesForm({ isOpen, onClose, onSave, initial }: Clien
           <span>
             Identificación en trámite
             <span className="block text-xs text-gray-500">
-              La entidad aún no tiene NIT asignado (p. ej. una copropiedad recién
-              constituida). Se registra sin NIT y queda marcada como pendiente —
-              visible en la bandeja y en la ficha.
+              La entidad aún no tiene el número asignado (p. ej. una copropiedad
+              recién constituida con el NIT en trámite). Se registra sin número y
+              queda marcada como pendiente — visible en la bandeja y en la ficha.
             </span>
           </span>
         </label>
@@ -322,15 +349,15 @@ export default function ClientesForm({ isOpen, onClose, onSave, initial }: Clien
         {form.identificacionPendiente && (
           <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 -mt-2">
             {initial?.identificacion_pendiente
-              ? 'Cuando la DIAN asigne el NIT: desmarcá la casilla, registralo acá y guardá — la marca se quita sola.'
-              : 'Se puede cotizar con la identificación en trámite. Cuando la DIAN asigne el NIT, editá el cliente y registralo — la marca se quita sola.'}
+              ? 'Cuando asignen el número (NIT o cédula): desmarcá la casilla, registralo acá y guardá — la marca se quita sola.'
+              : 'Se puede cotizar con la identificación en trámite. Cuando asignen el número, editá el cliente y registralo — la marca se quita sola.'}
           </div>
         )}
 
         {duplicado && (
           <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 space-y-1 -mt-2">
             <p>
-              ⚠ Este NIT ya está registrado: <strong>{duplicado.nombre}</strong>
+              ⚠ Esta identificación ya está registrada: <strong>{duplicado.nombre}</strong>
               {duplicado.estado === 'inactivo' && <span className="font-medium"> (inactivo)</span>}.
             </p>
             <p className="text-xs text-amber-800">
