@@ -8,7 +8,7 @@ import { doc, getDoc } from 'firebase/firestore'
 import { db } from '../../firebase/config'
 import LpusTable from '../../components/sigp/lpus/LpusTable'
 import ImportarLpuWizard from '../../components/sigp/lpus/ImportarLpuWizard'
-import ClientesForm, { ClienteFormData } from '../../components/sigp/clientes/ClientesForm'
+import ClientesForm, { ClienteFormData, payloadCliente } from '../../components/sigp/clientes/ClientesForm'
 import SedesSolicitantesConfig from '../../components/sigp/actividades/SedesSolicitantesConfig'
 import { useModal } from '../../hooks/useModal'
 import { useLpus } from '../../hooks/sigp/useLpus'
@@ -68,7 +68,9 @@ export default function ClienteDetalleSigp() {
   const handleSave = async (data: ClienteFormData) => {
     if (!cliente) return
     try {
-      await update('clientes', cliente.id, data)
+      // payloadCliente: resuelve la marca nit_en_tramite (deleteField al
+      // registrar el NIT real — jamás false).
+      await update('clientes', cliente.id, payloadCliente(data, cliente))
       toast('Cliente actualizado')
       await load()
     } catch {
@@ -106,7 +108,14 @@ export default function ClienteDetalleSigp() {
         <div>
           <h1 className="text-2xl font-bold text-gray-800">{c.nombre}</h1>
           <p className="text-sm text-gray-500 mt-0.5">
-            NIT {c.nit}
+            {c.nit_en_tramite ? (
+              <span title="La entidad aún no tiene NIT asignado por la DIAN. Cuando llegue: ✎ Editar → desmarcar «Identificación en trámite» → registrar el NIT — la marca se quita sola."
+                className="inline-flex px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 cursor-help">
+                NIT en trámite
+              </span>
+            ) : (
+              <>NIT {c.nit}</>
+            )}
             <span className={`ml-2 inline-flex px-2 py-0.5 rounded-full text-xs font-semibold ${
               c.estado === 'activo' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-500'
             }`}>

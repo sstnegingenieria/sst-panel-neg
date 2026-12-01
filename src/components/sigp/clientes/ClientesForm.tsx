@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { Link } from 'react-router-dom'
+import { deleteField } from 'firebase/firestore'
 import Modal from '../../shared/Modal'
 import TextField from '../../shared/TextField'
 import SelectField from '../../shared/SelectField'
@@ -11,12 +12,35 @@ import { validarDvNit, clientePorNit, nitSoloDigitos } from '../../../types/sigp
 export interface ClienteFormData {
   nombre: string
   nit: string
+  /** Identificación en trámite (ver `Cliente.nit_en_tramite`): true ⇒ `nit`
+   *  va vacío y el doc lleva la marca. Convertir SIEMPRE con
+   *  `payloadCliente()` — la resolución elimina el campo, no lo pone en false. */
+  nit_en_tramite: boolean
   estado: 'activo' | 'inactivo'
   usa_preventivos: boolean
   /** C1.1: vocabulario controlado de contratos (alcance de LPUs). */
   contratos: string[]
   contactos: Contacto[]
   condiciones_comerciales: CondicionesComerciales
+}
+
+/**
+ * Payload de guardado con la semántica de la MARCA TRANSITORIA
+ * `nit_en_tramite` (patrón `pendiente_rut` de proveedores):
+ *  - marcada → `nit_en_tramite: true` (y `nit` va '');
+ *  - RESUELTA (el cliente la tenía y ahora se guarda con NIT) →
+ *    `deleteField()` — la marca SE ELIMINA, jamás queda en false;
+ *  - nunca la tuvo → el campo ni aparece.
+ * Lo usan los dos guardados (bandeja y ficha) para no duplicar la regla.
+ */
+export function payloadCliente(
+  data: ClienteFormData,
+  previo?: Pick<Cliente, 'nit_en_tramite'> | null,
+): Record<string, unknown> {
+  const { nit_en_tramite, ...resto } = data
+  if (nit_en_tramite) return { ...resto, nit_en_tramite: true }
+  if (previo?.nit_en_tramite) return { ...resto, nit_en_tramite: deleteField() }
+  return resto
 }
 
 interface ClientesFormProps {
@@ -40,6 +64,7 @@ interface ContactoRow {
 interface FormState {
   nombre: string
   nit: string
+  nitEnTramite: boolean
   estado: 'activo' | 'inactivo'
   usaPreventivos: boolean
   contratos: string[]
@@ -54,7 +79,7 @@ const EMPTY_CONTACTO: ContactoRow = { nombre: '', cargo: '', email: '', telefono
 function toFormState(c: Cliente | null | undefined): FormState {
   if (!c) {
     return {
-      nombre: '', nit: '', estado: 'activo', usaPreventivos: false,
+      nombre: '', nit: '', nitEnTramite: false, estado: 'activo', usaPreventivos: false,
       contratos: [], contratoNuevo: '',
       contactos: [{ ...EMPTY_CONTACTO }],
       esquema: 'iva_pleno',
@@ -65,6 +90,7 @@ function toFormState(c: Cliente | null | undefined): FormState {
   return {
     nombre: c.nombre,
     nit: c.nit,
+    nitEnTramite: c.nit_en_tramite === true,
     estado: c.estado,
     usaPreventivos: c.usa_preventivos ?? false,
     contratos: c.contratos ?? [],
@@ -110,7 +136,9 @@ function toFormData(s: FormState): ClienteFormData {
 
   return {
     nombre: s.nombre.trim(),
-    nit: s.nit.trim(),
+    // En trámite ⇒ nit VACÍO y marcado — jamás un número de relleno.
+    nit: s.nitEnTramite ? '' : s.nit.trim(),
+    nit_en_tramite: s.nitEnTramite,
     estado: s.estado,
     usa_preventivos: s.usaPreventivos,
     contratos: s.contratos,
@@ -159,10 +187,11 @@ export default function ClientesForm({ isOpen, onClose, onSave, initial }: Clien
   // En EDICIÓN con el NIT intacto no se chequea (IHS/Vertis comparten NIT
   // legítimamente — misma entidad); solo si el NIT se está cambiando.
   const duplicado = useMemo(() => {
+    if (form.nitEnTramite) return null   // sin NIT no hay con qué comparar
     const nitOriginal = initial ? nitSoloDigitos(initial.nit) : null
     if (nitOriginal && nitSoloDigitos(form.nit) === nitOriginal) return null
     return clientePorNit(form.nit, existentes, initial?.id)
-  }, [form.nit, existentes, initial])
+  }, [form.nit, form.nitEnTramite, existentes, initial])
 
   const set = <K extends keyof FormState>(key: K, val: FormState[K]) => {
     setForm(f => ({ ...f, [key]: val }))
@@ -191,7 +220,10 @@ export default function ClientesForm({ isOpen, onClose, onSave, initial }: Clien
     const e: Errors = {}
     if (!form.nombre.trim() || form.nombre.trim().length < 3)
       e.nombre = 'Mínimo 3 caracteres'
-    if (!form.nit.trim()) e.nit = 'El NIT es requerido'
+    // Identificación EN TRÁMITE: el cliente existe sin NIT (marcado) — se
+    // omiten TODAS las validaciones del NIT; vuelven al desmarcar.
+    if (form.nitEnTramite) { /* sin chequeos de NIT */ }
+    else if (!form.nit.trim()) e.nit = 'El NIT es requerido'
     else if (!NIT_RE.test(form.nit.trim())) e.nit = 'Formato: 123.456.789-6'
     else {
       // 04-nov (caso IHS/Vertis): el dígito de verificación DIAN se valida
@@ -258,13 +290,42 @@ export default function ClientesForm({ isOpen, onClose, onSave, initial }: Clien
 
         <TextField
           label="NIT"
-          value={form.nit}
+          value={form.nitEnTramite ? '' : form.nit}
           onChange={v => set('nit', v)}
           error={errors.nit}
-          placeholder="900.123.456-8"
-          hint="Formato: 900.123.456-8"
-          required
+          placeholder={form.nitEnTramite ? 'En trámite ante la DIAN' : '900.123.456-8'}
+          hint={form.nitEnTramite ? undefined : 'Formato: 900.123.456-8'}
+          required={!form.nitEnTramite}
+          disabled={form.nitEnTramite}
         />
+
+        {/* Identificación en trámite — patrón pendiente_rut de proveedores:
+            el cliente existe SIN NIT, marcado; la marca se quita sola al
+            registrar el NIT real desde este mismo formulario. */}
+        <label className="flex items-start gap-2 text-sm text-gray-700 -mt-2">
+          <input
+            type="checkbox"
+            checked={form.nitEnTramite}
+            onChange={e => set('nitEnTramite', e.target.checked)}
+            className="w-4 h-4 mt-0.5 accent-brand-700"
+          />
+          <span>
+            Identificación en trámite
+            <span className="block text-xs text-gray-500">
+              La entidad aún no tiene NIT asignado (p. ej. una copropiedad recién
+              constituida). Se registra sin NIT y queda marcada como pendiente —
+              visible en la bandeja y en la ficha.
+            </span>
+          </span>
+        </label>
+
+        {form.nitEnTramite && (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 -mt-2">
+            {initial?.nit_en_tramite
+              ? 'Cuando la DIAN asigne el NIT: desmarcá la casilla, registralo acá y guardá — la marca se quita sola.'
+              : 'Se puede cotizar con la identificación en trámite. Cuando la DIAN asigne el NIT, editá el cliente y registralo — la marca se quita sola.'}
+          </div>
+        )}
 
         {duplicado && (
           <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 space-y-1 -mt-2">

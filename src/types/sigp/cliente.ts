@@ -35,6 +35,16 @@ export interface Cliente {
   id: string                 // id del doc Firestore (no se almacena dentro)
   nombre: string
   nit: string
+  /** Identificación EN TRÁMITE (30-nov-2026, caso copropiedad con personería
+   *  jurídica y NIT aún sin asignar por la DIAN): el cliente existe con
+   *  `nit: ''` y esta marca — jamás un número de relleno. La marca es
+   *  TRANSITORIA (patrón `pendiente_rut` de proveedores): al registrar el
+   *  NIT real desde Editar, SE ELIMINA del doc (deleteField), nunca queda en
+   *  false — un false no distingue "resuelto" de "nunca se revisó".
+   *  Presencia = pendiente; ausencia = resuelto o no aplica. El bloqueo de
+   *  facturación con NIT pendiente es del bloque completo (no implementado
+   *  aquí): cotizar con esta marca está permitido a propósito. */
+  nit_en_tramite?: true
   contactos: Contacto[]
   estado: 'activo' | 'inactivo'   // soft-delete, coherente con contratistas SST
   // `usa_tipo_inversion` (Bloque 2, PR #34) se RETIRÓ en la tanda 5 · #3:
