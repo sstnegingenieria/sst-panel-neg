@@ -288,7 +288,7 @@ export default function LiquidacionModal({ proyecto, verificacion, onClose, onDo
           <div className="flex gap-2">
             <input value={retConcepto} onChange={e => setRetConcepto(e.target.value)} placeholder="Concepto"
               className="flex-1 px-2 py-1.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-300" />
-            <InputExpresion valor={retValor} onValor={setRetValor}
+            <InputExpresion valor={retValor} onValor={setRetValor} enPesos
               className="w-32 px-2 py-1.5 border border-gray-300 rounded-lg text-sm font-mono text-right focus:outline-none focus:ring-2 focus:ring-brand-300" />
             <button onClick={agregarRetencion} disabled={!retConcepto.trim() || !retValor || retValor <= 0}
               className="text-xs px-3 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50 disabled:opacity-40">＋</button>

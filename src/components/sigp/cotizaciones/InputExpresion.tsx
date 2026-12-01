@@ -1,9 +1,15 @@
 import { useState, useEffect } from 'react'
-import { evaluarExpresion, numeroATexto } from '../../../utils/sigp/expresion'
+import { evaluarExpresion, numeroATexto, redondearAPeso } from '../../../utils/sigp/expresion'
 
 interface InputExpresionProps {
   valor: number | undefined
   onValor: (n: number) => void
+  /** Campo MONETARIO (01-dic-2026): el resultado se redondea a PESO ENTERO
+   *  (half-up) al confirmar — el campo muestra el valor ya redondeado antes
+   *  de que el formulario guarde, y `onValor` recibe el entero. `onVivo`
+   *  también emite redondeado para que el preview coincida con lo que se
+   *  guardará. Las cantidades/porcentajes/días NO llevan esta prop. */
+  enPesos?: boolean
   /** Si se define, confirmar el campo VACÍO limpia el valor (en vez de
    *  restaurar el anterior) — p. ej. quitar el costo interno de un ítem. */
   onVacio?: () => void
@@ -30,7 +36,7 @@ interface InputExpresionProps {
  * En reposo muestra el valor con precisión completa (coma decimal, sin miles)
  * para que confirmar sin editar jamás recorte el dato.
  */
-export default function InputExpresion({ valor, onValor, onVacio, onVivo, autoFocus, className = '', placeholder, titulo }: InputExpresionProps) {
+export default function InputExpresion({ valor, onValor, onVacio, onVivo, autoFocus, className = '', placeholder, titulo, enPesos }: InputExpresionProps) {
   const [texto, setTexto] = useState(() => numeroATexto(valor))
   const [editando, setEditando] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -55,8 +61,9 @@ export default function InputExpresion({ valor, onValor, onVacio, onVivo, autoFo
     }
     setError(null)
     setEditando(false)
-    setTexto(numeroATexto(r.valor))
-    onValor(r.valor)
+    const v = enPesos ? redondearAPeso(r.valor) : r.valor
+    setTexto(numeroATexto(v))
+    onValor(v)
   }
 
   return (
@@ -72,7 +79,7 @@ export default function InputExpresion({ valor, onValor, onVacio, onVivo, autoFo
         if (error) setError(null)
         if (onVivo) {
           const r = evaluarExpresion(e.target.value)
-          onVivo(r !== null && !('error' in r) ? r.valor : null)
+          onVivo(r !== null && !('error' in r) ? (enPesos ? redondearAPeso(r.valor) : r.valor) : null)
         }
       }}
       onBlur={confirmar}

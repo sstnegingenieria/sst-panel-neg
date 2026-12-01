@@ -14,6 +14,7 @@ import { ref, uploadBytes, getDownloadURL } from 'firebase/storage'
 import { db, storage } from '../../firebase/config'
 import { useAuth } from '../../contexts/AuthContext'
 import { toast } from '../../components/shared/Toast'
+import { importarModulo, ErrorVersionNueva } from '../../utils/cargaPerezosa'
 import Modal from '../../components/shared/Modal'
 import InputExpresion from '../../components/sigp/cotizaciones/InputExpresion'
 import { fmtMoney } from '../../utils/sigp/formato'
@@ -145,7 +146,7 @@ export default function FacturacionPagos() {
     if (!liq) return
     setAplicando(true)
     try {
-      const { cargarAssetsPdf, generarPdfLiquidacion } = await import('../../utils/sigp/liquidacionPdf')
+      const { cargarAssetsPdf, generarPdfLiquidacion } = await importarModulo(() => import('../../utils/sigp/liquidacionPdf'))
       const pdf = await generarPdfLiquidacion({
         proyectoConsecutivo: p.consecutivo,
         contratistaNombre: p.asignacion?.contratista_nombre ?? '—',
@@ -177,6 +178,7 @@ export default function FacturacionPagos() {
       a.click()
       setTimeout(() => URL.revokeObjectURL(url), 30_000)
     } catch (e) {
+      if (e instanceof ErrorVersionNueva) return   // el aviso accionable ya salió
       console.error('Error generando la liquidación:', e)
       toast('No se pudo generar el documento', 'error')
     } finally { setAplicando(false) }
@@ -1032,7 +1034,7 @@ export default function FacturacionPagos() {
           )}
           <label className="block text-xs text-gray-500">
             Valor facturado <span className="text-red-500">*</span>
-            <InputExpresion valor={valor} onValor={setValor}
+            <InputExpresion valor={valor} onValor={setValor} enPesos
               className="mt-1 w-full text-sm px-3 py-2 border border-gray-300 rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
           </label>
           {/* Parcial (07-nov): la cuenta del proyecto SIEMPRE a la vista —
@@ -1176,7 +1178,7 @@ export default function FacturacionPagos() {
           </div>
           <label className="block text-xs text-gray-500">
             Valor recibido <span className="text-red-500">*</span>
-            <InputExpresion valor={pagoValor} onValor={setPagoValor}
+            <InputExpresion valor={pagoValor} onValor={setPagoValor} enPesos
               className="mt-1 w-full text-sm px-3 py-2 border border-gray-300 rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
           </label>
           {pagoValor !== undefined && pagoTarget && totalFacturadoDe(pagoTarget) > 0 && pagoValor !== totalFacturadoDe(pagoTarget) && (
