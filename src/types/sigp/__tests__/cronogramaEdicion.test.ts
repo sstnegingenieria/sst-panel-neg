@@ -4,7 +4,7 @@
 // como el modelo del SENA.
 import { describe, it, expect } from 'vitest'
 import {
-  pintarBarra, moverHito, programarFaseEnCadena, moverFase, volverTextoLibre,
+  pintarBarra, consumarPintado, moverHito, programarFaseEnCadena, moverFase, volverTextoLibre,
   toggleEnVentana, quitarFila, moverFila, moverFaseOrden, clavesSinReferenciar,
   esDiaProgramable,
 } from '../cronogramaEdicion'
@@ -24,6 +24,32 @@ const fase = (id: string, filas: FaseCronograma['filas']): FaseCronograma =>
 
 const actsDe = (fases: FaseCronograma[], faseId: string) =>
   fases.find(f => f.id === faseId)!.filas.filter((f): f is ActividadCronograma => f.tipo === 'actividad')
+
+describe('consumarPintado — la barra se edita solo con arrastre deliberado (quitar el clic destructivo, 01-dic-2026)', () => {
+  it('un clic sin movimiento NO cambia la duración (mismas fases, misma referencia — ni dirty)', () => {
+    const fases = [fase('f1', [act({ id: 'a1', dia_inicio: 5, dia_fin: 12 })])]
+    const r = consumarPintado(fases, { actividadId: 'a1', ancla: 7, hasta: 7, movio: false }, PLAZO)
+    expect(r).toBe(fases)   // misma referencia: el caller puede saltarse el dirty
+    expect(actsDe(r, 'f1')[0]).toMatchObject({ dia_inicio: 5, dia_fin: 12 })
+  })
+  it('el doble clic son dos no-op — tampoco toca la barra', () => {
+    const fases = [fase('f1', [act({ id: 'a1', dia_inicio: 5, dia_fin: 12 })])]
+    const unClic = consumarPintado(fases, { actividadId: 'a1', ancla: 9, hasta: 9, movio: false }, PLAZO)
+    const dosClics = consumarPintado(unClic, { actividadId: 'a1', ancla: 9, hasta: 9, movio: false }, PLAZO)
+    expect(dosClics).toBe(fases)
+    expect(actsDe(dosClics, 'f1')[0]).toMatchObject({ dia_inicio: 5, dia_fin: 12 })
+  })
+  it('con movimiento pinta igual que pintarBarra (down+move es el único gesto que edita)', () => {
+    const fases = [fase('f1', [act({ id: 'a1', dia_inicio: 5, dia_fin: 12 })])]
+    const r = consumarPintado(fases, { actividadId: 'a1', ancla: 9, hasta: 3, movio: true }, PLAZO)
+    expect(actsDe(r, 'f1')[0]).toMatchObject({ dia_inicio: 3, dia_fin: 9 })
+  })
+  it('arrastrar y VOLVER al ancla sí pinta 1 día — elegir 1 día con arrastre es deliberado', () => {
+    const fases = [fase('f1', [act({ id: 'a1', dia_inicio: 5, dia_fin: 12 })])]
+    const r = consumarPintado(fases, { actividadId: 'a1', ancla: 7, hasta: 7, movio: true }, PLAZO)
+    expect(actsDe(r, 'f1')[0]).toMatchObject({ dia_inicio: 7, dia_fin: 7 })
+  })
+})
 
 describe('pintarBarra — el gesto del editor', () => {
   it('normaliza el orden del arrastre y recorta al plazo', () => {
