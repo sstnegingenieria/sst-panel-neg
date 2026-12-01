@@ -98,7 +98,7 @@ describe('exclusión por cobertura + contexto del Panel (decide un humano, el si
     expect(excluidoPorCobertura({})).toBe(false)
   })
   it('la lista de revisar NO excluye del indicador (condición explícita)', () => {
-    const p = { estado: 'ejecutado', snapshot: { valor_venta: 1_000_000 }, resumen_asignaciones: { ...completa, costo_contratistas: 700_000, costo_ejecutado_manual: 0, total: 1 } } as unknown as Proyecto
+    const p = { estado: 'ejecutado', snapshot: { valor_venta: 1_000_000, valor_venta_antes_iva: 1_000_000 }, resumen_asignaciones: { ...completa, costo_contratistas: 700_000, costo_ejecutado_manual: 0, total: 1 } } as unknown as Proyecto
     expect(utilidadRealDe(p, 0)).toBe(300_000)   // revisar_cobertura=1 y AUN ASÍ mide
   })
   it('contextoCoberturaPanel agrega excluidos, $ sin costear y revisar', () => {
@@ -111,13 +111,17 @@ describe('exclusión por cobertura + contexto del Panel (decide un humano, el si
     const conSenal = { estado: 'ejecutado', snapshot: { valor_venta: 1 }, resumen_asignaciones: { ...completa, alcance_desactualizado: 1 } } as unknown as Proyecto
     expect(utilidadRealDe(conSenal, 0)).toBeNull()
     expect(utilidadRealDe({ estado: 'ejecutado', snapshot: { valor_venta: 1 }, resumen_asignaciones: incompleta } as unknown as Proyecto, 0)).toBeNull()
-    expect(ventaBaseDe({ resumen_asignaciones: completa, snapshot: { valor_venta: 5 } } as unknown as Proyecto)).toBe(5)
-    expect(ventaBaseDe({ preliquidacion: { valor_venta: 7 } } as unknown as Proyecto)).toBe(7)
+    // 01-dic: la base es la venta ANTES de IVA — congelada (o derivada de la
+    // versión por el Panel); un snapshot/pre sin base queda FUERA (null).
+    expect(ventaBaseDe({ resumen_asignaciones: completa, snapshot: { valor_venta: 6, valor_venta_antes_iva: 5 } } as unknown as Proyecto)).toBe(5)
+    expect(ventaBaseDe({ resumen_asignaciones: completa, snapshot: { valor_venta: 6 } } as unknown as Proyecto)).toBeNull()
+    expect(ventaBaseDe({ preliquidacion: { valor_venta: 8, valor_venta_antes_iva: 7 } } as unknown as Proyecto)).toBe(7)
+    expect(ventaBaseDe({ preliquidacion: { valor_venta: 8 } } as unknown as Proyecto)).toBeNull()
     expect(ventaBaseDe({} as Proyecto)).toBeNull()
   })
   it('indMargenReal mezcla migrados y legacy sin doble conteo', () => {
-    const migrado = { id: 'm', estado: 'ejecutado', snapshot: { valor_venta: 1_000_000 }, resumen_asignaciones: { ...completa, costo_contratistas: 700_000, costo_ejecutado_manual: 0, total: 1, alcance_desactualizado: 0 } } as unknown as Proyecto
-    const legacy = { id: 'l', estado: 'ejecutado', snapshot: { valor_venta: 0 }, preliquidacion: { valor_venta: 500_000, valor_contratista: 400_000, anticipo_pct: 50, definida_por: 'u', fecha_definicion: ts } } as unknown as Proyecto
+    const migrado = { id: 'm', estado: 'ejecutado', snapshot: { valor_venta: 1_000_000, valor_venta_antes_iva: 1_000_000 }, resumen_asignaciones: { ...completa, costo_contratistas: 700_000, costo_ejecutado_manual: 0, total: 1, alcance_desactualizado: 0 } } as unknown as Proyecto
+    const legacy = { id: 'l', estado: 'ejecutado', snapshot: { valor_venta: 0 }, preliquidacion: { valor_venta: 500_000, valor_venta_antes_iva: 500_000, valor_contratista: 400_000, anticipo_pct: 50, definida_por: 'u', fecha_definicion: ts } } as unknown as Proyecto
     const r = indMargenReal([migrado, legacy], {}, null)
     expect(r.proyectos).toBe(2)
     expect(r.utilidad).toBe(300_000 + 100_000)
