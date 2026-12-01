@@ -87,7 +87,14 @@ export default function ClientesTable({
                     </div>
                   </td>
                   <td className="py-3 px-4">
-                    <span className="text-gray-600 font-mono text-xs">{c.nit || '—'}</span>
+                    {c.identificacion_pendiente ? (
+                      <span title="La entidad aún no tiene NIT asignado por la DIAN — se registra desde ✎ Editar cuando llegue, y la marca se quita sola."
+                        className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 cursor-help">
+                        en trámite
+                      </span>
+                    ) : (
+                      <span className="text-gray-600 font-mono text-xs">{c.nit || '—'}</span>
+                    )}
                   </td>
                   <td className="py-3 px-4">
                     {/* Guard: un doc sin condiciones_comerciales no debe dejar la

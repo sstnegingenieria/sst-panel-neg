@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import ClientesTable from '../../components/sigp/clientes/ClientesTable'
-import ClientesForm, { ClienteFormData } from '../../components/sigp/clientes/ClientesForm'
+import ClientesForm, { ClienteFormData, payloadCliente } from '../../components/sigp/clientes/ClientesForm'
 import StatCard from '../../components/StatCard'
 import { useModal } from '../../hooks/useModal'
 import { useFirestore } from '../../hooks/useFirestore'
@@ -39,11 +39,13 @@ export default function ClientesSigp() {
   const handleSave = async (data: ClienteFormData) => {
     try {
       if (editTarget) {
-        await update('clientes', editTarget.id, data)
+        // payloadCliente: resuelve la marca identificacion_pendiente (deleteField al
+        // registrar el NIT real — jamás false).
+        await update('clientes', editTarget.id, payloadCliente(data, editTarget))
         toast('Cliente actualizado')
       } else {
         // mapeos_lpu_guardados nace vacío; lo alimenta el wizard de LPU (1.1.c).
-        await add('clientes', { ...data, mapeos_lpu_guardados: [] })
+        await add('clientes', { ...payloadCliente(data), mapeos_lpu_guardados: [] })
         toast('Cliente creado')
       }
       await load()
