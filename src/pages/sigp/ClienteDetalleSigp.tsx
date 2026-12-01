@@ -68,7 +68,7 @@ export default function ClienteDetalleSigp() {
   const handleSave = async (data: ClienteFormData) => {
     if (!cliente) return
     try {
-      // payloadCliente: resuelve la marca nit_en_tramite (deleteField al
+      // payloadCliente: resuelve la marca identificacion_pendiente (deleteField al
       // registrar el NIT real — jamás false).
       await update('clientes', cliente.id, payloadCliente(data, cliente))
       toast('Cliente actualizado')
@@ -108,10 +108,10 @@ export default function ClienteDetalleSigp() {
         <div>
           <h1 className="text-2xl font-bold text-gray-800">{c.nombre}</h1>
           <p className="text-sm text-gray-500 mt-0.5">
-            {c.nit_en_tramite ? (
+            {c.identificacion_pendiente ? (
               <span title="La entidad aún no tiene NIT asignado por la DIAN. Cuando llegue: ✎ Editar → desmarcar «Identificación en trámite» → registrar el NIT — la marca se quita sola."
                 className="inline-flex px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 cursor-help">
-                NIT en trámite
+                Identificación en trámite
               </span>
             ) : (
               <>NIT {c.nit}</>

@@ -44,7 +44,7 @@ export interface Cliente {
    *  Presencia = pendiente; ausencia = resuelto o no aplica. El bloqueo de
    *  facturación con NIT pendiente es del bloque completo (no implementado
    *  aquí): cotizar con esta marca está permitido a propósito. */
-  nit_en_tramite?: true
+  identificacion_pendiente?: true
   contactos: Contacto[]
   estado: 'activo' | 'inactivo'   // soft-delete, coherente con contratistas SST
   // `usa_tipo_inversion` (Bloque 2, PR #34) se RETIRÓ en la tanda 5 · #3:

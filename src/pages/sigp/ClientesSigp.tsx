@@ -39,7 +39,7 @@ export default function ClientesSigp() {
   const handleSave = async (data: ClienteFormData) => {
     try {
       if (editTarget) {
-        // payloadCliente: resuelve la marca nit_en_tramite (deleteField al
+        // payloadCliente: resuelve la marca identificacion_pendiente (deleteField al
         // registrar el NIT real — jamás false).
         await update('clientes', editTarget.id, payloadCliente(data, editTarget))
         toast('Cliente actualizado')
