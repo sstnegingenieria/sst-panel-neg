@@ -98,7 +98,7 @@ function PanelMargenVivo({ venta, costo, anterior }: { venta: number; costo: num
     <div className="space-y-1.5">
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
         <div><span className="text-gray-500 block">Venta de sus actividades</span><span className="font-mono font-semibold">{fmtMoney(m.venta)}</span></div>
-        <div><span className="text-gray-500 block">Costo asignado</span><span className="font-mono font-semibold">{fmtMoney(m.costo)}</span></div>
+        <div><span className="text-gray-500 block">Costo asignado</span><span className={`font-mono font-semibold ${sinCosto ? 'text-gray-400' : ''}`}>{sinCosto ? '—' : fmtMoney(m.costo)}</span></div>
         <div><span className="text-gray-500 block">Utilidad NEG</span><span className={`font-mono font-semibold ${sinCosto ? 'text-gray-400' : m.utilidad < 0 ? 'text-red-700' : 'text-brand-700'}`}>{sinCosto ? '—' : fmtMoney(m.utilidad)}</span></div>
         <div>
           <span className="text-gray-500 block">{ant ? 'Margen (antes → ahora)' : 'Margen'}</span>
