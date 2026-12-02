@@ -154,7 +154,7 @@ export default function ComprasReembolsos({ proyecto, puedeGestionar, reload }: 
             </label>
             <label className="text-sm">
               <span className="font-medium text-gray-700">Valor <span className="text-red-500">*</span></span>
-              <InputExpresion valor={valor} onValor={setValor}
+              <InputExpresion valor={valor} onValor={setValor} enPesos
                 className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
             </label>
           </div>

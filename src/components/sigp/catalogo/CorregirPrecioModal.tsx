@@ -86,6 +86,7 @@ export default function CorregirPrecioModal({ item, isOpen, onClose, onDone }: C
           <InputExpresion
             valor={precioNuevo}
             onValor={setPrecioNuevo}
+            enPesos
             className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm font-mono text-right focus:outline-none focus:ring-2 focus:ring-brand-300"
           />
         </label>

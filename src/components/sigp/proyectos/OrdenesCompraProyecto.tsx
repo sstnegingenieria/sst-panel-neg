@@ -26,6 +26,7 @@ import { db, storage } from '../../../firebase/config'
 import { useAuth } from '../../../contexts/AuthContext'
 import { useConsecutivo } from '../../../hooks/sigp/useConsecutivo'
 import { toast } from '../../shared/Toast'
+import { importarModulo, ErrorVersionNueva } from '../../../utils/cargaPerezosa'
 import Modal from '../../shared/Modal'
 import TextField from '../../shared/TextField'
 import SelectField from '../../shared/SelectField'
@@ -384,7 +385,7 @@ export default function OrdenesCompraProyecto({ proyecto, reload }: Props) {
   const descargarPdf = async (oc: OrdenCompra) => {
     setDescargandoId(oc.id)
     try {
-      const { cargarAssetsPdf, generarPdfOrdenCompra } = await import('../../../utils/sigp/ordenCompraPdf')
+      const { cargarAssetsPdf, generarPdfOrdenCompra } = await importarModulo(() => import('../../../utils/sigp/ordenCompraPdf'))
       // Firmante = CREADOR de la orden (nombre/cargo/correo/celular de users).
       let firmante: { nombre: string; cargo?: string; correo?: string; celular?: string } = { nombre: '—' }
       try {
@@ -435,6 +436,7 @@ export default function OrdenesCompraProyecto({ proyecto, reload }: Props) {
       a.click()
       setTimeout(() => URL.revokeObjectURL(url), 30_000)
     } catch (e) {
+      if (e instanceof ErrorVersionNueva) return   // el aviso accionable ya salió
       console.error('Error generando el PDF de la orden de compra:', e)
       toast('No se pudo generar el documento', 'error')
     } finally { setDescargandoId(null) }
@@ -748,7 +750,7 @@ export default function OrdenesCompraProyecto({ proyecto, reload }: Props) {
                     </div>
                     <div className="col-span-3">
                       {i === 0 && <label className="text-sm font-medium text-gray-700 block mb-1">Vr. unitario</label>}
-                      <InputExpresion valor={l.valor_unitario} onValor={v => patchLinea(i, { valor_unitario: v })}
+                      <InputExpresion valor={l.valor_unitario} onValor={v => patchLinea(i, { valor_unitario: v })} enPesos
                         className="w-full text-sm px-3 py-2 border border-gray-300 rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
                     </div>
                     <div className="col-span-2">

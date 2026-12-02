@@ -262,7 +262,7 @@ export default function LineasActividad({ alcance, lpu, lineas, onChange, disabl
                         {totalVivoMedida !== null ? fmtMoney(totalVivoMedida) : '—'}
                       </span>
                     ) : (
-                      <InputExpresion valor={valorNeg} onValor={setValorNeg} onVivo={setVivo} autoFocus
+                      <InputExpresion valor={valorNeg} onValor={setValorNeg} onVivo={setVivo} enPesos autoFocus
                         placeholder="$ acordado" titulo="Valor acordado con el cliente — la cantidad se despeja sola"
                         className="w-28 px-1 py-1 border border-brand-300 rounded text-right text-xs bg-white focus:outline-none focus:ring-1 focus:ring-brand-400" />
                     )}

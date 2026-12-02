@@ -3,6 +3,13 @@ import { getAuth, connectAuthEmulator } from 'firebase/auth'
 import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore'
 import { getStorage, connectStorageEmulator } from 'firebase/storage'
 import { getFunctions, connectFunctionsEmulator } from 'firebase/functions'
+import { mensajeCandadoEmulador } from '../utils/candadoEmulador'
+
+// Candado de emulador (01-dic-2026): un build "de desarrollo" cuyo DEV quedó
+// compilado en false apuntaría auth/Firestore a PRODUCCIÓN creyéndose de
+// pruebas. Mejor morir aquí, ANTES de inicializar nada.
+const candado = mensajeCandadoEmulador(import.meta.env.MODE, import.meta.env.DEV)
+if (candado) throw new Error(candado)
 
 export const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,

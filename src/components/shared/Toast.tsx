@@ -2,17 +2,25 @@ import { useEffect, useState } from 'react'
 
 export type ToastType = 'success' | 'error' | 'info'
 
+/** Acción opcional del toast (p. ej. «Recargar» en el aviso de versión nueva
+ *  del panel). El clic ejecuta `alActivar` y cierra el toast. */
+export interface ToastAccion {
+  etiqueta: string
+  alActivar: () => void
+}
+
 export interface ToastMessage {
   id: number
   message: string
   type: ToastType
+  accion?: ToastAccion
 }
 
 let toastId = 0
 const listeners: ((toast: ToastMessage) => void)[] = []
 
-export function toast(message: string, type: ToastType = 'success') {
-  const msg: ToastMessage = { id: ++toastId, message, type }
+export function toast(message: string, type: ToastType = 'success', opts?: { accion?: ToastAccion }) {
+  const msg: ToastMessage = { id: ++toastId, message, type, ...(opts?.accion ? { accion: opts.accion } : {}) }
   listeners.forEach(fn => fn(msg))
 }
 
@@ -42,9 +50,10 @@ const bg = {
 
 function ToastItem({ msg, onDone }: { msg: ToastMessage; onDone: (id: number) => void }) {
   useEffect(() => {
-    const t = setTimeout(() => onDone(msg.id), 3500)
+    // Con acción: más tiempo en pantalla — hay un botón que leer y pulsar.
+    const t = setTimeout(() => onDone(msg.id), msg.accion ? 12000 : 3500)
     return () => clearTimeout(t)
-  }, [msg.id, onDone])
+  }, [msg.id, msg.accion, onDone])
 
   return (
     <div
@@ -52,6 +61,14 @@ function ToastItem({ msg, onDone }: { msg: ToastMessage; onDone: (id: number) =>
     >
       {icons[msg.type]}
       <span className="text-gray-800">{msg.message}</span>
+      {msg.accion && (
+        <button
+          onClick={() => { msg.accion!.alActivar(); onDone(msg.id) }}
+          className="flex-shrink-0 px-3 py-1.5 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold"
+        >
+          {msg.accion.etiqueta}
+        </button>
+      )}
     </div>
   )
 }

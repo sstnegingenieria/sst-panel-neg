@@ -12,6 +12,7 @@ import { ref, uploadBytes, getDownloadURL } from 'firebase/storage'
 import { db, storage } from '../../../firebase/config'
 import { useAuth } from '../../../contexts/AuthContext'
 import { toast } from '../../shared/Toast'
+import { importarModulo, ErrorVersionNueva } from '../../../utils/cargaPerezosa'
 import InputExpresion from '../cotizaciones/InputExpresion'
 import { fmtMoney, fmtNum } from '../../../utils/sigp/formato'
 import {
@@ -382,7 +383,7 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
     if (!pre) return
     setAplicando(true)
     try {
-      const { cargarAssetsPdf, generarPdfPreliquidacion } = await import('../../../utils/sigp/preliquidacionPdf')
+      const { cargarAssetsPdf, generarPdfPreliquidacion } = await importarModulo(() => import('../../../utils/sigp/preliquidacionPdf'))
       const observaciones = obsLimpias(obs)
       const buckets = new Map<string, { nombre: string; items: { codigo?: string; descripcion: string; cantidad: number; unidad: string; observacion?: string }[] }>()
 
@@ -438,6 +439,7 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
       a.click()
       setTimeout(() => URL.revokeObjectURL(url), 30_000)
     } catch (e) {
+      if (e instanceof ErrorVersionNueva) return   // el aviso accionable ya salió
       console.error('Error generando la preliquidación del contratista:', e)
       toast('No se pudo generar el documento', 'error')
     } finally { setAplicando(false) }
@@ -543,7 +545,7 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
             </label>
             <label className="text-xs text-gray-500">
               Valor contratista — mano de obra (derivado · editable)
-              <InputExpresion valor={valorContratista} onValor={cambiarContratista}
+              <InputExpresion valor={valorContratista} onValor={cambiarContratista} enPesos
                 placeholder="Se deriva del margen"
                 className="mt-1 w-full text-sm px-3 py-1.5 border border-gray-300 rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
             </label>
@@ -556,7 +558,7 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
           {modalidad === 'solo_mano_obra' && (
             <label className="block text-xs text-gray-500 sm:w-1/3">
               Presupuesto de materiales (los compra NEG) <span className="text-red-500">*</span>
-              <InputExpresion valor={valorMateriales} onValor={setValorMateriales}
+              <InputExpresion valor={valorMateriales} onValor={setValorMateriales} enPesos
                 onVacio={() => setValorMateriales(undefined)} placeholder="Requerido en esta modalidad"
                 className="mt-1 w-full text-sm px-3 py-1.5 border border-gray-300 rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
               {!materialesOk && <span className="block mt-1 text-red-600">El presupuesto de materiales es obligatorio en "solo mano de obra".</span>}
@@ -820,7 +822,7 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
             </label>
             <label className="text-xs text-gray-500">
               Valor contratista
-              <InputExpresion valor={corrValor} onValor={cambiarCorrValor}
+              <InputExpresion valor={corrValor} onValor={cambiarCorrValor} enPesos
                 className="mt-1 w-full text-sm px-3 py-1.5 border border-gray-300 rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
             </label>
             <label className="text-xs text-gray-500">
@@ -881,7 +883,7 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
             </label>
             <label className="text-xs text-gray-500">
               Valor girado
-              <InputExpresion valor={antValor} onValor={setAntValor}
+              <InputExpresion valor={antValor} onValor={setAntValor} enPesos
                 className="mt-1 w-full text-sm px-3 py-1.5 border border-gray-300 rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
             </label>
           </div>

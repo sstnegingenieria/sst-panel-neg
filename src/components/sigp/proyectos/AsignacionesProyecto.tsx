@@ -22,6 +22,7 @@ import { useAuth } from '../../../contexts/AuthContext'
 import { toast } from '../../shared/Toast'
 import Modal from '../../shared/Modal'
 import { fmtMoney, fmtNum } from '../../../utils/sigp/formato'
+import { importarModulo, ErrorVersionNueva } from '../../../utils/cargaPerezosa'
 import {
   asignacionesDe, coberturaDe, detectarDesincronizacion, resumenAsignacionesDe,
   construirAsignacionMulti, construirAsignacionHistorica,
@@ -826,7 +827,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
     if (!pre) return
     setAplicando(true)
     try {
-      const { cargarAssetsPdf, generarPdfPreliquidacion } = await import('../../../utils/sigp/preliquidacionPdf')
+      const { cargarAssetsPdf, generarPdfPreliquidacion } = await importarModulo(() => import('../../../utils/sigp/preliquidacionPdf'))
       // Bloque átomo-ítem: con universo de ítems el filtro es POR CLAVE —
       // el PDF muestra EXACTAMENTE los ítems de esta asignación (un grupo
       // repartido entre dos contratistas produce dos PDFs disjuntos).
@@ -908,6 +909,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
       el.click()
       setTimeout(() => URL.revokeObjectURL(url), 30_000)
     } catch (e) {
+      if (e instanceof ErrorVersionNueva) return   // el aviso accionable ya salió
       console.error('Error generando la preliquidación del contratista:', e)
       toast('No se pudo generar el documento', 'error')
     } finally { setAplicando(false) }
@@ -962,7 +964,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
     if (!liq) return
     setAplicando(true)
     try {
-      const { cargarAssetsPdf, generarPdfLiquidacion } = await import('../../../utils/sigp/liquidacionPdf')
+      const { cargarAssetsPdf, generarPdfLiquidacion } = await importarModulo(() => import('../../../utils/sigp/liquidacionPdf'))
       const atomos = new Set(a.atomos)
       const pdf = await generarPdfLiquidacion({
         proyectoConsecutivo: proyecto.consecutivo,
@@ -997,6 +999,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
       el.click()
       setTimeout(() => URL.revokeObjectURL(url), 30_000)
     } catch (e) {
+      if (e instanceof ErrorVersionNueva) return   // el aviso accionable ya salió
       console.error('Error generando la liquidación del contratista:', e)
       toast('No se pudo generar el documento', 'error')
     } finally { setAplicando(false) }
@@ -1878,7 +1881,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block text-sm">
                 <span className="font-medium text-gray-700">Valor realmente pagado <span className="text-red-500">*</span></span>
-                <InputExpresion valor={valorPagado} onValor={setValorPagado}
+                <InputExpresion valor={valorPagado} onValor={setValorPagado} enPesos
                   className="mt-1 w-full px-3 py-2 border border-amber-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-amber-300" />
               </label>
               <label className="block text-sm">
@@ -1911,7 +1914,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
                     ? <span className="text-gray-400 font-normal">(opcional — si no se conoce, queda $0)</span>
                     : <span className="text-red-500">*</span>}
                 </span>
-                <InputExpresion valor={materiales} onValor={setMateriales}
+                <InputExpresion valor={materiales} onValor={setMateriales} enPesos
                   className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
               </label>
             )}
@@ -2006,7 +2009,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
                 </span>
                 <label className="flex items-center gap-2">
                   <span className="text-xs font-medium text-gray-700">Valor acordado <span className="text-red-500">*</span></span>
-                  <InputExpresion valor={ajustarValor} onValor={setAjustarValor}
+                  <InputExpresion valor={ajustarValor} onValor={setAjustarValor} enPesos
                     className="w-36 px-2 py-1.5 border border-gray-300 rounded-lg text-sm font-mono text-right focus:outline-none focus:ring-2 focus:ring-brand-300" />
                 </label>
               </div>
@@ -2075,7 +2078,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <label className="block text-sm">
               <span className="font-medium text-gray-700">Valor del contratista <span className="text-red-500">*</span></span>
-              <InputExpresion valor={definirValor} onValor={setDefinirValor}
+              <InputExpresion valor={definirValor} onValor={setDefinirValor} enPesos
                 className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
             </label>
             {definirTarget && (() => {
@@ -2209,7 +2212,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
             {!corrAnticipoAnular && (
               <label className="block text-sm">
                 <span className="font-medium text-gray-700">Valor real girado <span className="text-red-500">*</span></span>
-                <InputExpresion valor={corrAnticipoValor} onValor={setCorrAnticipoValor}
+                <InputExpresion valor={corrAnticipoValor} onValor={setCorrAnticipoValor} enPesos
                   className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm font-mono text-right focus:outline-none focus:ring-2 focus:ring-brand-300" />
               </label>
             )}
@@ -2258,7 +2261,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block text-sm">
               <span className="font-medium text-gray-700">Valor girado <span className="text-red-500">*</span></span>
-              <InputExpresion valor={girarValor} onValor={setGirarValor}
+              <InputExpresion valor={girarValor} onValor={setGirarValor} enPesos
                 className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
             </label>
             <label className="block text-sm">
@@ -2307,7 +2310,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
             </p>
             <label className="block text-sm">
               <span className="font-medium text-gray-700">Monto propuesto <span className="text-red-500">*</span></span>
-              <InputExpresion valor={solMonto} onValor={setSolMonto}
+              <InputExpresion valor={solMonto} onValor={setSolMonto} enPesos
                 className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
             </label>
             <label className="block text-sm">
@@ -2380,7 +2383,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="block text-sm">
                   <span className="font-medium text-gray-700">Valor a girar <span className="text-red-500">*</span></span>
-                  <InputExpresion valor={adicValor} onValor={setAdicValor}
+                  <InputExpresion valor={adicValor} onValor={setAdicValor} enPesos
                     className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
                   <span className="text-[11px] text-gray-500">Puede diferir del propuesto — se gira lo que giró tesorería; si difiere, queda dicho con las dos cifras.</span>
                 </label>
@@ -2431,7 +2434,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="block text-sm">
                 <span className="font-medium text-gray-700">Valor <span className="text-red-500">*</span></span>
-                <InputExpresion valor={pagoValor} onValor={setPagoValor}
+                <InputExpresion valor={pagoValor} onValor={setPagoValor} enPesos
                   className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
               </label>
               <label className="block text-sm">
@@ -2523,7 +2526,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
             {!corrPagoAnular && (
               <label className="block text-sm">
                 <span className="font-medium text-gray-700">Valor real pagado <span className="text-red-500">*</span></span>
-                <InputExpresion valor={corrPagoValor} onValor={setCorrPagoValor}
+                <InputExpresion valor={corrPagoValor} onValor={setCorrPagoValor} enPesos
                   className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm font-mono text-right focus:outline-none focus:ring-2 focus:ring-brand-300" />
               </label>
             )}
@@ -2573,7 +2576,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
             </label>
             <label className="block text-sm">
               <span className="font-medium text-gray-700">Valor <span className="text-red-500">*</span></span>
-              <InputExpresion valor={reembValor} onValor={setReembValor}
+              <InputExpresion valor={reembValor} onValor={setReembValor} enPesos
                 className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
             </label>
           </div>
@@ -2609,7 +2612,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <label className="block text-sm">
               <span className="font-medium text-gray-700">Nuevo valor del contratista <span className="text-red-500">*</span></span>
-              <InputExpresion valor={corregirValor} onValor={cambiarCorregirValor}
+              <InputExpresion valor={corregirValor} onValor={cambiarCorregirValor} enPesos
                 className="mt-1 w-full px-3 py-2 border border-amber-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-amber-300" />
             </label>
             {corregirTarget && (() => {
@@ -2693,7 +2696,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block text-sm">
               <span className="font-medium text-gray-700">Costo estimado (TOTAL) <span className="text-red-500">*</span></span>
-              <InputExpresion valor={estimarCosto} onValor={setEstimarCosto}
+              <InputExpresion valor={estimarCosto} onValor={setEstimarCosto} enPesos
                 className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
             </label>
             <label className="block text-sm">
@@ -2742,7 +2745,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block text-sm">
               <span className="font-medium text-gray-700">Costo REAL (total) <span className="text-red-500">*</span></span>
-              <InputExpresion valor={cerrarCostoReal} onValor={setCerrarCostoReal}
+              <InputExpresion valor={cerrarCostoReal} onValor={setCerrarCostoReal} enPesos
                 className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
             </label>
             <label className="block text-sm">
@@ -2816,7 +2819,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
             <div className="flex gap-2 mt-1">
               <input value={retConcepto} onChange={e => setRetConcepto(e.target.value)} placeholder="Concepto…"
                 className="flex-1 px-2.5 py-1.5 border border-gray-300 rounded-lg text-xs" />
-              <InputExpresion valor={retValor} onValor={setRetValor}
+              <InputExpresion valor={retValor} onValor={setRetValor} enPesos
                 className="w-32 px-2.5 py-1.5 border border-gray-300 rounded-lg text-xs text-right font-mono" />
               <button onClick={() => {
                 if (retConcepto.trim() && retValor !== undefined && retValor > 0) {
