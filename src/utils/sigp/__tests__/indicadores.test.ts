@@ -82,7 +82,7 @@ describe('indicadores oficiales', () => {
       proyecto({
         estado: 'ejecutado',
         snapshot: { cliente: 'C', asunto: 'A', valor_venta: 1000, esquema_tributario: 'iva_pleno', alcance: [], total_items: 0 },
-        preliquidacion: { valor_venta: 1000, valor_contratista: 700, anticipo_pct: 50, definida_por: 'u', fecha_definicion: tsJul, costo_ejecutado: 665 },
+        preliquidacion: { valor_venta: 1000, valor_venta_antes_iva: 1000, valor_contratista: 700, anticipo_pct: 50, definida_por: 'u', fecha_definicion: tsJul, costo_ejecutado: 665 },
       }),
     ]
     const r = indPresupuesto(ps, {})
@@ -114,7 +114,7 @@ describe('indicadores oficiales', () => {
       proyecto({
         estado: 'ejecutado',
         snapshot: { cliente: 'C', asunto: 'A', valor_venta: 1000, esquema_tributario: 'iva_pleno', alcance: [], total_items: 0 },
-        preliquidacion: { valor_venta: 1000, valor_contratista: 700, anticipo_pct: 50, definida_por: 'u', fecha_definicion: tsJul, costo_ejecutado: costo },
+        preliquidacion: { valor_venta: 1000, valor_venta_antes_iva: 1000, valor_contratista: 700, anticipo_pct: 50, definida_por: 'u', fecha_definicion: tsJul, costo_ejecutado: costo },
       }),
     ]
     // 840/700 = 120 % → ámbar (110–120]; 910/700 = 130 % → rojo
@@ -233,7 +233,7 @@ describe('utilidadRealDe / indMargenReal — indicador OPERATIVO "Margen real" (
   it('utilidadRealDe: null si no alcanzó ejecutado o sin preliquidación; con datos = venta − costo ejecutado', () => {
     const noEjecutado = proyecto({
       estado: 'en_ejecucion',
-      preliquidacion: { valor_venta: 1000, valor_contratista: 700, anticipo_pct: 50, definida_por: 'u', fecha_definicion: tsJul },
+      preliquidacion: { valor_venta: 1000, valor_venta_antes_iva: 1000, valor_contratista: 700, anticipo_pct: 50, definida_por: 'u', fecha_definicion: tsJul },
     })
     expect(utilidadRealDe(noEjecutado, 0)).toBeNull()
 
@@ -242,7 +242,7 @@ describe('utilidadRealDe / indMargenReal — indicador OPERATIVO "Margen real" (
 
     const conDatos = proyecto({
       estado: 'ejecutado',
-      preliquidacion: { valor_venta: 1000, valor_contratista: 700, anticipo_pct: 50, definida_por: 'u', fecha_definicion: tsJul, costo_ejecutado: 650 },
+      preliquidacion: { valor_venta: 1000, valor_venta_antes_iva: 1000, valor_contratista: 700, anticipo_pct: 50, definida_por: 'u', fecha_definicion: tsJul, costo_ejecutado: 650 },
     })
     expect(utilidadRealDe(conDatos, 0)).toBe(350)
   })
@@ -251,11 +251,11 @@ describe('utilidadRealDe / indMargenReal — indicador OPERATIVO "Margen real" (
     const ps = [
       proyecto({
         id: 'a', estado: 'ejecutado',
-        preliquidacion: { valor_venta: 1000, valor_contratista: 700, anticipo_pct: 50, definida_por: 'u', fecha_definicion: tsJul, costo_ejecutado: 650 },
+        preliquidacion: { valor_venta: 1000, valor_venta_antes_iva: 1000, valor_contratista: 700, anticipo_pct: 50, definida_por: 'u', fecha_definicion: tsJul, costo_ejecutado: 650 },
       }),
       proyecto({
         id: 'b', estado: 'ejecutado',
-        preliquidacion: { valor_venta: 2000, valor_contratista: 1200, anticipo_pct: 50, definida_por: 'u', fecha_definicion: tsJul },
+        preliquidacion: { valor_venta: 2000, valor_venta_antes_iva: 2000, valor_contratista: 1200, anticipo_pct: 50, definida_por: 'u', fecha_definicion: tsJul },
       }),
     ]
     // a (manual): utilidad = 1000 − 650 = 350. b (derivado): ce = 1200 + 200 = 1400 → utilidad = 2000 − 1400 = 600.
@@ -269,7 +269,7 @@ describe('utilidadRealDe / indMargenReal — indicador OPERATIVO "Margen real" (
   it('proyecto que NO alcanzó "ejecutado" se excluye aunque tenga compras', () => {
     const ps = [proyecto({
       id: 'c', estado: 'en_ejecucion',
-      preliquidacion: { valor_venta: 1000, valor_contratista: 700, anticipo_pct: 50, definida_por: 'u', fecha_definicion: tsJul },
+      preliquidacion: { valor_venta: 1000, valor_venta_antes_iva: 1000, valor_contratista: 700, anticipo_pct: 50, definida_por: 'u', fecha_definicion: tsJul },
     })]
     const r = indMargenReal(ps, { c: 500 }, null)
     expect(r.valor).toBeNull()
@@ -284,7 +284,7 @@ describe('utilidadRealDe / indMargenReal — indicador OPERATIVO "Margen real" (
   it('matriz del semáforo con meta 20: 25→verde, 17→ambar, 10→rojo, negativo→rojo', () => {
     const conMargen = (venta: number, costo: number) => [proyecto({
       id: 'x', estado: 'ejecutado',
-      preliquidacion: { valor_venta: venta, valor_contratista: costo, anticipo_pct: 50, definida_por: 'u', fecha_definicion: tsJul, costo_ejecutado: costo },
+      preliquidacion: { valor_venta: venta, valor_venta_antes_iva: venta, valor_contratista: costo, anticipo_pct: 50, definida_por: 'u', fecha_definicion: tsJul, costo_ejecutado: costo },
     })]
     expect(indMargenReal(conMargen(1000, 750), {}, 20).semaforo).toBe('verde')  // margen 25
     expect(indMargenReal(conMargen(1000, 830), {}, 20).semaforo).toBe('ambar') // margen 17
@@ -295,7 +295,7 @@ describe('utilidadRealDe / indMargenReal — indicador OPERATIVO "Margen real" (
   it('sin meta configurada → semaforo null aunque el valor esté presente', () => {
     const ps = [proyecto({
       id: 'e', estado: 'ejecutado',
-      preliquidacion: { valor_venta: 1000, valor_contratista: 700, anticipo_pct: 50, definida_por: 'u', fecha_definicion: tsJul, costo_ejecutado: 650 },
+      preliquidacion: { valor_venta: 1000, valor_venta_antes_iva: 1000, valor_contratista: 700, anticipo_pct: 50, definida_por: 'u', fecha_definicion: tsJul, costo_ejecutado: 650 },
     })]
     const r = indMargenReal(ps, {}, null)
     expect(r.valor).not.toBeNull()

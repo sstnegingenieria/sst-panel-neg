@@ -24,6 +24,7 @@ import {
   MODALIDADES_CONTRATISTA, MODALIDAD_CONTRATISTA_LABEL, modalidadDe,
   costoPresupuestadoDe, utilidadEsperadaDe, margenEsperadoPctDe,
   costoEjecutadoDe, alcanzoEjecutado, totalComprasReembolsos,
+  ventaAntesIvaDe,
 } from '../../../types/sigp/proyecto'
 import { aprobacionRequiereSalvedad } from '../../../types/sigp/permisos'
 import { modoAgrupacionDe, actividadesDe, subtotalesPorGrupo, GRUPO_OTROS_ID } from '../../../types/sigp/cotizacion'
@@ -79,9 +80,6 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
   const margenNum = Number(margen.replace(',', '.'))
   const margenValido = margen.trim() !== '' && Number.isFinite(margenNum) && margenNum >= 0 && margenNum < 100
   const puedeDefinir = puedeGestionar && proyecto.estado === 'permisos_en_tramite' && !pre
-  const preview = valorContratista !== undefined && pctValido
-    ? { valor_venta: valorVenta, valor_contratista: valorContratista, anticipo_pct: pctNum }
-    : null
   const bloqueActivo = puedeDefinir || !!pre
 
   // La versión aprobada alimenta el desglose del esquema y el alcance interno.
@@ -94,17 +92,31 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
       .catch(() => {})
   }, [bloqueActivo, version, proyecto.cotizacion_id, proyecto.cotizacion_version])
 
-  // margen → contratista (palanca APU)
+  // 01-dic: la BASE de utilidad y margen es la venta ANTES de IVA (el IVA es
+  // de la DIAN, no utilidad) — congelada en pre/snapshot desde esta fecha;
+  // en históricos se DERIVA de la versión aprobada (inmutable, cargada
+  // arriba); preventivos: la matriz ya es sin IVA. El último recurso (sin
+  // campo NI versión legible) cae al valor_venta histórico, documentado.
+  const ventaBase = pre?.valor_venta_antes_iva
+    ?? proyecto.snapshot.valor_venta_antes_iva
+    ?? (version ? ventaAntesIvaDe(version) ?? undefined : undefined)
+    ?? (proyecto.origen === 'preventivo' ? proyecto.snapshot.valor_venta : undefined)
+    ?? valorVenta
+  const preview = valorContratista !== undefined && pctValido
+    ? { valor_venta: valorVenta, valor_venta_antes_iva: ventaBase, valor_contratista: valorContratista, anticipo_pct: pctNum }
+    : null
+
+  // margen → contratista (palanca APU, sobre la venta ANTES de IVA)
   const cambiarMargen = (texto: string) => {
     setMargen(texto)
     const m = Number(texto.replace(',', '.'))
     if (texto.trim() !== '' && Number.isFinite(m) && m >= 0 && m < 100)
-      setValorContratista(contratistaDesdeMargen(valorVenta, m))
+      setValorContratista(contratistaDesdeMargen(ventaBase, m))
   }
   // contratista → margen (bidireccional, como el goal-seek del APU)
   const cambiarContratista = (v: number) => {
     setValorContratista(v)
-    setMargen(fmtNum(margenPctDe({ valor_venta: valorVenta, valor_contratista: v })))
+    setMargen(fmtNum(margenPctDe({ valor_venta: valorVenta, valor_venta_antes_iva: ventaBase, valor_contratista: v })))
   }
 
   // Alcance aprobado agrupado (misma fuente que el PDF), CON valores — interno.
@@ -154,6 +166,7 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
       await updateDoc(doc(db, 'proyectos', proyecto.id), {
         preliquidacion: {
           valor_venta: valorVenta,
+          valor_venta_antes_iva: ventaBase,   // base de margen congelada (01-dic)
           valor_contratista: valorContratista,
           anticipo_pct: pctNum,
           modalidad_contratista: modalidad,
@@ -239,7 +252,7 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
   const abrirCorreccion = () => {
     if (!pre) return
     setCorrValor(pre.valor_contratista)
-    setCorrMargen(fmtNum(margenPctDe(pre)))
+    setCorrMargen(fmtNum(margenPctDe({ ...pre, valor_venta_antes_iva: ventaBase })))
     setCorrPct(String(pre.anticipo_pct))
     setCorrMotivo('')
     setCorrForm(true)
@@ -253,11 +266,11 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
     setCorrMargen(texto)
     const m = Number(texto.replace(',', '.'))
     if (texto.trim() !== '' && Number.isFinite(m) && m >= 0 && m < 100)
-      setCorrValor(contratistaDesdeMargen(valorVenta, m))
+      setCorrValor(contratistaDesdeMargen(ventaBase, m))
   }
   const cambiarCorrValor = (v: number) => {
     setCorrValor(v)
-    setCorrMargen(fmtNum(margenPctDe({ valor_venta: valorVenta, valor_contratista: v })))
+    setCorrMargen(fmtNum(margenPctDe({ valor_venta: valorVenta, valor_venta_antes_iva: ventaBase, valor_contratista: v })))
   }
 
   const ETIQUETA_CAMPO: Record<string, string> = {
@@ -685,7 +698,7 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
           {pre.valor_materiales !== undefined && filaDeriv('Presupuesto materiales (NEG)', fmtMoney(pre.valor_materiales))}
           {proyecto.alcance_desactualizado
             ? filaDeriv('Utilidad esperada', 'pendiente de revisar tras cambio de alcance')
-            : filaDeriv('Utilidad esperada', `${fmtMoney(utilidadEsperadaDe(pre))} (${fmtNum(margenEsperadoPctDe(pre))}%)`)}
+            : filaDeriv('Utilidad esperada', `${fmtMoney(utilidadEsperadaDe({ ...pre, valor_venta_antes_iva: ventaBase }))} (${fmtNum(margenEsperadoPctDe({ ...pre, valor_venta_antes_iva: ventaBase }))}%)`)}
           {pre.anticipo
             ? filaDeriv('Anticipo (girado)', fmtMoney(pre.anticipo.valor))
             : filaDeriv(`Anticipo (${fmtNum(pre.anticipo_pct)}%)`, fmtMoney(anticipoValorDe(pre)))}

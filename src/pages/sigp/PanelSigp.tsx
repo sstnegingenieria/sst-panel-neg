@@ -24,7 +24,7 @@ import {
   SEMAFORO_COLOR, ACENTOS, etiquetaPeriodo, ultimosPeriodos,
   indPlanTrabajo, indCalidad, indPresupuesto, indSatisfaccion, indSst, indMargenReal,
   embudoDelMes, preventivosDelMes, gruposDonut,
-  METAS_ISO_DEFAULT, metasIsoDe,
+  METAS_ISO_DEFAULT, metasIsoDe, ventaBaseDe,
 } from '../../utils/sigp/indicadores'
 import type { Periodo, ValorIndicador, Semaforo, MetasIso } from '../../utils/sigp/indicadores'
 import {
@@ -32,6 +32,8 @@ import {
   puedeRegistrarIndicadoresUI, editaMetasIsoUI,
 } from '../../types/sigp/permisos'
 import type { Proyecto } from '../../types/sigp/proyecto'
+import { ventaAntesIvaDe, alcanzoEjecutado } from '../../types/sigp/proyecto'
+import type { VersionCotizacion } from '../../types/sigp/cotizacion'
 import type { Solicitud } from '../../types/sigp/solicitud'
 import { estadoCensoConsecutivos } from '../../types/sigp/censoConsecutivos'
 import type { CensoConsecutivos } from '../../types/sigp/censoConsecutivos'
@@ -236,7 +238,25 @@ export default function PanelSigp() {
       // El conteo se conserva y se muestra: excluidos, no desaparecidos.
       const todosPr = pr as Proyecto[]
       setCanceladosExcluidos(todosPr.filter(x => x.estado === 'cancelado').length)
-      setProyectos(todosPr.filter(x => x.estado !== 'cancelado'))  // sin acceso a proyectos → siempre []
+      const vivosPr = todosPr.filter(x => x.estado !== 'cancelado')  // sin acceso a proyectos → siempre []
+      // 01-dic — margen sobre venta ANTES de IVA: los snapshots históricos no
+      // traen valor_venta_antes_iva y se DERIVA de la versión de cotización
+      // (inmutable), SOLO EN MEMORIA (cero escrituras sobre snapshots).
+      // Acotado a los que pueden entrar al margen (desde 'ejecutado'); sin
+      // versión legible, el proyecto queda FUERA del margen — jamás un
+      // número con el IVA contado como utilidad.
+      await Promise.all(vivosPr
+        .filter(p => ventaBaseDe(p) == null && p.cotizacion_id && alcanzoEjecutado(p.estado))
+        .map(async p => {
+          try {
+            const v = await getDoc(doc(db, 'cotizaciones', p.cotizacion_id!, 'versiones', String(p.cotizacion_version ?? 1)))
+            if (v.exists()) {
+              const base = ventaAntesIvaDe(v.data() as Pick<VersionCotizacion, 'totales'>)
+              if (base != null) p.snapshot.valor_venta_antes_iva = base
+            }
+          } catch { /* sin lectura → fuera del margen, honesto */ }
+        }))
+      setProyectos(vivosPr)
       setSolicitudes(so as Solicitud[])
       setVisitas(vi as DocConFecha[])
       setCotizaciones(co as DocConFecha[])

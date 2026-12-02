@@ -127,6 +127,9 @@ export function construirSnapshotPreventivo(
     codigo_sitio_cliente: solicitud.codigo_sitio_cliente?.trim() || p.sitio_id || 'N/A',
     ...(esCoordenadaValida(solicitud.coordenadas_sitio) ? { coordenadas_sitio: solicitud.coordenadas_sitio } : {}),
     valor_venta: precio.total,
+    // 01-dic: el precio de matriz YA es sin IVA (el IVA se aplica aguas
+    // abajo en la facturación) — la base de margen es el mismo total.
+    valor_venta_antes_iva: precio.total,
     esquema_tributario: 'iva_pleno',
     alcance: [{ grupo: renglon, items: 1, subtotal: precio.total }],
     // Bloque átomo-ítem: el preventivo es UN renglón de matriz → un ítem
