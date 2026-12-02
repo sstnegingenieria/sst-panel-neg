@@ -35,6 +35,7 @@ import {
   SECCIONES_BANDEJA, SECCION_LABEL, SEMAFORO_CHIP, SENAL_CHIP,
   seccionDe, ordenarPorCierre, repartirRadar, capacidadSemanal,
   avisoAlFilo, faltaFechaManifestacion, FASE_MANIFESTACION, avisoDeCobertura,
+  CITA_FUENTE_RADAR,
   repartirPorCapacidad, coincideBusqueda,
   contarSecciones, planIntercambioCupo, patchLiberarCupo,
 } from '../../utils/sigp/bandejaLicitaciones'
@@ -413,6 +414,14 @@ export default function Licitaciones() {
             Lo que el radar trajo y todavía no es de nadie. No compite por el cupo
             de la semana: admitir uno es justamente lo que lo pone a competir.
           </p>
+          {/* LA CITA DE FUENTE — obligación, no cortesía (directriz 2, que dice
+              «inmediatamente»). Va en el ENCABEZADO de la sección y no por fila:
+              cada fila ya muestra su procedencia, y una cita repetida 60 veces
+              deja de leerse en una semana. Lo que se cita es de dónde salieron
+              TODAS estas filas, que es una propiedad de la sección, no del
+              renglón. Queda arriba y fuera de cualquier condicional de datos:
+              con el radar vacío la fuente igual se declara. */}
+          <p className="text-[11px] text-gray-500">{CITA_FUENTE_RADAR}</p>
           {/* Hasta dónde llega la cola, DERIVADO de la publicación más reciente
               que hay en ella. Si el retraso de SECOP baja, el texto lo dice
               solo; si sube, también. Una frase escrita a mano envejece sin que
