@@ -56,7 +56,7 @@ describe('Hotfix 23-jul — corrección durante la ejecución (el caso real del 
 
 describe('saldoRealDe — el anticipo girado es un hecho consumado', () => {
   it('sin giro: saldo por el % teórico', () => {
-    expect(saldoRealDe(pre)).toBe(20_000_000 - anticipoValorDe(pre))   // 10M
+    expect(saldoRealDe(pre)).toBe(20_000_000 - anticipoValorDe(pre)!)   // 10M
   })
   it('con giro: saldo contra el valor GIRADO (no descuadra el anticipo)', () => {
     const conGiro = {

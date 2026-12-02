@@ -673,7 +673,14 @@ export default function PanelSigp() {
                     <p className="text-xs text-gray-400 mt-2">Dato económico — requiere permisos de compras</p>
                   </div>
                 ) : margenReal.valor === null ? (
-                  <p className="text-sm text-gray-400 py-6 text-center flex-1">Sin datos aún</p>
+                  <div className="flex-1 py-6 text-center">
+                    <p className="text-sm text-gray-400">Sin datos aún</p>
+                    {margenReal.excluidos_sin_base > 0 && (
+                      <p className="text-[11px] text-amber-700 mt-1" data-margen="excluidos-sin-base">
+                        {margenReal.excluidos_sin_base} proyecto(s) excluido(s) por falta de base
+                      </p>
+                    )}
+                  </div>
                 ) : (
                   <div className="flex-1">
                     <div className="flex items-center gap-2 flex-wrap mb-1.5">
@@ -686,6 +693,14 @@ export default function PanelSigp() {
                       utilidad {fmtMoney(margenReal.utilidad)} de {fmtMoney(margenReal.venta)} · {margenReal.proyectos} proyecto(s) ejecutado(s)+
                     </p>
                     <p className="text-[11px] text-gray-400 mt-1">venta pactada − costo real (canasta completa de compras)</p>
+                    {/* Punto C (02-dic): la exclusión por falta de base se DICE —
+                        excluir sin avisar movería el agregado en silencio. */}
+                    {margenReal.excluidos_sin_base > 0 && (
+                      <p className="text-[11px] text-amber-700 mt-1" data-margen="excluidos-sin-base"
+                        title="Proyectos ejecutados sin venta antes de IVA legible (ni congelada ni derivable de su versión de cotización): quedan fuera del agregado en vez de contarse con el IVA adentro.">
+                        {margenReal.excluidos_sin_base} proyecto(s) excluido(s) por falta de base
+                      </p>
+                    )}
                   </div>
                 )}
 

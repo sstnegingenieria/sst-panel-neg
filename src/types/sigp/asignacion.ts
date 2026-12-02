@@ -33,6 +33,10 @@ import type {
   CierreAnticipado, TipoCierreAnticipado,
 } from './proyecto'
 import { modalidadDe, totalComprasReembolsos, anticipoValorDe, promedioEvaluacion, esPuntajeValido, CRITERIOS_EVALUACION } from './proyecto'
+import {
+  construirFactura, trazaFacturaDe, cambioFactura, textoFactura, totalConIvaDe, avisoIvaDe,
+} from './desgloseFactura'
+import type { ModalidadFactura, DesgloseFactura, ComponentesFactura, TrazaFactura } from './desgloseFactura'
 
 // ── Máquina de la asignación ─────────────────────────────────────────────────
 
@@ -132,8 +136,15 @@ export interface PreliquidacionAsignacion {
    *  átomos sobre una migrada (condición A: si la base cambió, el rótulo
    *  cambia con ella; `legacy` queda solo como PROCEDENCIA del badge). */
   base_margen?: BaseMargenAsignacion
+  /** Costo de NEG con el contratista = base ANTES de IVA del desglose de
+   *  factura (02-dic). */
   valor_contratista: number
+  /** % de anticipo — sobre el TOTAL CON IVA del desglose (02-dic). */
   anticipo_pct: number
+  /** Desglose IVA/AIU (02-dic): ausente ⇒ 'sin_iva' (migración perezosa). */
+  modalidad_factura?: ModalidadFactura
+  /** Copia congelada de componentes + derivados (desgloseFactura.ts). */
+  desglose_factura?: DesgloseFactura
   observaciones?: Record<string, string>
   definida_por: string
   fecha_definicion: Timestamp
@@ -188,6 +199,13 @@ export const hayAnticipoGirado = (pre: PreConGiros): boolean =>
  *  total es la única cifra con dueño. */
 export const giroSobreAcordado = (valorContratista: number, sumaGirada: number): boolean =>
   sumaGirada > valorContratista
+
+/** Valor ACORDADO total contra el que se avisa el sobre-giro (02-dic): lo
+ *  RECONOCIDO al contratista = total con IVA del desglose. En sin_iva y en
+ *  históricos es valor_contratista, como siempre. Sin desglose derivable
+ *  (doc malformado) cae a valor_contratista — es solo el umbral de un AVISO. */
+export const acordadoDe = (pre: Pick<PreliquidacionAsignacion, 'valor_contratista' | 'modalidad_factura' | 'desglose_factura'>): number =>
+  totalConIvaDe(pre) ?? pre.valor_contratista
 
 const textoSobreAcordado = (suma: number, acordado: number): string =>
   ` · ⚠ GIRO SOBRE EL VALOR ACORDADO — Σ girado (${suma}) supera el valor acordado (${acordado}); registrado con las dos cifras a la vista`
@@ -404,6 +422,10 @@ export interface EntradaHistorialAsignacion {
   por_nombre?: string
   fecha: Timestamp
   motivo?: string
+  /** Desglose de factura ANTES/DESPUÉS de una corrección o ajuste que lo
+   *  cambia (02-dic) — copia congelada, verificable sin leer el texto. */
+  desglose_antes?: TrazaFactura
+  desglose_despues?: TrazaFactura
 }
 
 /** Doc de `proyectos/{pid}/asignaciones/{aid}`. */
@@ -1265,7 +1287,14 @@ export function patchCerrarDirecta(
  *  `valor_alcance` = CD de SUS átomos, congelado aquí (base del margen). */
 export function patchDefinirPreliquidacion(
   a: AsignacionContratista,
-  datos: { valor_contratista: number; anticipo_pct: number; observaciones?: Record<string, string> },
+  datos: {
+    /** OBLIGATORIA y sin default (02-dic): sin ella el builder devuelve null. */
+    modalidad_factura: ModalidadFactura | undefined
+    /** Componentes del desglose según la modalidad (desgloseFactura.ts). */
+    componentes: ComponentesFactura
+    anticipo_pct: number
+    observaciones?: Record<string, string>
+  },
   alcance: ContextoAlcance,
   uid: string,
   fecha: Timestamp,
@@ -1274,11 +1303,16 @@ export function patchDefinirPreliquidacion(
   // entra por patchEstimarDirecta (los builders de cada tipo no se cruzan).
   if (tipoDe(a) === 'administracion_directa') return null
   if (a.estado !== 'asignada' && a.estado !== 'preliquidacion_definida') return null
-  if (!(datos.valor_contratista > 0)) return null
+  // 02-dic: el valor del contratista SALE del desglose (base antes de IVA) —
+  // jamás se digita aparte y diverge.
+  const factura = construirFactura(datos.modalidad_factura, datos.componentes)
+  if (!factura) return null
   const pre: PreliquidacionAsignacion = {
     valor_alcance: valorAlcanceDe(a.atomos, alcance, a.atomos_nivel),
-    valor_contratista: datos.valor_contratista,
+    valor_contratista: factura.valor_contratista,
     anticipo_pct: datos.anticipo_pct,
+    modalidad_factura: factura.modalidad_factura,
+    desglose_factura: factura.desglose_factura,
     ...(datos.observaciones ? { observaciones: datos.observaciones } : {}),
     definida_por: uid,
     fecha_definicion: fecha,
@@ -1288,15 +1322,26 @@ export function patchDefinirPreliquidacion(
   // Parte E: el margen que el gestor tenía A LA VISTA al definir — constancia
   // solo si hubo aviso (negativo o implausible); el flag lo deriva el builder.
   const margen = margenEnVivoDe(pre.valor_alcance,
-    datos.valor_contratista + (a.modalidad === 'solo_mano_obra' ? (a.valor_materiales ?? 0) : 0))
+    pre.valor_contratista + (a.modalidad === 'solo_mano_obra' ? (a.valor_materiales ?? 0) : 0))
+  const traza = trazaFacturaDe(pre)
+  const aviso = avisoIvaDe(factura.modalidad_factura, factura.desglose_factura)
   return {
     sub: { estado: 'preliquidacion_definida', preliquidacion: pre, fecha_actualizacion: fecha },
     margen,
-    entradaHistorial: entrada(a.estado, 'preliquidacion_definida', uid, fecha,
-      `Preliquidación definida — contratista ${datos.valor_contratista} · alcance (CD) ${pre.valor_alcance}` +
-      constanciaMargen(margen)),
+    entradaHistorial: {
+      ...entrada(a.estado, 'preliquidacion_definida', uid, fecha,
+        `Preliquidación definida — contratista ${pre.valor_contratista} · alcance (CD) ${pre.valor_alcance}` +
+        ` · factura ${textoFactura(traza)}` +
+        (aviso ? textoAvisoIva(aviso) : '') +
+        constanciaMargen(margen)),
+      desglose_despues: traza,
+    },
   }
 }
+
+/** Constancia del aviso IVA ≠ 19 % (no bloquea; queda dicho con las cifras). */
+const textoAvisoIva = (av: { iva: number; esperado: number; base_gravable: number }): string =>
+  ` · ⚠ IVA ${av.iva} ≠ 19 % de su base gravable ${av.base_gravable} (esperado ${Math.round(av.esperado)}) — registrado sabiéndolo`
 
 /** Aprobar (titular sin salvedad; respaldo GG/GI/admin CON salvedad — quién
  *  puede qué lo juzgan UI y regla, como siempre). */
@@ -1334,7 +1379,7 @@ export function patchGirarAnticipo(
   const giros = [...girosDe(pre), anticipo]
   const { anticipo: _legacy, ...sinLegacy } = pre
   const suma = giros.filter(g => !g.anulado).reduce((s, g) => s + (g.valor || 0), 0)
-  const sobreAcordado = giroSobreAcordado(pre.valor_contratista, suma)
+  const sobreAcordado = giroSobreAcordado(acordadoDe(pre), suma)
   return {
     sub: {
       estado: 'anticipo_girado',
@@ -1344,7 +1389,7 @@ export function patchGirarAnticipo(
     sobreAcordado,
     entradaHistorial: entrada('preliquidacion_aprobada', 'anticipo_girado', uid, fecha,
       `Anticipo girado — ${anticipo.valor}` +
-      (sobreAcordado ? textoSobreAcordado(suma, pre.valor_contratista) : '')),
+      (sobreAcordado ? textoSobreAcordado(suma, acordadoDe(pre)) : '')),
   }
 }
 
@@ -1367,7 +1412,7 @@ export function patchGirarAnticipoAdicional(
   const giros = [...girosDe(pre), { ...giro, motivo: giro.motivo.trim() }]
   const { anticipo: _legacy, ...sinLegacy } = pre
   const suma = giros.filter(g => !g.anulado).reduce((s, g) => s + (g.valor || 0), 0)
-  const sobreAcordado = giroSobreAcordado(pre.valor_contratista, suma)
+  const sobreAcordado = giroSobreAcordado(acordadoDe(pre), suma)
   return {
     sub: { preliquidacion: { ...sinLegacy, giros }, fecha_actualizacion: fecha },
     numero: giros.length,
@@ -1376,7 +1421,7 @@ export function patchGirarAnticipoAdicional(
     entradaHistorial: entrada('anticipo_girado', 'anticipo_girado', uid, fecha,
       `Anticipo ADICIONAL girado — ${giro.valor} (giro ${giros.length}) · Σ girado ${suma}` +
       ` · Motivo de la insuficiencia: ${giro.motivo.trim()}` +
-      (sobreAcordado ? textoSobreAcordado(suma, pre.valor_contratista) : '')),
+      (sobreAcordado ? textoSobreAcordado(suma, acordadoDe(pre)) : '')),
   }
 }
 
@@ -1611,7 +1656,7 @@ export function patchCorregirAnticipo(
       }
     : g)
   const suma = girosN.filter(g => !g.anulado).reduce((s, g) => s + (g.valor || 0), 0)
-  const sobreAcordado = giroSobreAcordado(pre.valor_contratista, suma)
+  const sobreAcordado = giroSobreAcordado(acordadoDe(pre), suma)
   return {
     sub: {
       preliquidacion: { ...sinLegacy, giros: girosN },
@@ -1621,7 +1666,7 @@ export function patchCorregirAnticipo(
     sobreAcordado,
     entradaHistorial: entrada('anticipo_girado', 'anticipo_girado', uid, fecha,
       `Corrección de anticipo — giro ${idx + 1}: ${viejo} → ${datos.valor} · Σ girado ${suma} · Motivo: ${motivo.trim()}` +
-      (sobreAcordado ? textoSobreAcordado(suma, pre.valor_contratista) : '')),
+      (sobreAcordado ? textoSobreAcordado(suma, acordadoDe(pre)) : '')),
   }
 }
 
@@ -1635,7 +1680,12 @@ export function patchCorregirAnticipo(
 export function patchCorregirPreliquidacion(
   a: AsignacionContratista,
   proyectoEnEjecucion: boolean,
-  datos: { valor_contratista: number; anticipo_pct: number },
+  /** 02-dic — con `modalidad_factura` + `componentes` el valor SALE del
+   *  desglose (base antes de IVA) y `valor_contratista` se ignora; sin ellos
+   *  (camino previo) se corrige el valor único: válido en históricos y en
+   *  sin_iva declarado, RECHAZADO (null) si la preliquidación declara IVA/AIU
+   *  — cambiar la base sin su desglose lo dejaría divergente. */
+  datos: { valor_contratista?: number; anticipo_pct: number; modalidad_factura?: ModalidadFactura; componentes?: ComponentesFactura },
   motivo: string,
   uid: string,
   fecha: Timestamp,
@@ -1653,21 +1703,32 @@ export function patchCorregirPreliquidacion(
   // 13-nov (caso 058): cero NUNCA — misma exigencia que definir
   // (patchDefinirPreliquidacion). Un costo de cero con anticipo girado no
   // tiene razón posible; la palanca rota lo escribió una vez y no vuelve.
-  if (!(datos.valor_contratista > 0)) return null
   if (a.estado === 'liquidada' || a.estado === 'cancelada') return null
-  const sinCambio = pre.valor_contratista === datos.valor_contratista && pre.anticipo_pct === datos.anticipo_pct
+  const res = resolverFacturaCorreccion(pre, datos)
+  if (!res) return null
+  const { valor: valorNuevo, factura } = res
+  if (!(valorNuevo > 0)) return null
+  const preNuevaFactura = { valor_contratista: valorNuevo, ...(factura ?? { modalidad_factura: pre.modalidad_factura, desglose_factura: pre.desglose_factura }) }
+  const cambiaFactura = cambioFactura(pre, preNuevaFactura)
+  const sinCambio = pre.valor_contratista === valorNuevo && pre.anticipo_pct === datos.anticipo_pct && !cambiaFactura
   if (sinCambio) return null
   const margen = margenEnVivoDe(
     alcance ? valorAlcanceDe(a.atomos, alcance, a.atomos_nivel) : pre.valor_alcance,
-    datos.valor_contratista + (a.modalidad === 'solo_mano_obra' ? (a.valor_materiales ?? 0) : 0))
+    valorNuevo + (a.modalidad === 'solo_mano_obra' ? (a.valor_materiales ?? 0) : 0))
   const girado = hayAnticipoGirado(pre) ? anticipoTotalDe(pre) : 0
+  // Lo RECONOCIDO tras la corrección (total con IVA) — contra él se mide el
+  // "por debajo de lo girado" (en sin_iva es el mismo valor de siempre).
+  const reconocidoNuevo = totalConIvaDe(preNuevaFactura) ?? valorNuevo
+  const trazaAntes = trazaFacturaDe(pre)
+  const trazaDespues = trazaFacturaDe(preNuevaFactura)
+  const aviso = factura ? avisoIvaDe(factura.modalidad_factura, factura.desglose_factura) : null
   const revierte = !proyectoEnEjecucion && (a.estado === 'preliquidacion_aprobada' || a.estado === 'anticipo_girado')
   const ajuste = proyectoEnEjecucion
   const { aprobada_por: _ap, fecha_aprobacion: _fa, ...base } = pre
   const nueva: PreliquidacionAsignacion = revierte
-    ? { ...base, valor_contratista: datos.valor_contratista, anticipo_pct: datos.anticipo_pct }
+    ? { ...base, valor_contratista: valorNuevo, anticipo_pct: datos.anticipo_pct, ...(factura ?? {}) }
     : {
-        ...pre, valor_contratista: datos.valor_contratista, anticipo_pct: datos.anticipo_pct,
+        ...pre, valor_contratista: valorNuevo, anticipo_pct: datos.anticipo_pct, ...(factura ?? {}),
         ...(ajuste ? { ajuste_pendiente_liquidacion: true } : {}),
       }
   const estadoNuevo: EstadoAsignacion = revierte ? 'preliquidacion_definida' : a.estado
@@ -1679,8 +1740,11 @@ export function patchCorregirPreliquidacion(
     // corregir ES revisar: si había señal de alcance, el caller la borra
     // (deleteField) en el mismo write — indicado por este flag.
     resuelveSenal: !!a.alcance_desactualizado,
-    entradaHistorial: entrada(a.estado, estadoNuevo, uid, fecha,
-      `Corrección de preliquidación — ${pre.valor_contratista} → ${datos.valor_contratista} · Motivo: ${motivo.trim()}` +
+    entradaHistorial: { ...entrada(a.estado, estadoNuevo, uid, fecha,
+      `Corrección de preliquidación — ${pre.valor_contratista} → ${valorNuevo} · Motivo: ${motivo.trim()}` +
+      // 02-dic: el desglose de factura ANTES y DESPUÉS, dicho y estructurado.
+      (cambiaFactura ? ` · factura: ${textoFactura(trazaAntes)} → ${textoFactura(trazaDespues)}` : '') +
+      (aviso ? textoAvisoIva(aviso) : '') +
       (revierte ? ' · REVIERTE la aprobación: requiere re-aprobación' : '') +
       (ajuste ? ' · AJUSTE en ejecución — pendiente de reconocer en la liquidación' : '') +
       (a.alcance_desactualizado ? ' · resuelve la señal de alcance desactualizado' : '') +
@@ -1688,13 +1752,38 @@ export function patchCorregirPreliquidacion(
       // 13-nov: las CIFRAS del caso con girado encima — por debajo de lo
       // girado se dice con los dos números, y la confirmación consciente
       // queda con los números que el que corrigió tuvo a la vista.
-      (girado > 0 && datos.valor_contratista < girado
-        ? ` · ⚠ queda POR DEBAJO de lo girado — Σ girado ${girado} sobre valor ${datos.valor_contratista}` : '') +
+      (girado > 0 && reconocidoNuevo < girado
+        ? ` · ⚠ queda POR DEBAJO de lo girado — Σ girado ${girado} sobre valor ${reconocidoNuevo}` : '') +
       (confirmadoConCifras
-        ? ` · CONFIRMADO con las cifras a la vista (valor ${datos.valor_contratista} · Σ girado ${girado}` +
+        ? ` · CONFIRMADO con las cifras a la vista (valor ${reconocidoNuevo} · Σ girado ${girado}` +
           (margen.margen_pct != null ? ` · margen ${Math.round(margen.margen_pct * 10) / 10} %` : '') + ')'
         : '')),
+      ...(cambiaFactura || pre.valor_contratista !== valorNuevo
+        ? { desglose_antes: trazaAntes, desglose_despues: trazaDespues } : {}),
+    },
   }
+}
+
+/** Resuelve el valor y el bloque de factura de una CORRECCIÓN (02-dic).
+ *  null = la corrección no es válida (desglose incompleto, o valor único
+ *  sobre una preliquidación que declara IVA/AIU). `factura` undefined = el
+ *  registro conserva su forma (histórico sin modalidad sigue sin ella). */
+export function resolverFacturaCorreccion(
+  pre: Pick<PreliquidacionAsignacion, 'valor_contratista' | 'modalidad_factura' | 'desglose_factura'>,
+  datos: { valor_contratista?: number; modalidad_factura?: ModalidadFactura; componentes?: ComponentesFactura },
+): { valor: number; factura?: { modalidad_factura: ModalidadFactura; desglose_factura: DesgloseFactura } } | null {
+  if (datos.modalidad_factura || datos.componentes) {
+    const f = construirFactura(datos.modalidad_factura, datos.componentes)
+    if (!f) return null
+    return { valor: f.valor_contratista, factura: { modalidad_factura: f.modalidad_factura, desglose_factura: f.desglose_factura } }
+  }
+  const valor = datos.valor_contratista
+  if (valor === undefined) return null
+  if (!pre.modalidad_factura) return { valor }
+  if (pre.modalidad_factura !== 'sin_iva')
+    return valor === pre.valor_contratista ? { valor } : null
+  const f = construirFactura('sin_iva', { valor_base: valor })
+  return f ? { valor, factura: { modalidad_factura: f.modalidad_factura, desglose_factura: f.desglose_factura } } : null
 }
 
 /** LIQUIDAR la asignación (B3b por-asignación — el camino que NUNCA ha corrido
@@ -1731,13 +1820,19 @@ export function patchLiquidarAsignacion(
   if (!pre) return null
 
   // Cierre anticipado: se concilia lo INCURRIDO, no el pactado completo.
-  const manoObra = esCancelacion ? (a.cancelacion?.incurrido.anticipo ?? 0) : pre.valor_contratista
+  // 02-dic: lo RECONOCIDO por la mano de obra es el TOTAL CON IVA del
+  // desglose (en sin_iva/históricos = valor_contratista, idéntico a antes).
+  // Sin desglose derivable (doc malformado) NO se liquida: jamás un número
+  // inventado en un documento de pago.
+  const reconocido = esCancelacion ? (a.cancelacion?.incurrido.anticipo ?? 0) : totalConIvaDe(pre)
+  if (reconocido === null) return null
+  const manoObra = reconocido
   const compras = a.compras_reembolsos ?? []
   const diferencia = totalComprasReembolsos(compras)
   const totalFinal = manoObra + diferencia
   // 28-oct: el anticipo descontado es la SUMA de giros vivos (anticipos
   // múltiples) — con uno solo es el mismo número de siempre.
-  const anticipoGirado = hayAnticipoGirado(pre) ? anticipoTotalDe(pre) : (esCancelacion ? 0 : anticipoValorDe(pre))
+  const anticipoGirado = hayAnticipoGirado(pre) ? anticipoTotalDe(pre) : (esCancelacion ? 0 : (anticipoValorDe(pre) ?? 0))
   const retenciones = datos.retenciones ?? []
   const totalRet = retenciones.reduce((s, r) => s + (r.valor || 0), 0)
   const saldoFinal = totalFinal - anticipoGirado - totalRet
@@ -1941,6 +2036,12 @@ export function patchAjustarAtomos(
 
   const pre = a.preliquidacion
   if (pre && !(valorConfirmado != null && valorConfirmado > 0)) return null
+  // 02-dic: con desglose IVA/AIU declarado, el valor solo se CONFIRMA igual
+  // aquí — cambiarlo exige "Corregir preliquidación" con su desglose (si no,
+  // la base y su factura divergirían). sin_iva declarado: el valor único
+  // arrastra su desglose.
+  const facturaAjuste = pre ? resolverFacturaCorreccion(pre, { valor_contratista: valorConfirmado! }) : null
+  if (pre && !facturaAjuste) return null
   const valorViejo = pre?.valor_contratista
   const estabaAprobada = !!pre?.aprobada_por
   const revierte = !!pre && estabaAprobada && !proyectoEnEjecucion
@@ -1950,7 +2051,11 @@ export function patchAjustarAtomos(
   // ser legítimo y resolverse en la liquidación) pero queda DICHO en el
   // momento y en el historial — no como descubrimiento tres meses después.
   const girado = anticipoTotalDe(pre)   // 28-oct: contra la SUMA de giros vivos
-  const sobreGiro = !!pre && girado > 0 && valorConfirmado! < girado
+  // 02-dic: contra lo RECONOCIDO (total con IVA; en sin_iva = el valor).
+  const reconocidoAjuste = pre
+    ? (totalConIvaDe({ ...pre, valor_contratista: valorConfirmado!, ...(facturaAjuste?.factura ?? {}) }) ?? valorConfirmado!)
+    : 0
+  const sobreGiro = !!pre && girado > 0 && reconocidoAjuste < girado
   // Margen en vivo también AQUÍ (30-oct): el ajuste es justo donde cambia la
   // VENTA — al soltar ítems baja lo que este contratista cubre, y el valor se
   // confirmaba sin mostrar contra qué. Anterior al lado del nuevo.
@@ -1970,6 +2075,7 @@ export function patchAjustarAtomos(
       valor_alcance: valorAlcanceDe(atomosNuevos, alcance, v.nivel),
       base_margen: 'cd_atomos' as BaseMargenAsignacion,
       valor_contratista: valorConfirmado!,
+      ...(facturaAjuste?.factura ?? {}),
       ...(ajusteEnEjecucion && estabaAprobada ? { ajuste_pendiente_liquidacion: true } : {}),
     }
   }
@@ -2108,6 +2214,9 @@ export function sintetizarAsignacionLegacy(
         valor_alcance: pre.valor_venta,
         valor_contratista: pre.valor_contratista,
         anticipo_pct: pre.anticipo_pct,
+        // 02-dic: el desglose de factura viaja tal cual (ausente ⇒ sin_iva).
+        ...(pre.modalidad_factura ? { modalidad_factura: pre.modalidad_factura } : {}),
+        ...(pre.desglose_factura ? { desglose_factura: pre.desglose_factura } : {}),
         ...(pre.observaciones ? { observaciones: pre.observaciones } : {}),
         definida_por: pre.definida_por,
         fecha_definicion: pre.fecha_definicion,
