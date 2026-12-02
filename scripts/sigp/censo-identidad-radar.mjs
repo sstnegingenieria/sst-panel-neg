@@ -6,19 +6,37 @@
 //
 // La respuesta se calcula agrupando por `radar.portafolio` — el identificador
 // de PROCESO del conjunto abierto (`id_del_portafolio`). El doc id del radar
-// sale de `id_del_proceso`, que NO es el proceso: es la FASE. Un proceso que
-// pasa por observaciones → manifestación → oferta publica tres filas con tres
-// `id_del_proceso` distintos, y el radar las guarda como tres documentos.
-// Medido sobre el conjunto abierto el 2-dic-2026, universo del radar (Bogotá +
-// Cundinamarca, las 4 modalidades de ingesta, histórico completo, sin filtros
-// de fecha): 203.662 filas corresponden a 150.329 portafolios — 53.333
-// documentos de sobra, el 26,2 % de 203.662.
+// sale de `id_del_proceso`, que NO es el proceso: es la FASE.
 //
-// Este script mide cuánto de eso cayó en el pozo REAL, que es lo que decide el
+// ── OJO: LA FUSIÓN YA EXISTE DESDE EL 14-NOV-2026 ───────────────────────────
+// `resolverDestinoPorPortafolio` (radarCorrida.ts, acto 3a, PR #276) enruta las
+// fases de un mismo portafolio AL MISMO documento, así que el radar ya NO crea
+// un documento por fase. Dos consecuencias para leer la salida de este script:
+//
+//  · Un grupo duplicado es, con alta probabilidad, RESIDUO anterior a esa
+//    fecha. La fusión conserva por diseño los documentos que ya existen (la
+//    primera vía es "si el doc id propio ya existe, se usa ese"), así que lo
+//    que nació separado sigue separado hasta que alguien lo una.
+//  · Un documento SIN `radar.portafolio` también es anterior al 14-nov: el
+//    campo entró entonces. En el ORIGEN no hay filas sin portafolio — medido
+//    el 2-dic-2026: 0 nulos y 0 vacíos en 9.105.313 filas, 100 % con prefijo
+//    `CO1.BDOS.`. (El "9,1 % sin portafolio" que menciona un comentario de
+//    radarCorrida.ts es otra cosa: el complemento de una medición de fases que
+//    cruzan, no la proporción de filas sin el campo.)
+//
+// Magnitud de lo que la fusión evita, medida sobre el conjunto abierto el
+// 2-dic-2026 en el universo del radar (Bogotá + Cundinamarca, las 4 modalidades
+// de ingesta, histórico completo, sin filtros de fecha): 203.662 filas
+// corresponden a 150.329 portafolios — 53.333 documentos de sobra, el 26,2 %
+// de 203.662, si el id de fase se usara sin fusión.
+//
+// Este script mide cuánto de eso quedó en el pozo REAL, que es lo que decide el
 // acto 3b. La predicción falsable es que cada grupo duplicado sea una cadena de
 // fases: mismo portafolio, mismo número de proceso salvo los sufijos de fase,
-// `id_secop` distintos. Si aparece un grupo que NO encaje en eso, la causa es
-// otra y hay que mirarla antes de tocar nada.
+// `id_secop` distintos. Si aparece un grupo que NO encaje en eso —o si dentro
+// de un grupo se mezclan los prefijos `hist_` y `secop_`, que son dos espacios
+// de identificadores que la fusión NO cruza— la causa es otra y hay que mirarla
+// antes de tocar nada.
 //
 // ── POR QUÉ ES UN SCRIPT Y NO UN TEST ──────────────────────────────────────
 // El pozo cambia todos los días: un test con un número adentro se rompe solo.
