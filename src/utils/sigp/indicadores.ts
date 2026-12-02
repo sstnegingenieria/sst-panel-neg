@@ -272,18 +272,35 @@ export const ventaBaseDe = (p: Proyecto): number | null => {
   return p.preliquidacion?.valor_venta_antes_iva ?? snapBase
 }
 
-export function utilidadRealDe(p: Proyecto, comprasTotal: number): number | null {
+/** Costo ejecutado SI el proyecto pasa todos los gates del margen real
+ *  previos a la base (alcance vigente, cobertura completa, desde 'ejecutado');
+ *  null si alguno lo deja fuera. */
+function costoParaMargenDe(p: Proyecto, comprasTotal: number): number | null {
   if (p.alcance_desactualizado) return null
   // P2-2: señal de alcance viva en alguna asignación, o cobertura incompleta
   // → sin número (mismo principio, ahora por-asignación).
   if ((p.resumen_asignaciones?.alcance_desactualizado ?? 0) > 0) return null
   if (excluidoPorCobertura(p)) return null
-  const ce = costoEjecutadoDe(p, comprasTotal)
+  return costoEjecutadoDe(p, comprasTotal)
+}
+
+export function utilidadRealDe(p: Proyecto, comprasTotal: number): number | null {
+  const ce = costoParaMargenDe(p, comprasTotal)
   if (ce == null) return null
   // Venta antes de IVA (misma fuente que el agregado — ventaBaseDe).
   const venta = ventaBaseDe(p)
   if (venta == null || venta <= 0) return null
   return venta - ce
+}
+
+/** Punto C (02-dic): ¿el proyecto ENTRARÍA al margen real (pasa todos los
+ *  demás gates) pero queda FUERA solo porque no hay venta antes de IVA
+ *  legible? El tablero lo CUENTA y lo dice — excluir sin avisar cambiaría el
+ *  agregado en silencio. */
+export const excluidoPorFaltaDeBase = (p: Proyecto, comprasTotal: number): boolean => {
+  if (costoParaMargenDe(p, comprasTotal) == null) return false
+  const venta = ventaBaseDe(p)
+  return venta == null || venta <= 0
 }
 
 export interface ValorMargenReal {
@@ -292,6 +309,9 @@ export interface ValorMargenReal {
   utilidad: number              // Σ utilidad real $
   venta: number                 // Σ venta $
   proyectos: number             // n proyectos que entran (ejecutado+)
+  /** Punto C: n proyectos que entrarían pero quedan FUERA por falta de base
+   *  (venta antes de IVA ilegible) — se muestra, jamás se esconde. */
+  excluidos_sin_base: number
 }
 
 /** Indicador OPERATIVO (no ISO oficial). Semáforo (decisión Giovanny: más
@@ -303,13 +323,14 @@ export function indMargenReal(
   const entradas = proyectos
     .map(p => ({ p, ur: utilidadRealDe(p, comprasPorProyecto[p.id] ?? 0), vb: ventaBaseDe(p) }))
     .filter((x): x is { p: Proyecto; ur: number; vb: number } => x.ur != null && x.vb != null && x.vb > 0)
-  if (entradas.length === 0) return { valor: null, semaforo: null, utilidad: 0, venta: 0, proyectos: 0 }
+  const excluidos_sin_base = proyectos.filter(p => excluidoPorFaltaDeBase(p, comprasPorProyecto[p.id] ?? 0)).length
+  if (entradas.length === 0) return { valor: null, semaforo: null, utilidad: 0, venta: 0, proyectos: 0, excluidos_sin_base }
   const utilidad = entradas.reduce((s, x) => s + x.ur, 0)
   const venta = entradas.reduce((s, x) => s + x.vb, 0)
   const margen = (utilidad / venta) * 100
   const semaforo: Semaforo | null =
     metaPct == null ? null : margen >= metaPct ? 'verde' : margen >= metaPct - 5 ? 'ambar' : 'rojo'
-  return { valor: margen, semaforo, utilidad, venta, proyectos: entradas.length }
+  return { valor: margen, semaforo, utilidad, venta, proyectos: entradas.length, excluidos_sin_base }
 }
 
 export function proyectosPorEstado(proyectos: Proyecto[]): Record<string, number> {

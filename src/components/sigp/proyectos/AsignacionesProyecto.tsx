@@ -21,7 +21,7 @@ import { db, storage } from '../../../firebase/config'
 import { useAuth } from '../../../contexts/AuthContext'
 import { toast } from '../../shared/Toast'
 import Modal from '../../shared/Modal'
-import { fmtMoney, fmtNum } from '../../../utils/sigp/formato'
+import { fmtMoney, fmtMoneyO, fmtNum } from '../../../utils/sigp/formato'
 import { importarModulo, ErrorVersionNueva } from '../../../utils/cargaPerezosa'
 import {
   asignacionesDe, coberturaDe, detectarDesincronizacion, resumenAsignacionesDe,
@@ -39,7 +39,7 @@ import {
   margenImplicitoDe, requiereRevisionCobertura, UMBRAL_MARGEN_IMPLICITO_REVISAR_PCT,
   margenEnVivoDe,
   baseMargenDe, ETIQUETA_BASE_MARGEN, universoDe, atomosEfectivosDe, atomosHuerfanosDe, resumenAtomosPorGrupo,
-  ESTADO_ASIG_LABEL, ESTADO_ASIG_COLOR,
+  ESTADO_ASIG_LABEL, ESTADO_ASIG_COLOR, acordadoDe,
 } from '../../../types/sigp/asignacion'
 import type { AsignacionContratista, MedioPagoSaldo } from '../../../types/sigp/asignacion'
 import { idVerificacion } from '../../../types/sigp/verificacionSst'
@@ -56,6 +56,9 @@ import type { VersionCotizacion } from '../../../types/sigp/cotizacion'
 import type { Proyecto, ModalidadContratista, RetencionLiquidacion, CompraReembolso } from '../../../types/sigp/proyecto'
 import { aprobacionRequiereSalvedad, puedeLiquidarUI } from '../../../types/sigp/permisos'
 import InputExpresion from '../cotizaciones/InputExpresion'
+import EditorDesgloseFactura from './EditorDesgloseFactura'
+import { derivarFactura, construirFactura, facturaDe, totalConIvaDe, MODALIDAD_FACTURA_CORTA } from '../../../types/sigp/desgloseFactura'
+import type { ModalidadFactura, ComponentesFactura } from '../../../types/sigp/desgloseFactura'
 
 interface Props {
   proyecto: Proyecto
@@ -95,7 +98,7 @@ function PanelMargenVivo({ venta, costo, anterior }: { venta: number; costo: num
     <div className="space-y-1.5">
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
         <div><span className="text-gray-500 block">Venta de sus actividades</span><span className="font-mono font-semibold">{fmtMoney(m.venta)}</span></div>
-        <div><span className="text-gray-500 block">Costo asignado</span><span className="font-mono font-semibold">{fmtMoney(m.costo)}</span></div>
+        <div><span className="text-gray-500 block">Costo asignado</span><span className={`font-mono font-semibold ${sinCosto ? 'text-gray-400' : ''}`}>{sinCosto ? '—' : fmtMoney(m.costo)}</span></div>
         <div><span className="text-gray-500 block">Utilidad NEG</span><span className={`font-mono font-semibold ${sinCosto ? 'text-gray-400' : m.utilidad < 0 ? 'text-red-700' : 'text-brand-700'}`}>{sinCosto ? '—' : fmtMoney(m.utilidad)}</span></div>
         <div>
           <span className="text-gray-500 block">{ant ? 'Margen (antes → ahora)' : 'Margen'}</span>
@@ -449,27 +452,40 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
   const [definirTarget, setDefinirTarget] = useState<AsignacionContratista | null>(null)
   const [definirValor, setDefinirValor] = useState<number | undefined>(undefined)
   const [definirPct, setDefinirPct] = useState<number | undefined>(50)
+  // 02-dic: desglose de factura — modalidad OBLIGATORIA sin default (una
+  // preliquidación NUEVA abre sin modalidad; redefinir antes de aprobar
+  // precarga SOLO la que el registro declara). En sin_iva el valor único es
+  // `definirValor` (con su palanca de margen); en IVA/AIU, los componentes.
+  const [definirModalidad, setDefinirModalidad] = useState<ModalidadFactura | undefined>(undefined)
+  const [definirComps, setDefinirComps] = useState<ComponentesFactura>({})
+  const definirComponentes: ComponentesFactura = definirModalidad === 'sin_iva' ? { valor_base: definirValor } : definirComps
+  const definirFactura = construirFactura(definirModalidad, definirComponentes)
+  const definirBase = derivarFactura(definirModalidad, definirComponentes).base_antes_iva
 
   const abrirDefinir = (a: AsignacionContratista) => {
-    setDefinirValor(a.preliquidacion?.valor_contratista)
-    setDefinirPct(a.preliquidacion?.anticipo_pct ?? 50)
+    const pre = a.preliquidacion
+    setDefinirValor(pre?.valor_contratista)
+    setDefinirPct(pre?.anticipo_pct ?? 50)
+    setDefinirModalidad(pre?.modalidad_factura)
+    setDefinirComps(pre?.modalidad_factura ? facturaDe(pre).componentes : {})
     setDefinirTarget(a)
   }
   const definir = async () => {
-    if (!definirTarget || !(definirValor !== undefined && definirValor > 0)) return
+    if (!definirTarget || !definirFactura) return
     setAplicando(true)
     try {
       const ahora = Timestamp.now()
       const vigentes = await asegurarMigrado(proyecto, subdocs)
       const target = vigentes.find(x => x.id === definirTarget.id) ?? definirTarget
       const r = patchDefinirPreliquidacion(target,
-        { valor_contratista: definirValor, anticipo_pct: definirPct ?? 50 }, proyecto.snapshot, user?.uid ?? '', ahora)
-      if (!r) { toast('La preliquidación solo se define antes de aprobar', 'error'); return }
+        { modalidad_factura: definirModalidad, componentes: definirComponentes, anticipo_pct: definirPct ?? 50 },
+        proyecto.snapshot, user?.uid ?? '', ahora)
+      if (!r) { toast('La preliquidación solo se define antes de aprobar, con la modalidad de factura y su desglose completos', 'error'); return }
       const trasPatch = vigentes.map(x => x.id === target.id
         ? { ...x, ...r.sub, historial: [...x.historial, conAutor(r.entradaHistorial, user?.uid, user?.nombre)] } as AsignacionContratista : x)
       await escribirAsignacion(proyecto.id, proyecto.snapshot, target.id,
         { ...r.sub, historial: arrayUnion(conAutor(r.entradaHistorial, user?.uid, user?.nombre)) }, trasPatch)
-      toast(`Preliquidación definida — ${fmtMoney(definirValor)} · pendiente de aprobación de Gerencia Administrativa`
+      toast(`Preliquidación definida — ${fmtMoney(definirFactura.valor_contratista)} antes de IVA (${MODALIDAD_FACTURA_CORTA[definirFactura.modalidad_factura]}) · pendiente de aprobación de Gerencia Administrativa`
         + (r.margen.negativo ? ' · ⚠ margen NEGATIVO — constancia en el historial' : ''))
       setDefinirTarget(null)
       await recargarTodo()
@@ -504,7 +520,8 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
   const [girarValor, setGirarValor] = useState<number | undefined>(undefined)
   const [girarFecha, setGirarFecha] = useState('')
   const abrirGirar = (a: AsignacionContratista) => {
-    setGirarValor(a.preliquidacion ? Math.round(anticipoValorDe(a.preliquidacion)) : undefined)
+    const ant = a.preliquidacion ? anticipoValorDe(a.preliquidacion) : null
+    setGirarValor(ant !== null ? Math.round(ant) : undefined)
     setGirarFecha(new Date().toISOString().slice(0, 10))
     setGirarTarget(a)
   }
@@ -770,15 +787,30 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
   // números nuevos, lección del wizard de LPU).
   const [corregirConfirmo, setCorregirConfirmo] = useState(false)
   const cambiarCorregirValor = (v?: number) => { setCorregirValor(v); setCorregirConfirmo(false) }
+  // 02-dic: desglose de factura en la corrección. Un registro que DECLARA
+  // modalidad la precarga; un histórico sin ella abre SIN modalidad — la
+  // elección es explícita (sin default), y el antes/después queda en la traza.
+  const [corregirModalidad, setCorregirModalidadRaw] = useState<ModalidadFactura | undefined>(undefined)
+  const [corregirComps, setCorregirCompsRaw] = useState<ComponentesFactura>({})
+  const setCorregirModalidad = (m: ModalidadFactura) => { setCorregirModalidadRaw(m); setCorregirConfirmo(false) }
+  const setCorregirComps = (c: ComponentesFactura) => { setCorregirCompsRaw(c); setCorregirConfirmo(false) }
+  const corregirComponentes: ComponentesFactura = corregirModalidad === 'sin_iva' ? { valor_base: corregirValor } : corregirComps
+  const corregirFactura = construirFactura(corregirModalidad, corregirComponentes)
+  const corregirDeriv = derivarFactura(corregirModalidad, corregirComponentes)
   const corregirGirado = corregirTarget?.preliquidacion && hayAnticipoGirado(corregirTarget.preliquidacion)
     ? anticipoTotalDe(corregirTarget.preliquidacion) : 0
-  const corregirMargenNuevo = corregirTarget && corregirValor !== undefined && corregirValor > 0
-    ? margenEnVivoDe(ventaAtomosDe(corregirTarget), corregirValor + materialesDe(corregirTarget)) : null
-  const corregirRequiereConfirmo = corregirGirado > 0 && corregirValor !== undefined && corregirValor > 0
-    && (corregirValor < corregirGirado || !!corregirMargenNuevo?.implausible)
+  const corregirMargenNuevo = corregirTarget && corregirDeriv.base_antes_iva !== null && corregirDeriv.base_antes_iva > 0
+    ? margenEnVivoDe(ventaAtomosDe(corregirTarget), corregirDeriv.base_antes_iva + materialesDe(corregirTarget)) : null
+  // Lo girado se compara contra lo RECONOCIDO (total con IVA).
+  const corregirReconocido = corregirDeriv.total_con_iva
+  const corregirRequiereConfirmo = corregirGirado > 0 && corregirReconocido !== null && corregirReconocido > 0
+    && (corregirReconocido < corregirGirado || !!corregirMargenNuevo?.implausible)
   const proyectoEnEjecucion = ESTADOS_TRAMO_EJECUCION.has(proyecto.estado)
   const abrirCorregir = (a: AsignacionContratista) => {
-    setCorregirValor(a.preliquidacion?.valor_contratista)
+    const pre = a.preliquidacion
+    setCorregirValor(pre?.valor_contratista)
+    setCorregirModalidadRaw(pre?.modalidad_factura)
+    setCorregirCompsRaw(pre?.modalidad_factura ? facturaDe(pre).componentes : {})
     setCorregirPct(a.preliquidacion?.anticipo_pct)
     setCorregirMotivo('')
     setCorregirConfirmo(false)
@@ -787,7 +819,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
   const corregir = async () => {
     // D3 (caso 058): cero NUNCA — misma exigencia que definir (y el builder
     // también lo rechaza: tres capas).
-    if (!corregirTarget || !(corregirValor !== undefined && corregirValor > 0) || !corregirMotivo.trim()) return
+    if (!corregirTarget || !corregirFactura || !corregirMotivo.trim()) return
     if (corregirRequiereConfirmo && !corregirConfirmo) return
     setAplicando(true)
     try {
@@ -795,7 +827,8 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
       const vigentes = await asegurarMigrado(proyecto, subdocs)
       const target = vigentes.find(x => x.id === corregirTarget.id) ?? corregirTarget
       const r = patchCorregirPreliquidacion(target, proyectoEnEjecucion,
-        { valor_contratista: corregirValor, anticipo_pct: corregirPct ?? target.preliquidacion?.anticipo_pct ?? 50 },
+        { modalidad_factura: corregirModalidad, componentes: corregirComponentes,
+          anticipo_pct: corregirPct ?? target.preliquidacion?.anticipo_pct ?? 50 },
         corregirMotivo, user?.uid ?? '', ahora, proyecto.snapshot,
         corregirRequiereConfirmo && corregirConfirmo)
       if (!r) { toast('Sin cambios que corregir', 'error'); return }
@@ -871,7 +904,16 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
       // 28-oct: el anticipo del documento es la SUMA de giros vivos; con giros
       // múltiples (o correcciones/anulaciones) el desglose SALE en el PDF (C3).
       const girosPdf = girosDe(pre)
-      const anticipoVal = hayAnticipoGirado(pre) ? anticipoTotalDe(pre) : anticipoValorDe(pre)
+      // 02-dic: los números salen de los DERIVADOS del desglose — lo
+      // reconocido es el total con IVA (sin_iva/históricos: el valor de
+      // siempre). El layout del PDF NO cambia en este PR.
+      const reconocido = totalConIvaDe(pre)
+      const anticipoPactado = anticipoValorDe(pre)
+      if (reconocido === null || (!hayAnticipoGirado(pre) && anticipoPactado === null)) {
+        toast('El desglose de factura de esta preliquidación está incompleto — corrígelo antes de generar el documento', 'error')
+        return
+      }
+      const anticipoVal = hayAnticipoGirado(pre) ? anticipoTotalDe(pre) : anticipoPactado!
       const pdf = await generarPdfPreliquidacion({
         proyectoConsecutivo: proyecto.consecutivo,
         contratistaNombre: a.contratista_nombre,
@@ -879,12 +921,12 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
         asunto: proyecto.snapshot.asunto,
         fecha: new Date(),
         grupos: [...buckets.values()].filter(g => g.items.length > 0),
-        valorContratista: pre.valor_contratista,
+        valorContratista: reconocido,
         modalidad: a.modalidad,
         anticipoPct: pre.anticipo_pct,
         anticipoValor: anticipoVal,
         // saldo contra el GIRO real cuando existe (hecho consumado — Bloque 4)
-        saldoValor: pre.valor_contratista - anticipoVal,
+        saldoValor: reconocido - anticipoVal,
         ...(girosPdf.length > 1 || girosPdf.some(g => g.anulado || (g.correcciones?.length ?? 0) > 0)
           ? {
               giros: girosPdf.map(g => ({
@@ -1467,6 +1509,9 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
                 {a.preliquidacion && !dir && (
                   <p className="text-xs text-gray-500">
                     Contratista <span className="font-mono font-semibold">{fmtMoney(a.preliquidacion.valor_contratista)}</span>
+                    {a.preliquidacion.modalidad_factura && a.preliquidacion.modalidad_factura !== 'sin_iva' && (
+                      <> antes de IVA · factura {MODALIDAD_FACTURA_CORTA[a.preliquidacion.modalidad_factura]}, total con IVA <span className="font-mono">{fmtMoneyO(totalConIvaDe(a.preliquidacion))}</span></>
+                    )}
                     {' · '}{MODALIDAD_CONTRATISTA_LABEL[a.modalidad]}
                     {hayAnticipoGirado(a.preliquidacion) && (
                       girosVivosDe(a.preliquidacion).length === 1
@@ -1477,7 +1522,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
                             {' '}({girosVivosDe(a.preliquidacion).length} giros)
                           </span></>
                     )}
-                    {anticipoTotalDe(a.preliquidacion) > a.preliquidacion.valor_contratista && (
+                    {anticipoTotalDe(a.preliquidacion) > acordadoDe(a.preliquidacion) && (
                       <span className="text-amber-700" title="La suma girada supera el valor acordado total — registrado con las dos cifras a la vista; se reconcilia en la liquidación">
                         {' '}· ⚠ girado sobre el acordado
                       </span>
@@ -2009,10 +2054,21 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
                 </span>
                 <label className="flex items-center gap-2">
                   <span className="text-xs font-medium text-gray-700">Valor acordado <span className="text-red-500">*</span></span>
-                  <InputExpresion valor={ajustarValor} onValor={setAjustarValor} enPesos
-                    className="w-36 px-2 py-1.5 border border-gray-300 rounded-lg text-sm font-mono text-right focus:outline-none focus:ring-2 focus:ring-brand-300" />
+                  {ajustarTarget.preliquidacion.modalidad_factura && ajustarTarget.preliquidacion.modalidad_factura !== 'sin_iva' ? (
+                    <input disabled value={fmtMoney(ajustarTarget.preliquidacion.valor_contratista)}
+                      className="w-36 px-2 py-1.5 border border-gray-200 bg-gray-50 rounded-lg text-sm font-mono text-right text-gray-500" />
+                  ) : (
+                    <InputExpresion valor={ajustarValor} onValor={setAjustarValor} enPesos
+                      className="w-36 px-2 py-1.5 border border-gray-300 rounded-lg text-sm font-mono text-right focus:outline-none focus:ring-2 focus:ring-brand-300" />
+                  )}
                 </label>
               </div>
+              {ajustarTarget.preliquidacion.modalidad_factura && ajustarTarget.preliquidacion.modalidad_factura !== 'sin_iva' && (
+                <p className="text-xs text-gray-500">
+                  La preliquidación tiene desglose de factura ({MODALIDAD_FACTURA_CORTA[ajustarTarget.preliquidacion.modalidad_factura]}):
+                  aquí el valor solo se confirma igual. Para cambiarlo usa «Corregir preliquidación», que recalcula el desglose.
+                </p>
+              )}
               {/* Margen en vivo también AQUÍ (30-oct): el ajuste es donde cambia
                   la VENTA — antes se confirmaba el valor sin ver contra qué. */}
               {ajustarValor != null && ajustarValor > 0 && (() => {
@@ -2061,7 +2117,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
           { label: 'Volver', onClick: () => setDefinirTarget(null), variant: 'secondary' },
           {
             label: aplicando ? 'Guardando…' : 'Definir preliquidación', onClick: definir, variant: 'primary',
-            loading: aplicando, disabled: !(definirValor !== undefined && definirValor > 0),
+            loading: aplicando, disabled: !definirFactura,
           },
         ]}>
         <div className="space-y-3">
@@ -2073,54 +2129,58 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
               . La aprueba Gerencia Administrativa (segregación de funciones).
             </p>
           )}
-          {/* Parte E: palanca margen ↔ valor (la del F2.1.c, ahora sobre la
-              venta de SUS átomos) — teclear uno deriva el otro. */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <label className="block text-sm">
-              <span className="font-medium text-gray-700">Valor del contratista <span className="text-red-500">*</span></span>
-              <InputExpresion valor={definirValor} onValor={setDefinirValor} enPesos
-                className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
-            </label>
-            {definirTarget && (() => {
-              const venta = ventaAtomosDe(definirTarget)
-              const materiales = materialesDe(definirTarget)
-              // D2 (caso 058): con venta irresoluble la palanca NO escribe
-              // nada — se desactiva y dice por qué. Derivar sobre base vacía
-              // entrega un cero con cara de respuesta.
-              if (!(venta > 0)) return (
-                <label className="block text-sm">
-                  <span className="font-medium text-gray-400">Margen %</span>
-                  <input disabled value="—"
-                    className="mt-1 w-full px-3 py-2 border border-gray-200 bg-gray-50 rounded-lg text-sm text-right font-mono text-gray-400" />
-                  <span className="mt-1 block text-[11px] text-amber-700">
-                    No se puede derivar por % — la venta de las actividades asignadas no se pudo resolver ($0). El valor en pesos sí se puede teclear.
-                  </span>
-                </label>
-              )
-              const m = margenEnVivoDe(venta, (definirValor ?? 0) + materiales).margen_pct
-              return (
-                <label className="block text-sm">
-                  <span className="font-medium text-gray-700">Margen % <span className="text-gray-400 font-normal">(deriva el valor)</span></span>
-                  <InputExpresion valor={definirValor !== undefined && m != null ? Math.round(m * 100) / 100 : undefined}
-                    onValor={v => { if (v !== undefined) setDefinirValor(Math.max(0, Math.round(contratistaDesdeMargen(venta, v)) - materiales)) }}
-                    className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
-                </label>
-              )
-            })()}
-            <label className="block text-sm">
-              <span className="font-medium text-gray-700">Anticipo %</span>
-              <InputExpresion valor={definirPct} onValor={setDefinirPct}
-                className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
-            </label>
-          </div>
+          {/* 02-dic: desglose de factura (modalidad obligatoria sin default).
+              En sin_iva la palanca margen ↔ valor de la Parte E es el campo
+              del valor único; en IVA/AIU el margen queda en solo lectura. */}
+          {definirTarget && (
+            <EditorDesgloseFactura nombre="definir-modalidad-factura"
+              modalidad={definirModalidad} onModalidad={setDefinirModalidad}
+              componentes={definirComps} onComponentes={setDefinirComps}
+              anticipoPct={definirPct ?? 50}
+              campoSinIva={
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="block text-sm">
+                    <span className="font-medium text-gray-700">Valor del contratista (sin IVA) <span className="text-red-500">*</span></span>
+                    <InputExpresion valor={definirValor} onValor={setDefinirValor} enPesos
+                      className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
+                  </label>
+                  {(() => {
+                    const venta = ventaAtomosDe(definirTarget)
+                    const materiales = materialesDe(definirTarget)
+                    // D2 (caso 058): con venta irresoluble la palanca NO escribe
+                    // nada — se desactiva y dice por qué. Derivar sobre base vacía
+                    // entrega un cero con cara de respuesta.
+                    if (!(venta > 0)) return (
+                      <label className="block text-sm">
+                        <span className="font-medium text-gray-400">Margen %</span>
+                        <input disabled value="—"
+                          className="mt-1 w-full px-3 py-2 border border-gray-200 bg-gray-50 rounded-lg text-sm text-right font-mono text-gray-400" />
+                        <span className="mt-1 block text-[11px] text-amber-700">
+                          No se puede derivar por % — la venta de las actividades asignadas no se pudo resolver ($0). El valor en pesos sí se puede teclear.
+                        </span>
+                      </label>
+                    )
+                    const m = margenEnVivoDe(venta, (definirValor ?? 0) + materiales).margen_pct
+                    return (
+                      <label className="block text-sm">
+                        <span className="font-medium text-gray-700">Margen % <span className="text-gray-400 font-normal">(deriva el valor)</span></span>
+                        <InputExpresion valor={definirValor !== undefined && m != null ? Math.round(m * 100) / 100 : undefined}
+                          onValor={v => { if (v !== undefined) setDefinirValor(Math.max(0, Math.round(contratistaDesdeMargen(venta, v)) - materiales)) }}
+                          className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
+                      </label>
+                    )
+                  })()}
+                </div>
+              } />
+          )}
+          <label className="block text-sm max-w-[12rem]">
+            <span className="font-medium text-gray-700">Anticipo % <span className="text-gray-400 font-normal">(sobre el total con IVA)</span></span>
+            <InputExpresion valor={definirPct} onValor={setDefinirPct}
+              className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
+          </label>
           {definirTarget && (
             <PanelMargenVivo venta={ventaAtomosDe(definirTarget)}
-              costo={(definirValor ?? 0) + materialesDe(definirTarget)} />
-          )}
-          {definirValor !== undefined && definirValor > 0 && (
-            <p className="text-xs text-gray-500">
-              Anticipo derivado: <span className="font-mono">{fmtMoney(definirValor * ((definirPct ?? 50) / 100))}</span>
-            </p>
+              costo={(definirBase ?? 0) + materialesDe(definirTarget)} />
           )}
         </div>
       </Modal>
@@ -2139,8 +2199,9 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
         <div className="space-y-3">
           {aprobarTarget?.preliquidacion && (
             <p className="text-sm text-gray-600">
-              {aprobarTarget.contratista_nombre} · <span className="font-mono font-semibold">{fmtMoney(aprobarTarget.preliquidacion.valor_contratista)}</span>
-              {' '}· anticipo {aprobarTarget.preliquidacion.anticipo_pct}% ({fmtMoney(anticipoValorDe(aprobarTarget.preliquidacion))})
+              {aprobarTarget.contratista_nombre} · <span className="font-mono font-semibold">{fmtMoney(aprobarTarget.preliquidacion.valor_contratista)}</span> antes de IVA
+              {' '}· factura {MODALIDAD_FACTURA_CORTA[facturaDe(aprobarTarget.preliquidacion).modalidad]}, total con IVA <span className="font-mono">{fmtMoneyO(totalConIvaDe(aprobarTarget.preliquidacion))}</span>
+              {' '}· anticipo {aprobarTarget.preliquidacion.anticipo_pct}% ({fmtMoneyO(anticipoValorDe(aprobarTarget.preliquidacion))})
               {' '}· {aprobarTarget.atomos.length} actividad(es).
             </p>
           )}
@@ -2273,10 +2334,10 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
           {/* Aviso C.4 (28-oct): giro por encima del valor acordado total — las
               dos cifras a la vista, jamás bloqueo; queda en el historial. */}
           {girarTarget?.preliquidacion && girarValor != null
-            && girarValor + anticipoTotalDe(girarTarget.preliquidacion) > girarTarget.preliquidacion.valor_contratista && (
+            && girarValor + anticipoTotalDe(girarTarget.preliquidacion) > acordadoDe(girarTarget.preliquidacion) && (
             <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
               ⚠ El giro ({fmtMoney(girarValor)}) queda <b>por encima del valor acordado total</b>
-              {' '}({fmtMoney(girarTarget.preliquidacion.valor_contratista)}). No se bloquea — puede haber
+              {' '}({fmtMoney(acordadoDe(girarTarget.preliquidacion))}). No se bloquea — puede haber
               razón — pero el historial dejará constancia de que se registró sabiéndolo.
             </p>
           )}
@@ -2304,7 +2365,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
             <p className="text-sm text-gray-600">
               Ya girado: <b className="font-mono">{fmtMoney(anticipoTotalDe(solTarget.preliquidacion))}</b>
               {' '}({girosVivosDe(solTarget.preliquidacion).length} giro{girosVivosDe(solTarget.preliquidacion).length === 1 ? '' : 's'})
-              {' '}· valor acordado <b className="font-mono">{fmtMoney(solTarget.preliquidacion?.valor_contratista ?? 0)}</b>.
+              {' '}· valor acordado <b className="font-mono">{solTarget.preliquidacion ? fmtMoney(acordadoDe(solTarget.preliquidacion)) : '—'}</b>.
               La solicitud la evalúa Gerencia Administrativa: gira con el comprobante de la
               transferencia, o la devuelve con motivo (editable y reenviable).
             </p>
@@ -2363,7 +2424,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
                 <p className="text-gray-600">
                   Σ ya girada <b className="font-mono">{fmtMoney(anticipoTotalDe(evalTarget.preliquidacion))}</b>
                   {' '}({girosVivosDe(evalTarget.preliquidacion).length} giro{girosVivosDe(evalTarget.preliquidacion).length === 1 ? '' : 's'})
-                  {' '}· valor acordado <b className="font-mono">{fmtMoney(evalTarget.preliquidacion?.valor_contratista ?? 0)}</b>
+                  {' '}· valor acordado <b className="font-mono">{evalTarget.preliquidacion ? fmtMoney(acordadoDe(evalTarget.preliquidacion)) : '—'}</b>
                 </p>
               </div>
               {/* El margen donde se decide (Parte E): girar más plata a un
@@ -2372,10 +2433,10 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
                 venta={ventaAtomosDe(evalTarget)}
                 costo={(evalTarget.preliquidacion?.valor_contratista ?? 0) + materiales} />
               {adicValor != null && evalTarget.preliquidacion
-                && adicValor + anticipoTotalDe(evalTarget.preliquidacion) > evalTarget.preliquidacion.valor_contratista && (
+                && adicValor + anticipoTotalDe(evalTarget.preliquidacion) > acordadoDe(evalTarget.preliquidacion) && (
                 <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1.5">
                   ⚠ Con este giro la suma ({fmtMoney(adicValor + anticipoTotalDe(evalTarget.preliquidacion))}) queda
-                  {' '}<b>por encima del valor acordado total</b> ({fmtMoney(evalTarget.preliquidacion.valor_contratista)}).
+                  {' '}<b>por encima del valor acordado total</b> ({fmtMoney(acordadoDe(evalTarget.preliquidacion))}).
                   No se bloquea — puede haber razón — pero el historial dejará constancia y la
                   diferencia se reconcilia en la liquidación.
                 </p>
@@ -2598,7 +2659,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
             loading: aplicando,
             // D3: >0 igual que definir · D4: con girado encima y cifras
             // absurdas, sin el checkbox consciente no se guarda
-            disabled: !(corregirValor !== undefined && corregirValor > 0) || !corregirMotivo.trim()
+            disabled: !corregirFactura || !corregirMotivo.trim()
               || (corregirRequiereConfirmo && !corregirConfirmo),
           },
         ]}>
@@ -2609,53 +2670,61 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
               : 'Antes de ejecutar: la corrección REVIERTE la aprobación (queda en el historial) y exige re-aprobación de Gerencia Administrativa.'}
             {corregirTarget?.alcance_desactualizado && ' Corregir también resuelve la señal de alcance desactualizado.'}
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <label className="block text-sm">
-              <span className="font-medium text-gray-700">Nuevo valor del contratista <span className="text-red-500">*</span></span>
-              <InputExpresion valor={corregirValor} onValor={cambiarCorregirValor} enPesos
-                className="mt-1 w-full px-3 py-2 border border-amber-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-amber-300" />
-            </label>
-            {corregirTarget && (() => {
-              const venta = ventaAtomosDe(corregirTarget)
-              const materiales = materialesDe(corregirTarget)
-              // D2 (caso 058): con venta irresoluble la palanca NO escribe
-              // nada — así se escribió el 0 del PRY-2026-058.
-              if (!(venta > 0)) return (
-                <label className="block text-sm">
-                  <span className="font-medium text-gray-400">Margen %</span>
-                  <input disabled value="—"
-                    className="mt-1 w-full px-3 py-2 border border-gray-200 bg-gray-50 rounded-lg text-sm text-right font-mono text-gray-400" />
-                  <span className="mt-1 block text-[11px] text-amber-700">
-                    No se puede derivar por % — la venta de las actividades asignadas no se pudo resolver ($0). El valor en pesos sí se puede teclear.
-                  </span>
-                </label>
-              )
-              const m = margenEnVivoDe(venta, (corregirValor ?? 0) + materiales).margen_pct
-              return (
-                <label className="block text-sm">
-                  <span className="font-medium text-gray-700">Margen % <span className="text-gray-400 font-normal">(deriva el valor)</span></span>
-                  <InputExpresion valor={corregirValor !== undefined && m != null ? Math.round(m * 100) / 100 : undefined}
-                    onValor={v => { if (v !== undefined) cambiarCorregirValor(Math.max(0, Math.round(contratistaDesdeMargen(venta, v)) - materiales)) }}
-                    className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
-                </label>
-              )
-            })()}
-            <label className="block text-sm">
-              <span className="font-medium text-gray-700">Anticipo %</span>
-              <InputExpresion valor={corregirPct} onValor={setCorregirPct}
-                className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
-            </label>
-          </div>
+          {corregirTarget && (
+            <EditorDesgloseFactura nombre="corregir-modalidad-factura"
+              modalidad={corregirModalidad} onModalidad={setCorregirModalidad}
+              componentes={corregirComps} onComponentes={setCorregirComps}
+              anticipoPct={corregirPct ?? corregirTarget.preliquidacion?.anticipo_pct ?? 50}
+              campoSinIva={
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="block text-sm">
+                    <span className="font-medium text-gray-700">Nuevo valor del contratista (sin IVA) <span className="text-red-500">*</span></span>
+                    <InputExpresion valor={corregirValor} onValor={cambiarCorregirValor} enPesos
+                      className="mt-1 w-full px-3 py-2 border border-amber-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-amber-300" />
+                  </label>
+                  {(() => {
+                    const venta = ventaAtomosDe(corregirTarget)
+                    const materiales = materialesDe(corregirTarget)
+                    // D2 (caso 058): con venta irresoluble la palanca NO escribe
+                    // nada — así se escribió el 0 del PRY-2026-058.
+                    if (!(venta > 0)) return (
+                      <label className="block text-sm">
+                        <span className="font-medium text-gray-400">Margen %</span>
+                        <input disabled value="—"
+                          className="mt-1 w-full px-3 py-2 border border-gray-200 bg-gray-50 rounded-lg text-sm text-right font-mono text-gray-400" />
+                        <span className="mt-1 block text-[11px] text-amber-700">
+                          No se puede derivar por % — la venta de las actividades asignadas no se pudo resolver ($0). El valor en pesos sí se puede teclear.
+                        </span>
+                      </label>
+                    )
+                    const m = margenEnVivoDe(venta, (corregirValor ?? 0) + materiales).margen_pct
+                    return (
+                      <label className="block text-sm">
+                        <span className="font-medium text-gray-700">Margen % <span className="text-gray-400 font-normal">(deriva el valor)</span></span>
+                        <InputExpresion valor={corregirValor !== undefined && m != null ? Math.round(m * 100) / 100 : undefined}
+                          onValor={v => { if (v !== undefined) cambiarCorregirValor(Math.max(0, Math.round(contratistaDesdeMargen(venta, v)) - materiales)) }}
+                          className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
+                      </label>
+                    )
+                  })()}
+                </div>
+              } />
+          )}
+          <label className="block text-sm max-w-[12rem]">
+            <span className="font-medium text-gray-700">Anticipo % <span className="text-gray-400 font-normal">(sobre el total con IVA)</span></span>
+            <InputExpresion valor={corregirPct} onValor={setCorregirPct}
+              className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
+          </label>
           {corregirTarget && (
             <PanelMargenVivo venta={ventaAtomosDe(corregirTarget)}
-              costo={(corregirValor ?? 0) + materialesDe(corregirTarget)} />
+              costo={(corregirDeriv.base_antes_iva ?? 0) + materialesDe(corregirTarget)} />
           )}
-          {corregirRequiereConfirmo && corregirTarget && corregirValor !== undefined && (
+          {corregirRequiereConfirmo && corregirTarget && corregirReconocido !== null && (
             <label className="flex items-start gap-2 text-xs text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 cursor-pointer">
               <input type="checkbox" checked={corregirConfirmo}
                 onChange={e => setCorregirConfirmo(e.target.checked)} className="mt-0.5" />
               <span>
-                Registro sabiendo que el valor queda en <b className="font-mono">{fmtMoney(corregirValor)}</b> con{' '}
+                Registro sabiendo que el valor queda en <b className="font-mono">{fmtMoney(corregirReconocido)}</b> con{' '}
                 <b className="font-mono">{fmtMoney(corregirGirado)}</b> ya girados
                 {corregirMargenNuevo?.implausible && corregirMargenNuevo.margen_pct != null && (
                   <> y margen del <b className="font-mono">{fmtNum(Math.round(corregirMargenNuevo.margen_pct * 10) / 10)} %</b> (umbral {UMBRAL_MARGEN_IMPLICITO_REVISAR_PCT} %)</>
@@ -2782,7 +2851,15 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
           {liquidarTarget && (() => {
             const a = liquidarTarget
             const esCanc = a.estado === 'cancelada'
-            const manoObra = esCanc ? (a.cancelacion?.incurrido.anticipo ?? 0) : (a.preliquidacion?.valor_contratista ?? 0)
+            // 02-dic: espejo del builder — lo reconocido es el TOTAL CON IVA
+            // del desglose (sin_iva/históricos: valor_contratista).
+            const reconocido = esCanc ? (a.cancelacion?.incurrido.anticipo ?? 0) : (a.preliquidacion ? totalConIvaDe(a.preliquidacion) : null)
+            if (reconocido === null) return (
+              <p className="text-sm text-red-700 bg-red-50 rounded px-2.5 py-1.5">
+                El desglose de factura de esta preliquidación está incompleto («—») — corrígelo antes de liquidar.
+              </p>
+            )
+            const manoObra = reconocido
             const reemb = totalComprasReembolsos(a.compras_reembolsos)
             // 28-oct: Σ giros vivos — espejo exacto de patchLiquidarAsignacion
             const giro = anticipoTotalDe(a.preliquidacion)

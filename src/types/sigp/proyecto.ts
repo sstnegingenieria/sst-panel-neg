@@ -13,6 +13,8 @@ import { subtotalesPorGrupo, modoAgrupacionDe, actividadesDe, GRUPO_OTROS_ID } f
 import type { Cotizacion, VersionCotizacion, EsquemaTributario } from './cotizacion'
 import { esCoordenadaValida } from '../../utils/geo'
 import type { CoordenadasSitio } from '../../utils/geo'
+import { totalConIvaDe } from './desgloseFactura'
+import type { ModalidadFactura, DesgloseFactura } from './desgloseFactura'
 
 // ── Estados (enum completo del ciclo de vida; ver capítulo 6 del CLAUDE.md) ──
 
@@ -296,8 +298,16 @@ export interface PreliquidacionProyecto {
    *  Ausente en preliquidaciones históricas — NO se reescriben: los
    *  consumidores derivan la base de la versión de cotización. */
   valor_venta_antes_iva?: number
-  /** % de anticipo configurable por proyecto (default 50). */
+  /** % de anticipo configurable por proyecto (default 50). Desde el 02-dic
+   *  se aplica sobre el TOTAL CON IVA del desglose de factura (en sin_iva —
+   *  y en todo histórico — es el mismo valor_contratista de siempre). */
   anticipo_pct: number
+  /** Desglose IVA/AIU (02-dic) — cómo FACTURA el contratista. Ausente en
+   *  históricos ⇒ 'sin_iva' (migración perezosa, ver desgloseFactura.ts). */
+  modalidad_factura?: ModalidadFactura
+  /** Copia congelada de los componentes + derivados (base_antes_iva ==
+   *  valor_contratista; total_con_iva = base + IVA). */
+  desglose_factura?: DesgloseFactura
   /** Modalidad de contratación (24-jul): se fija al DEFINIR y se CONGELA con
    *  la aprobación — la línea base del presupuesto no se mueve después (NO
    *  entra al path de corrección del Hotfix B). Ausente en históricos =
@@ -1164,8 +1174,17 @@ export const margenEsperadoPctDe = (
 ): number => (ventaBasePreliq(p) > 0 ? (utilidadEsperadaDe(p) / ventaBasePreliq(p)) * 100 : 0)
 export const margenPctDe = (p: Pick<PreliquidacionProyecto, 'valor_venta' | 'valor_contratista' | 'valor_venta_antes_iva'>) =>
   ventaBasePreliq(p) > 0 ? (utilidadDe(p) / ventaBasePreliq(p)) * 100 : 0
-export const anticipoValorDe = (p: Pick<PreliquidacionProyecto, 'valor_contratista' | 'anticipo_pct'>) =>
-  p.valor_contratista * (p.anticipo_pct / 100)
+/** Campos de una preliquidación (padre o asignación) que fijan lo que se le
+ *  RECONOCE al contratista. */
+export type PreReconocido = Pick<PreliquidacionProyecto, 'valor_contratista' | 'anticipo_pct' | 'modalidad_factura' | 'desglose_factura'>
+
+/** Anticipo pactado = % sobre el TOTAL CON IVA (02-dic). En sin_iva y en todo
+ *  histórico sin modalidad es valor_contratista × % — el número de siempre.
+ *  null si el desglose no se puede derivar (la UI muestra «—», nunca 0). */
+export const anticipoValorDe = (p: PreReconocido): number | null => {
+  const total = totalConIvaDe(p)
+  return total === null ? null : total * (p.anticipo_pct / 100)
+}
 /** Palanca de margen tipo APU (misma convención del cotizador: margen = %
  *  de utilidad sobre el precio): contratista = venta × (1 − margen/100).
  *  Inversa de margenPctDe. 01-dic: el caller pasa la venta ANTES de IVA
@@ -1180,8 +1199,12 @@ export const contratistaDesdeMargen = (ventaAntesIva: number, margenPct: number)
  *  es estable. */
 export const claveItemAlcance = (it: { instancia_id?: string; codigo?: string }, idx: number) =>
   it.instancia_id ?? (it.codigo?.trim() ? `cod:${it.codigo.trim()}:${idx}` : `idx:${idx}`)
-export const saldoValorDe = (p: Pick<PreliquidacionProyecto, 'valor_contratista' | 'anticipo_pct'>) =>
-  p.valor_contratista - anticipoValorDe(p)
+/** Saldo pactado = total con IVA − anticipo pactado (null sin desglose). */
+export const saldoValorDe = (p: PreReconocido): number | null => {
+  const total = totalConIvaDe(p)
+  const ant = anticipoValorDe(p)
+  return total === null || ant === null ? null : total - ant
+}
 
 // ── Corrección de preliquidación (Bloque 4 — ISO 7.5, cambios controlados) ──
 
@@ -1240,8 +1263,12 @@ export const correccionEsAjusteEnEjecucion = (estado: EstadoProyecto): boolean =
  *  contra el valor GIRADO (hecho consumado) — una corrección del valor del
  *  contratista no descuadra el giro ya registrado. Sin giro, usa el %. */
 export const saldoRealDe = (
-  p: Pick<PreliquidacionProyecto, 'valor_contratista' | 'anticipo_pct' | 'anticipo'>,
-): number => p.valor_contratista - (p.anticipo?.valor ?? anticipoValorDe(p))
+  p: PreReconocido & Pick<PreliquidacionProyecto, 'anticipo'>,
+): number | null => {
+  const total = totalConIvaDe(p)
+  const ant = p.anticipo?.valor ?? anticipoValorDe(p)
+  return total === null || ant === null ? null : total - ant
+}
 
 // ── Ejecución / entrega / soporte del cliente / handoff (F2.1.d) ──
 //

@@ -79,23 +79,23 @@ describe('constanciaMargen — solo cuando hubo aviso (sin ruido)', () => {
 
 describe('los builders dejan la constancia en el historial', () => {
   it('definir con margen sano → historial SIN constancia; devuelve el margen', () => {
-    const r = patchDefinirPreliquidacion(asig(), { valor_contratista: 700_000, anticipo_pct: 50 }, ALCANCE, 'diego', ts)!
+    const r = patchDefinirPreliquidacion(asig(), { modalidad_factura: 'sin_iva', componentes: { valor_base: 700_000 }, anticipo_pct: 50 }, ALCANCE, 'diego', ts)!
     expect(r.margen.margen_pct).toBe(30)
     expect(r.entradaHistorial.motivo).not.toContain('⚠')
   })
   it('definir con costo > venta → constancia de margen NEGATIVO', () => {
-    const r = patchDefinirPreliquidacion(asig(), { valor_contratista: 1_200_000, anticipo_pct: 50 }, ALCANCE, 'diego', ts)!
+    const r = patchDefinirPreliquidacion(asig(), { modalidad_factura: 'sin_iva', componentes: { valor_base: 1_200_000 }, anticipo_pct: 50 }, ALCANCE, 'diego', ts)!
     expect(r.margen.negativo).toBe(true)
     expect(r.entradaHistorial.motivo).toContain('MARGEN NEGATIVO')
   })
   it('definir solo_mano_obra: los materiales NEG entran a la canasta del margen', () => {
     const a = asig({ modalidad: 'solo_mano_obra', valor_materiales: 400_000 })
-    const r = patchDefinirPreliquidacion(a, { valor_contratista: 700_000, anticipo_pct: 50 }, ALCANCE, 'diego', ts)!
+    const r = patchDefinirPreliquidacion(a, { modalidad_factura: 'sin_iva', componentes: { valor_base: 700_000 }, anticipo_pct: 50 }, ALCANCE, 'diego', ts)!
     expect(r.margen.costo).toBe(1_100_000)
     expect(r.margen.negativo).toBe(true)
   })
   it('definir con margen implausible (≥70%) → la señal del tablero, en el acto', () => {
-    const r = patchDefinirPreliquidacion(asig(), { valor_contratista: 200_000, anticipo_pct: 50 }, ALCANCE, 'diego', ts)!
+    const r = patchDefinirPreliquidacion(asig(), { modalidad_factura: 'sin_iva', componentes: { valor_base: 200_000 }, anticipo_pct: 50 }, ALCANCE, 'diego', ts)!
     expect(r.margen.implausible).toBe(true)
     expect(r.entradaHistorial.motivo).toContain(String(UMBRAL_MARGEN_IMPLICITO_REVISAR_PCT))
   })
