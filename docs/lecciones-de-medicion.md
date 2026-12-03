@@ -184,3 +184,27 @@ panel deriva la frase del dato y no de una constante escrita a mano.
 de a la consulta.
 
 → el diseño del bloque R, `docs/diseno-raspador-enriquecimiento.md` §9 (paso E0)
+
+---
+
+## 12 · Un archivo exportado tiene horizonte, y su horizonte parece un comportamiento
+
+**La regla.** La cola abierta de cualquier registro vivo —las filas que todavía
+no tenían desenlace cuando se tomó la foto— se ve **idéntica** a un abandono.
+Para distinguirlas no basta leer el archivo: hay que **fecharlo** y comparar esa
+fecha con el plazo de cada fila. Si la fila cierra después de la foto, su
+ausencia de desenlace no es un dato sobre nadie.
+
+**Dónde se ganó.** Al medir cuántos procesos del registro del área llegaron a
+`manifestada` y nunca alcanzaron `presentada`. Salían 16, con
+**$6.827.421.821,64** de presupuesto agregado, y el número estaba listo para
+ser el argumento de una entrega. Los archivos se recibieron el **21-ago-2026**;
+los cierres de las 16 van del **24-ago al 11-sep**. Las dieciséis cerraban
+después de la foto: ninguna podía tener desenlace anotado. El corte que separa
+«resuelto» de «sin resolver» dentro de la hoja no era una conducta, era la fecha
+del archivo.
+
+Es la hermana de la #2 y de la #3, con el plazo corrido de sitio: allá el plazo
+era el de una prueba y el de un trámite; acá es el del propio registro.
+
+→ `docs/lo-que-el-registro-no-sabe.md`

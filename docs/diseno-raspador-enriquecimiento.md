@@ -100,6 +100,49 @@ parámetros, sin seguir redirecciones a otro dominio.
 
 ---
 
+## 3-bis · Lo que queda por fuera del tope NO queda callado
+
+Un tope que recorta en silencio no es un tope: es una pérdida con otro nombre.
+Cada candidata que no se abre **sale con estado declarado y frase derivada del
+dato**, en uno de tres cubos, y la suma de los tres es exactamente el conjunto
+de candidatas — ninguna se evapora (fijado por test).
+
+| estado | qué significa | se ve como |
+|---|---|---|
+| `en_cola` | entra en esta corrida | «en cola para enriquecer (cierra el 2026-12-11)» |
+| `pendiente_tope` | quedó por fuera del tope | «pendiente de enriquecer, tope del día alcanzado (cierra el …)» |
+| `sin_url` | la fila ingerida no trajo `urlproceso.url` | «sin dirección de detalle en la fuente: no se puede enriquecer» |
+| `enriquecido` | ya tiene captura fechada con cronograma | no vuelve a la cola |
+
+**Prioridad: el cierre más cercano primero.** Las que no tienen fecha de cierre
+van **al final** — no porque importen menos, sino porque sin fecha no se puede
+afirmar que sean urgentes, y adelantarlas desplazaría a una que sí lo es.
+Desempate por `id`, para que dos corridas con los mismos datos produzcan el
+mismo orden.
+
+**El aviso de pantalla** (`avisoDeCola`) se deriva del dato, como
+`avisoDeCobertura`: dice cuántas quedaron, con qué tope, y cuándo cierra la
+primera de la fila. Devuelve `null` cuando no hay nada que declarar — lo normal
+no se anuncia.
+
+### La invariante que fija el test más importante
+
+> **Un documento no enriquecido nunca se ve como enriquecido.**
+
+`estaEnriquecida` es deliberadamente severa: exige captura **fechada** Y
+cronograma con **al menos una fila**. Ante cualquier forma dudosa —campo
+ausente, `null`, captura sin fecha, cronograma vacío, cronograma que no es
+arreglo— responde `false`. La asimetría es deliberada: equivocarse hacia «no
+enriquecido» cuesta una apertura; equivocarse hacia «enriquecido» deja un
+proceso sin cronograma presentándose como completo, y eso es **un cero
+silencioso con otro nombre**.
+
+Implementado en `src/utils/sigp/colaEnriquecimiento.ts` (puro: sin red, sin
+Firestore) y fijado por 34 tests en
+`src/utils/sigp/__tests__/colaEnriquecimiento.test.ts` — 15 de ellos son formas
+malformadas que deben dar `false`.
+---
+
 ## 4 · (4) El tope de volumen · cómo se garantiza
 
 Pediste que te diga cómo, no que lo prometa. Son **cuatro mecanismos
@@ -142,15 +185,69 @@ Bogotá**, leído de la bitácora (§7) y no de una variable en memoria: si la
 bitácora del día ya tiene 15 aperturas, la corrida siguiente abre cero y lo
 declara. Esto también cubre el caso de un defecto que relance el proceso.
 
-### El número 15, y es lo único de esta sección que necesita tu OK
+### El número 15, ahora medido
 
-No está elegido por comodidad. La lista del portal trae del orden de **58 vivos
-sin filtrar**, y lo que pasa el léxico es **del orden de 10 al día**
-(observación de las capturas, `docs/diseno-raspador-portal.md` §1). 15 queda
-**por encima del día típico** —para que un día normal no se corte— y **cuatro
-veces por debajo de la lista completa**, para que un defecto no pueda
-convertirse en un recorrido. Si prefieres 10, o 20, se cambia la constante: lo
-que no cambia es que sea constante.
+Se midió antes de fijarlo, con distribución y no con promedio:
+`scripts/sigp/medir-cola-enriquecimiento.mjs`, datos en
+`docs/datos/cola-enriquecimiento.json`. **Ninguna consulta filtra por fecha**:
+se agrupa POR día y las filas sin fecha caen en su propio grupo. La ventana de
+análisis (90 días con dato, 28-ago → 27-nov-2026, 66 hábiles) es una decisión
+declarada del análisis sobre el dato completo.
+
+**Cota superior — portafolios nuevos por día hábil en el universo del radar:**
+
+| | portafolios/día hábil |
+|---|---:|
+| mínimo | 2 |
+| p25 | 78 |
+| **mediana** | **93,5** |
+| p75 | 115,8 |
+| p90 | 130,5 |
+| **p95** | **143,5** |
+| p99 | 164,2 |
+| máximo | 174 |
+
+*(promedio 95,2 — anotado solo para mostrar que no sirve: mezcla hábiles con
+fines de semana, cuya mediana es 2. Aparte, 2.854 portafolios sin fecha, no
+atribuibles a ningún día.)*
+
+**El p95 es 143,5, muy por encima de 15.** Pero es una **cota superior**: no
+aplica el léxico ni descuenta lo ya enriquecido, y eso **no se puede medir sin
+la llave de lectura**, porque el estado «ya tiene cronograma» vive en la
+colección `licitaciones`. **No lo supongo.**
+
+Lo que sí hay, y es repo y no conjetura, son **dos mediciones independientes de
+la población que de verdad entra a la cola**, y concuerdan:
+
+| fuente | medición | por día hábil |
+|---|---|---:|
+| `docs/radar-estado.md` §4 (#252, 11-nov-2026, contra la API real) | **111 documentos** persistidos en una ventana de solape de **14 días** | **≈ 8** |
+| capturas del portal (`diseno-raspador-portal.md` §1) | «del orden de 10 al día» pasan el léxico, de 58 vivos | **≈ 10** |
+
+**Propuesta: 15 se mantiene.** Queda por encima de las dos mediciones de la
+población real (8 y 10), y a la vez un orden de magnitud por debajo de las
+llegadas sin filtrar — de modo que un defecto en el filtro no puede convertirse
+en un recorrido de 143 páginas: chocaría contra el tope y abortaría.
+
+**La salvedad, que es la que importa:** si al conectar la llave de lectura la
+cola real resulta por encima de 15 en su p95, el número sube con la medición al
+lado — no el tope como idea, sino su valor. Y mientras eso no se mida, **lo que
+queda por fuera no queda callado** (§3-bis), que es lo que vuelve tolerable un
+tope posiblemente corto.
+
+### Y un hallazgo que el tope NO resuelve: el atraso inicial
+
+Portafolios del universo **sin desenlace**: **54.822** (cota superior; incluye
+históricos estancados, y la cola real la define la bandeja de Activas del
+radar, en Firestore). A 15 por corrida, masticar aunque sea una fracción de eso
+tomaría **años**.
+
+**Conclusión de diseño: el enriquecimiento es para el FLUJO, no para el
+atraso.** El atraso no se arrastra en silencio a razón de 15 por día: o se
+declara explícitamente fuera de alcance, o se autoriza aparte como acto único
+con su propio tope y su propia bitácora. **No se mezcla con la corrida diaria**,
+porque un atraso que entra por la misma puerta que el flujo desplaza
+indefinidamente a los procesos nuevos, que son los únicos con ventana útil.
 
 ---
 

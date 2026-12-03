@@ -543,8 +543,10 @@ El orden no se negocia:
    `radar.portafolio` y el reparto de prefijos `hist_` / `secop_`. Si aparece un
    `[!]`, o si los prefijos están mezclados dentro de un grupo, la causa de ese
    grupo es otra y hay que mirarla antes de tocar nada.
-3. La obligación de decidir — el último metro, lo que habría evitado CATAM — va
-   antes que el raspador. No cambia con nada de este documento.
+3. La obligación de decidir — el último metro — va antes que el raspador. No
+   cambia con nada de este documento. Y no es la respuesta a un caso: es lo
+   que el registro del área hoy no puede mostrar de sí mismo, medido en
+   [`lo-que-el-registro-no-sabe.md`](lo-que-el-registro-no-sabe.md).
 4. Y la compuerta sigue en pie: **el raspador no toca producción hasta que exista
    el concepto escrito del abogado de NEG sobre la interpretación conjunta de los
    capítulos VIII, XI y XIV.** No bloquea el desarrollo; bloquea el despliegue.
