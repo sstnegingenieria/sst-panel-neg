@@ -329,7 +329,8 @@ async function corridaDelRadar(): Promise<void> {
       },
     )
     const registro = construirRegistroCorrida(resumen, ventanaOk, null,
-      marcaSiguiente(ventana, false, estado.marca))
+      marcaSiguiente(ventana, false, estado.marca),
+      planearEscritura([], new Map()).excluidos_por_piso)
     await refEscritura(db, RUTA_ESTADO_RADAR).set(avanzarEstadoRadar(estado, registro), { merge: false })
     logger.warn('radar: NO se consultó la API', {
       motivo: ventanaOk.motivo, sugerencia: ventanaOk.sugerencia,
@@ -405,6 +406,10 @@ async function corridaDelRadar(): Promise<void> {
   }
 
   // ── 5. Guarda de volumen ──
+  // El plan es puro y se arma antes de la guarda para que también una corrida
+  // detenida deje cuántos excluyó el piso de presupuesto.
+  const plan = planearEscritura(resuelto.registros, existentes)
+
   // Sobre lo RESUELTO, no sobre lo ingerido: contar las dos fases de una misma
   // licitacion como dos nacimientos inflaria la guarda justo cuando el arreglo
   // esta haciendo su trabajo.
@@ -417,14 +422,13 @@ async function corridaDelRadar(): Promise<void> {
   if (!volumen.procede || !reporte.puede_escribir) {
     const motivo = volumen.motivo ?? reporte.senales.join(' · ')
     const registro = construirRegistroCorrida(resumen, volumen, null,
-      marcaSiguiente(ventana, false, estado.marca))
+      marcaSiguiente(ventana, false, estado.marca), plan.excluidos_por_piso)
     await refEscritura(db, RUTA_ESTADO_RADAR).set(avanzarEstadoRadar(estado, registro), { merge: false })
     logger.warn('radar: NO se escribió', { motivo, sugerencia: volumen.sugerencia })
     return
   }
 
   // ── 6. Escritura idempotente ──
-  const plan = planearEscritura(resuelto.registros, existentes)
   const aTs = (iso: string) => Timestamp.fromDate(new Date(iso))
   const ahora = Timestamp.fromDate(inicio)
 
@@ -459,7 +463,7 @@ async function corridaDelRadar(): Promise<void> {
     cambios_materiales: plan.cambios_materiales,
   }
   const registro = construirRegistroCorrida(resumen, volumen, escritura,
-    marcaSiguiente(ventana, true, estado.marca))
+    marcaSiguiente(ventana, true, estado.marca), plan.excluidos_por_piso)
   await refEscritura(db, RUTA_ESTADO_RADAR).set(avanzarEstadoRadar(estado, registro), { merge: false })
   logger.info('radar: ' + resumenLegible(registro))
 }
