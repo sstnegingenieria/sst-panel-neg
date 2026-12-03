@@ -121,12 +121,11 @@ No bloquea la entrega. Mide si el radar está mirando donde debe.
 
 ## Indicadores
 
-- **Presentados y ganados siempre juntos.** Un ganados sin su presentados no se
-  publica.
-- **El número que manda es el ABSOLUTO contra el competidor, no la tasa de
-  éxito.** Una tasa alta sobre cinco procesos no dice nada; lo que dice algo es
-  cuántos procesos hay y cuántos se ganan frente a quien compite en el mismo
-  terreno.
+- Principal: facturación adjudicada del año, comparada con la del competidor en el mismo período.
+- Siempre al lado: contratos ganados y procesos presentados. Nunca se muestra la facturación sola.
+- El radar no trae procesos de menos de $20M. Los que superan el piso no se penalizan por su tamaño: el semáforo no tiene banda de presupuesto.
+- La ubicación fuera de Bogotá y Cundinamarca y el riesgo de la limitación territorial MiPyme se muestran en la fila; no se filtran.
+- La tasa de éxito no es el indicador principal, porque se puede mejorar presentando menos.
 
 ---
 
