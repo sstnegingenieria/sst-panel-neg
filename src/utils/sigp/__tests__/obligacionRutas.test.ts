@@ -27,12 +27,17 @@ import {
   esRutaDeEscrituraObligacion, validarRutaEscrituraObligacion,
 } from '../obligacionRutas'
 import { RUTAS_ESCRITURA_RADAR } from '../radarRutas'
+import {
+  CAMPOS_USUARIO_LEIDOS, proyectarUsuario, resolverDestinatarios,
+} from '../obligacionCierre'
 
 const RAIZ = resolve(__dirname, '../../../..')
 const RUTA_CF = resolve(RAIZ, 'functions-radar/src/obligacion.ts')
 const RUTA_INDEX = resolve(RAIZ, 'functions-radar/src/index.ts')
+const RUTA_PURA = resolve(RAIZ, 'src/utils/sigp/obligacionCierre.ts')
 const fuenteCF = readFileSync(RUTA_CF, 'utf8')
 const fuenteIndex = readFileSync(RUTA_INDEX, 'utf8')
+const fuentePura = readFileSync(RUTA_PURA, 'utf8')
 
 /** El salto de línea, en un solo sitio (un literal suelto es frágil de editar). */
 const NL = String.fromCharCode(10)
@@ -49,6 +54,7 @@ const soloCodigo = (fuente: string): string => lineasDeCodigo(fuente).join(NL)
 
 const codigoCF = soloCodigo(fuenteCF)
 const codigoIndex = soloCodigo(fuenteIndex)
+const codigoPura = soloCodigo(fuentePura)
 
 // ── 1. La matriz ─────────────────────────────────────────────────────────────
 
@@ -292,5 +298,120 @@ describe('la función no construye referencias por fuera de sus puertas', () => 
     const sinElExport = codigoIndex.replace(
       /export \{ avisarCierreLicitaciones \} from '\.\/obligacion'/, '')
     expect(sinElExport).not.toContain('obligacion')
+  })
+})
+
+
+// ── 5. La superficie de lectura de `users` ───────────────────────────────────
+//
+// La cuenta de la obligación lee `users` para UNA sola cosa: saber quién tiene
+// hoy cada rol destinatario. `datastore.user` le deja leer el documento
+// COMPLETO —nombre, correo, celular, cédula, documentos, obras asignadas—, así
+// que lo único que acota la lectura es `proyectarUsuario`.
+//
+// Un comentario que diga «solo uid, rol y estado» no es un control: el control
+// es que estos tests FALLEN si alguien agrega un cuarto campo.
+
+/** El cuerpo de `proyectarUsuario`, sin comentarios. */
+const cuerpoProyectarUsuario = (() => {
+  const i = codigoPura.indexOf('export function proyectarUsuario')
+  expect(i).toBeGreaterThan(-1)
+  const j = codigoPura.indexOf(NL + '}', i)
+  return codigoPura.slice(i, j)
+})()
+
+describe('de `users` solo se leen tres campos, y el test lo FIJA', () => {
+  it('la lista declarada es exactamente uid · rol · estado', () => {
+    expect([...CAMPOS_USUARIO_LEIDOS]).toEqual(['uid', 'rol', 'estado'])
+  })
+
+  it('el objeto proyectado no tiene NI UNA clave más que las declaradas', () => {
+    const proyectado = proyectarUsuario('u1', {
+      rol: 'gerencia_general', estado: 'activo',
+      nombre: 'Giovanny Montes', email: 'g@neg.com', celular: '3001234567',
+      cedula: '1098765432', documentos: { eps: 'x' }, obras_asignadas: ['o1'],
+    })
+    expect(Object.keys(proyectado).sort()).toEqual([...CAMPOS_USUARIO_LEIDOS].sort())
+  })
+
+  it('CLAVE: el CÓDIGO de `proyectarUsuario` toca SOLO `raw.rol` y `raw.estado`', () => {
+    const accesos = [...cuerpoProyectarUsuario.matchAll(/raw\.([a-zA-Z_$][\w$]*)/g)]
+      .map((m) => m[1])
+    // No vacuo: si el regex deja de encontrar nada, el test no prueba nada.
+    expect(accesos.length).toBeGreaterThanOrEqual(2)
+    expect([...new Set(accesos)].sort()).toEqual(['estado', 'rol'])
+  })
+
+  it('y no hay puerta de atrás: ni `raw[...]`, ni `...raw`, ni `Object.keys(raw)`', () => {
+    expect(cuerpoProyectarUsuario).not.toMatch(/raw\s*\[/)
+    expect(cuerpoProyectarUsuario).not.toContain('...raw')
+    expect(cuerpoProyectarUsuario).not.toMatch(/Object\.(keys|assign|entries)\(\s*raw/)
+  })
+
+  it('la consulta de la función proyecta CADA documento: no hay otra lectura de `users`', () => {
+    // Una sola consulta a `users` en toda la función (la línea del import no
+    // cuenta: lo que importa es cuántas veces se CONSULTA).
+    const consultas = lineasDeCodigo(fuenteCF)
+      .filter((l) => /consultaLectura\([^)]*COL_USERS_OBL/.test(l))
+    expect(consultas.length).toBe(1)
+    expect(codigoCF).toMatch(/proyectarUsuario\(d\.id, d\.data\(\)/)
+    // Y el resultado de esa consulta no se usa crudo en ningún otro lado.
+    expect(codigoCF.match(/proyectarUsuario\(/g)).toHaveLength(1)
+  })
+
+  it('ningún campo personal de `users` aparece en el CÓDIGO de la función ni de la capa pura', () => {
+    const prohibidos = [
+      'celular', 'cedula', 'email', 'correo', 'telefono',
+      'obras_asignadas', 'documentos', 'foto', 'user_nombre',
+    ]
+    for (const campo of prohibidos) {
+      expect(codigoCF).not.toContain(campo)
+      expect(codigoPura).not.toContain(campo)
+    }
+  })
+
+  it('`estado` se LEE pero no se escribe: no viaja al aviso ni a la proyección', () => {
+    // Los destinatarios son UIDs pelados; el estado se queda en la resolución.
+    const dest = resolverDestinatarios(
+      [{ uid: 'u1', rol: 'gerencia_general', estado: 'activo' },
+       { uid: 'u2', rol: 'admin', estado: 'activo' }],
+      ['gerencia_general', 'admin'],
+    )
+    expect(dest.uids).toEqual(['u1', 'u2'])
+    expect(JSON.stringify(dest)).not.toContain('activo')
+    expect(JSON.stringify(dest)).not.toContain('estado')
+  })
+})
+
+// ── 6. La identidad con la que corre ────────────────────────────────────────
+
+describe('la cuenta de servicio es PROPIA, declarada y sin respaldo silencioso', () => {
+  it('la dirección es la acordada, y no la del radar', () => {
+    expect(CUENTA_SERVICIO_OBLIGACION)
+      .toBe('avisos-licitacion@neg-sst-app.iam.gserviceaccount.com')
+    expect(CUENTA_SERVICIO_OBLIGACION).not.toContain('radar-secop@')
+  })
+
+  it('la función la declara POR LA CONSTANTE, no por un literal suelto', () => {
+    expect(codigoCF).toMatch(/serviceAccount:\s*CUENTA_SERVICIO_OBLIGACION/)
+    // Un literal pegado a mano se desincroniza del guardarraíl y de la doc.
+    expect(codigoCF).not.toMatch(/serviceAccount:\s*['"]/)
+  })
+
+  it('CLAVE: no hay fallback a la cuenta por defecto — si no existe, el deploy FALLA', () => {
+    // Un `?? undefined` o un `||` acá sería exactamente el fallback silencioso
+    // que haría correr la función con la cuenta de cómputo por defecto, que
+    // suele traer `roles/editor`. Que el deploy falle es la compuerta.
+    expect(codigoCF).not.toMatch(/serviceAccount:[^,\n]*(\?\?|\|\|)/)
+    expect(codigoCF).not.toContain('-compute@developer.gserviceaccount.com')
+    expect(codigoCF).not.toMatch(/serviceAccount:\s*process\.env/)
+  })
+
+  it('el paso previo está documentado con su comando, y la doc existe', () => {
+    const doc = readFileSync(resolve(RAIZ, 'docs/obligacion-cierre-despliegue.md'), 'utf8')
+    expect(doc).toContain(CUENTA_SERVICIO_OBLIGACION)
+    expect(doc).toContain('gcloud iam service-accounts create avisos-licitacion')
+    expect(doc).toContain('roles/datastore.user')
+    expect(fuenteCF).toContain('docs/obligacion-cierre-despliegue.md')
   })
 })

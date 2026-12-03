@@ -68,6 +68,32 @@ servicio, derivándolo de la cuenta declarada en el código. Está medido contra
 4»), que es la referencia completa de este modelo de cuentas — este documento
 solo añade la cuenta nueva.
 
+### La compuerta es AUTOMÁTICA, y no hay respaldo silencioso
+
+No hay que acordarse de este paso: **el paso 2-bis de
+`scripts/deploy-funciones.ps1` aborta solo.** Lee del build cuál cuenta de
+runtime declara el código, prueba `iam.serviceAccounts.actAs` sobre ESA cuenta
+y, si la API responde `NOT_FOUND`, se detiene **antes** de pedir el PR y la
+confirmación, con los tres comandos de arriba impresos en pantalla y dicho
+quién los ejecuta.
+
+**Y no hay fallback.** La función declara `serviceAccount:
+CUENTA_SERVICIO_OBLIGACION` —por la constante, no por un literal— y no hay
+`??`, ni `||`, ni `process.env` alrededor: si la cuenta no está, el deploy
+falla; nunca cae en silencio a la cuenta de cómputo por defecto (que suele
+traer `roles/editor`, 12.497 permisos). Eso está **fijado por test**, no
+prometido en un comentario: `obligacionRutas.test.ts` → «la cuenta de servicio
+es PROPIA, declarada y sin respaldo silencioso».
+
+⚠ **Límite declarado del chequeo**: dice que la cuenta EXISTE y que puedes
+adjuntarla. **No** dice que tenga su rol — leer la política IAM del proyecto
+pide `resourcemanager.projects.getIamPolicy`, que
+`roles/cloudfunctions.developer` no trae. Una cuenta creada **sin** rol
+despliega bien y la función muere en su primera corrida, con
+`PERMISSION_DENIED` en cada escritura, a las 07:00 y sin nadie mirando. Por eso
+el comando del rol va en el mismo mensaje que el de crear la cuenta: son tres
+actos, no uno.
+
 ### Verificación (que no quede en «quedó creada»)
 
 ```bash
@@ -97,8 +123,25 @@ el radar no puede escribir avisos y la obligación no puede escribir
 licitaciones.
 
 De `users` la función lee **solo `uid`, `rol` y `estado`**, y de esos tres solo
-los dos primeros llegan a escribirse (`proyectarUsuario`, con test que lo fija
-contra un documento realista con nombre, correo, celular y cédula).
+los dos primeros llegan a escribirse. `estado` está en la lista a propósito y se
+queda en la resolución: sin él, un usuario `inactivo` seguiría recibiendo
+avisos. Nada personal entra ni al aviso ni a la proyección.
+
+Eso es **mínimo privilegio escrito como prueba**, no como comentario. En
+`obligacionRutas.test.ts`, bajo «de `users` solo se leen tres campos, y el test
+lo FIJA»:
+
+- el objeto proyectado no tiene **ni una clave más** que las declaradas;
+- el **código** de `proyectarUsuario` toca solo `raw.rol` y `raw.estado` —
+  cualquier `raw.<otro campo>` **rompe la suite** (y el test se declara
+  no-vacuo: si el regex deja de encontrar accesos, falla);
+- no hay puerta de atrás: ni `raw[...]`, ni `...raw`, ni `Object.keys(raw)`;
+- hay **una sola** consulta a `users` en toda la función, y cada documento pasa
+  por la proyección;
+- ningún nombre de campo personal (`celular`, `cedula`, `email`, `correo`,
+  `telefono`, `obras_asignadas`, `documentos`, `foto`) aparece en el **código**
+  de la función ni de la capa pura;
+- y `estado`, que se lee, **no viaja** a lo que se escribe.
 
 ---
 
