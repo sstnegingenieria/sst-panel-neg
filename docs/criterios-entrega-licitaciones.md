@@ -119,12 +119,12 @@ No bloquea la entrega. Mide si el radar está mirando donde debe.
 
 ---
 
-## Indicadores
+## Indicadores (decisión de Giovanny, 3-dic-2026)
 
-- Principal: facturación adjudicada del año, comparada con la del competidor en el mismo período.
+- Principal: facturación de contratos firmados en el año calendario (`jbjy-vk9h`, `valor_del_contrato`, `fecha_de_firma`), con el mismo conjunto para NEG y para el competidor.
 - Siempre al lado: contratos ganados y procesos presentados. Nunca se muestra la facturación sola.
 - El radar no trae procesos de menos de $20M. Los que superan el piso no se penalizan por su tamaño: el semáforo no tiene banda de presupuesto.
-- La ubicación fuera de Bogotá y Cundinamarca y el riesgo de la limitación territorial MiPyme se muestran en la fila; no se filtran.
+- La ubicación fuera de la zona de operación y el riesgo de limitación territorial MiPyme se muestran en la fila; no se filtran.
 - La tasa de éxito no es el indicador principal, porque se puede mejorar presentando menos.
 
 ---
