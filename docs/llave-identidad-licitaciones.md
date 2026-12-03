@@ -17,6 +17,76 @@ universo de la medición anterior, para que las cifras sean comparables.
 
 ---
 
+## 0 · El hallazgo que disuelve el problema: los dos canales ya comparten un identificador
+
+**Esto va primero porque vale más que toda la medición de la llave: no resuelve
+el problema de identidad, lo disuelve.**
+
+El conjunto abierto **publica él mismo la dirección del detalle**. La URL que
+trae cada fila en `urlproceso.url` y la URL que abriría el raspador son la misma,
+con el mismo `noticeUID`:
+
+```
+https://community.secop.gov.co/Public/Tendering/OpportunityDetail/Index?noticeUID=CO1.NTC.11217338
+```
+
+Medido sobre el universo (203.662 filas):
+
+| | valor | denominador |
+|---|---:|---|
+| `urlproceso.url` nula | **0** | 203.662 |
+| con `noticeUID=CO1.NTC.` | 200.152 = **98,28 %** | 203.662 |
+| **colisión**: URL que cubre >1 portafolio | **2** = 0,001 % | 200.146 llaves |
+| filas en esas 2 URLs colisionadas | 3.518 = 1,73 % | 203.662 |
+| **partición**: portafolio con >1 URL | 27.321 = **18,17 %** | 150.329 |
+
+Lectura, y es doble:
+
+- **La URL es un identificador exacto de FASE, no de licitación.** Su partición
+  (18,17 %) es la misma que la de la fecha de publicación, y por la misma razón:
+  cada fase publica su propio aviso. Como llave de licitación no sirve. El
+  control con `id_del_proceso` lo confirma: 0 colisiones, 18,22 % de partición —
+  el mismo nivel de granularidad.
+- **Pero como llave de «la página que el raspador abrió» es exacta y nativa.**
+  Las 2 colisiones son URLs genéricas compartidas por 3.518 filas —el 1,72 % que
+  no trae `CO1.NTC.`—, no avisos reales.
+
+### La consecuencia: el modo enriquecimiento no tiene problema de identidad
+
+> **Si el raspador solo abre detalles a los que llega SIGUIENDO
+> `urlproceso.url` de una fila que el radar ya ingirió, no hay nada que
+> emparejar.** Lo capturado se escribe colgando de un documento cuyo
+> `id_del_portafolio` ya se conoce. **Cero conjetura, cero reconciliador, cero
+> llave compuesta.**
+
+No es que la identidad se resuelva bien: es que **no hay identidad que
+resolver**. El raspador no acuña nada, no busca nada y no descubre nada — recibe
+la dirección de la fuente que ya tiene la identidad, y devuelve campos a ese
+mismo documento. La duplicación no se evita con una regla: es
+**estructuralmente imposible**, que era la condición de partida.
+
+El diseño de ese modo está en `docs/diseno-raspador-enriquecimiento.md`.
+
+### Entonces, para qué sirve el resto de este documento
+
+La llave compuesta **solo hace falta para el caso de descubrimiento**: un
+proceso que el raspador ve en la lista del portal y que el conjunto abierto
+**no tiene**. Ese caso dejó de ser teórico el 2 de diciembre
+(`docs/tamano-dataset-serie-diaria.md`), y es justo el caso en el que la
+identidad es conjetura — porque no hay fila con la que cruzar.
+
+| caso | identidad | hace falta |
+|---|---|---|
+| **enriquecimiento** (el raspador sigue la URL del conjunto) | `noticeUID` nativo, exacto | **nada** |
+| **descubrimiento** (el portal lo tiene, el conjunto no) | llave compuesta, conjetura al 0,022–0,092 % | emparejamiento reversible (§7) |
+
+**El modo descubrimiento no se diseña hasta que el umbral de
+`docs/tamano-dataset-serie-diaria.md` §4-bis se cumpla** — umbral fijado por
+adelantado, no a criterio posterior. Lo que sigue es la medición que lo
+sostiene cuando llegue ese día.
+
+---
+
 ## 1 · La normalización, declarada exactamente
 
 No «se normaliza la referencia». Esto, en este orden:
@@ -148,7 +218,7 @@ cambia entre fases.**
 El cambio es **265 filas menos de fusión a cambio de 3.038 filas más de
 partición** — 1 a 11,5. Fundir dos procesos es peor que separar uno (expediente
 corrupto contra aviso repetido), pero no once veces peor; y con el mecanismo de
-reversibilidad del §8 la fusión deja de ser corrupción y pasa a ser ajuste, lo
+reversibilidad del §7 la fusión deja de ser corrupción y pasa a ser ajuste, lo
 que acerca los dos costos y deja la proporción hablando sola. **Queda fuera de
 la llave** — pero no se tira: su lugar es el de campo de corroboración (§6).
 
@@ -268,60 +338,7 @@ vez de por igualdad de cadena.
 
 ---
 
-## 7 · El hallazgo que cambia el diseño: los dos canales ya comparten un identificador
-
-Buscando si los campos de la llave coincidían apareció algo mejor que la llave.
-La URL del detalle que trae el dataset y la URL del detalle que abre el
-raspador son **la misma URL**, y llevan el mismo `noticeUID`:
-
-```
-https://community.secop.gov.co/Public/Tendering/OpportunityDetail/Index?noticeUID=CO1.NTC.11217338
-```
-
-Medido sobre el universo (203.662 filas):
-
-| | valor | denominador |
-|---|---:|---|
-| `urlproceso.url` nula | **0** | 203.662 |
-| con `noticeUID=CO1.NTC.` | 200.152 = **98,28 %** | 203.662 |
-| **colisión**: URL que cubre >1 portafolio | **2** = 0,001 % | 200.146 llaves |
-| filas en esas 2 URLs colisionadas | 3.518 = 1,73 % | 203.662 |
-| **partición**: portafolio con >1 URL | 27.321 = **18,17 %** | 150.329 |
-
-Lectura, y es doble:
-
-- **La URL es un identificador exacto de FASE, no de licitación.** Su partición
-  (18,17 %) es la misma que la de la fecha de publicación, y por la misma
-  razón: cada fase publica su propio aviso. Como llave de licitación no sirve.
-  El control con `id_del_proceso` lo confirma: 0 colisiones, 18,22 % de
-  partición. Son el mismo nivel de granularidad.
-- **Pero como llave de «la página que el raspador abrió» es exacta y nativa.**
-  Las 2 colisiones son URLs genéricas compartidas por 3.518 filas —el 1,72 % que
-  no trae `CO1.NTC.`—, no avisos reales.
-
-Y de ahí sale el diseño que hace la duplicación **estructuralmente imposible**,
-que es la posición de partida y resulta ser alcanzable sin llave conjeturada:
-
-> **Si el raspador solo abre detalles a los que llega SIGUIENDO
-> `urlproceso.url` de una fila que el radar ya ingirió, no hay nada que
-> emparejar.** Lo capturado se escribe en el sub-documento
-> `licitaciones/{id}/fuentes/portal` de un documento cuyo `id_del_portafolio` ya
-> se conoce. Cero conjetura, cero reconciliador, cero llave compuesta.
-
-La llave compuesta solo hace falta para **el caso de descubrimiento**: un
-proceso que el raspador ve en la lista del portal y que el conjunto abierto
-**no tiene**. Ese caso dejó de ser teórico el 2 de diciembre
-(`docs/tamano-dataset-serie-diaria.md`), y es justo el caso en el que la
-identidad es conjetura — porque no hay fila con la que cruzar.
-
-| caso | identidad | hace falta |
-|---|---|---|
-| **solapamiento** (el raspador sigue la URL del dataset) | `noticeUID` nativo, exacto | nada |
-| **descubrimiento** (el portal lo tiene, el conjunto no) | llave compuesta, conjetura al 0,022–0,092 % | emparejamiento reversible (§8) |
-
----
-
-## 8 · El requisito que va en cualquiera de las dos salidas: reversibilidad
+## 7 · El requisito que va en cualquiera de las dos salidas: reversibilidad
 
 **Si el emparejamiento resulta equivocado, hay que poder separar los registros
 sin perder el trabajo hecho encima.** Eso convierte un error de identidad de
@@ -348,7 +365,7 @@ Lo que exige del diseño, concretamente:
 
 ---
 
-## 9 · Veredicto
+## 8 · Veredicto
 
 - **La llave compuesta fuerte es de DOS campos, no de cuatro**: referencia
   normalizada (espacios conservados) + entidad. Los otros dos no compran nada:
@@ -356,10 +373,13 @@ Lo que exige del diseño, concretamente:
   canales**.
 - **No baja al nivel del portafolio.** 0,022 %–0,092 % de llaves contra 0,003 %:
   entre 7× y 30× más sucia. Mejora mucho sobre la versión débil, pero sigue
-  siendo conjetura y por lo tanto **el requisito de reversibilidad (§8) no se
+  siendo conjetura y por lo tanto **el requisito de reversibilidad (§7) no se
   levanta**.
-- **Para el solapamiento no hace falta llave**: el `noticeUID` es nativo y lo
-  cargan los dos canales. Ahí la duplicación se vuelve imposible por
-  construcción, que era la meta.
+- **Para el enriquecimiento no hace falta llave** (§0): el `noticeUID` es nativo
+  y lo cargan los dos canales. Ahí la duplicación se vuelve imposible por
+  construcción, que era la meta. Es el modo que se diseña y se construye.
+- **El modo descubrimiento queda detrás del umbral** de
+  `docs/tamano-dataset-serie-diaria.md` §4-bis, fijado por adelantado. Hasta
+  entonces, esta medición es munición guardada, no una decisión pendiente.
 - **Queda una sola pregunta abierta, y es una mirada humana**: si el detalle del
   portal publica el NIT, y cómo escribe el nombre de la entidad (§6).

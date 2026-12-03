@@ -430,10 +430,25 @@ propio documento lo sabía a medias cuando escribió, en su último párrafo, qu
 hoy» — y por eso el protocolo fijó el 18 como fecha mínima, *tres días hábiles
 tras la última publicación en juego*.
 
-La corrección que esto deja escrita, por si vuelve a pasar: **una ausencia medida
-antes de que corra el plazo de carga no es un dato débil, es un no-dato.** El
-error no estuvo en el protocolo —que puso la fecha correcta— sino en haber
-registrado los siete casos como «ausencias» en lugar de «todavía no exigibles».
+La corrección que esto deja escrita, por si vuelve a pasar, en la formulación
+del usuario — más exacta que la mía, que decía «no-dato»:
+
+> **Registrar algo como «ausencia» antes de que su plazo se cumpla no produce un
+> dato débil: produce un dato falso en dirección alarmante.**
+
+No es un dato que valga menos. Es un dato que **apunta al lado equivocado con la
+fuerza de un hallazgo**, y que nadie revisa porque confirma el miedo. Es la
+hermana de la lección que este mismo documento ya traía en §2 —no correr una
+prueba antes de su plazo—, y la diferencia entre las dos es el punto: aquella
+habla de **cuándo se corre la medición**, esta de **cómo se etiqueta el
+resultado intermedio**.
+
+El error no estuvo en el protocolo —que puso la fecha correcta, el 18— sino en
+el nombre del casillero: se registraron los siete casos como «ausencias» en
+lugar de «todavía no exigibles». **Un protocolo correcto no protege de una
+etiqueta equivocada.**
+
+Las dos quedan recogidas, con las demás, en `docs/lecciones-de-medicion.md`.
 
 ## 7.4 · Y cuántos de los siete le importaban al radar
 

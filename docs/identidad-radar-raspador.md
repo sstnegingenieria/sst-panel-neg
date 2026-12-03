@@ -188,6 +188,30 @@ procesos cuya referencia fue editada. Coherente.
 
 ### 1.5 La llave de reserva, medida
 
+> ### ⚠ SUPERADO el 2-dic-2026 — ver `docs/llave-identidad-licitaciones.md`
+>
+> Esta sección midió la **versión débil** de la llave. La medición completa
+> —combinaciones acumulativas, **tasa de partición además de la de colisión**, y
+> el contraste de cada campo contra las capturas del portal— está en
+> `docs/llave-identidad-licitaciones.md`, y **corrige tres cosas de abajo**:
+>
+> 1. **El 0,22 % de esta tabla es el costo de la normalización, no del campo de
+>    entidad.** Quitar los espacios de la referencia —que era la normalización
+>    de esta medición— **duplica** las colisiones. Conservándolos, la misma
+>    llave baja a **0,022 % de las llaves y 0,04 % de las filas**.
+> 2. **El «56 veces más sucia» queda en ~7 veces** con la normalización
+>    corregida (0,022 % contra el 0,003 % del portafolio). Sigue siendo peor que
+>    la identidad nativa, y la conclusión de la sección **no cambia de sentido**:
+>    el portafolio gana. Cambia la magnitud.
+> 3. **Faltaba la segunda tasa, y apunta al otro lado.** Una llave puede ser
+>    buena evitando fusiones y desastrosa partiendo procesos. La partición de
+>    esta llave es 0,97 % de los portafolios; la de una llave que incluyera la
+>    fecha y hora de publicación sería **18,17 %**.
+>
+> Lo que **no** cambia: la cadena de siete reemplazos sigue siendo
+> mantenimiento que el portafolio no pide, y la llave sigue siendo conjetura y
+> no identificador propio de la fuente.
+
 Se pidió evaluar `referencia_del_proceso` normalizada + entidad como alternativa.
 Medido en el universo del radar, histórico completo, sin filtros de fecha:
 
@@ -354,6 +378,18 @@ Eso es **deduplicar después del hecho** — exactamente lo que la premisa desca
 imposible"). No es imposible de hacer bien, pero no es "una sola función de
 identidad": es una función de identidad **más** un reconciliador con su propio
 estado, sus propias carreras y su propia forma de fallar en silencio.
+
+> ### DECIDIDO el 2-dic-2026 · la B no se diseña todavía, y el umbral está fijado
+>
+> La medición de la llave fuerte **no bajó al nivel del portafolio** (0,022 %
+> contra 0,003 %), así que la B sigue necesitando reconciliador y este §3.0
+> sigue vigente tal como está.
+>
+> Lo que se decidió es **cuándo** se vuelve a mirar: la B queda detrás del
+> umbral de `docs/tamano-dataset-serie-diaria.md` §4-bis, **escrito por adelantado
+> y no a criterio posterior**. Mientras el umbral no se cumpla, el único modo
+> que se diseña y se construye es el de enriquecimiento (§3.1, la opción A):
+> `docs/diseno-raspador-enriquecimiento.md`.
 
 ### 3.1 Opción A — el raspador nunca crea
 

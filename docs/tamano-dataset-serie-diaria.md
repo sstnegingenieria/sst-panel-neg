@@ -112,14 +112,61 @@ O sea: hay señales de las dos cosas a la vez, y **ninguna conclusión se puede
 sacar de una sola observación** — que es exactamente lo que dice la trampa del
 §1. Esta es la observación #1.
 
-### Lo que decidirá
+---
 
-| si en las próximas 3 observaciones… | entonces |
-|---|---|
-| el total vuelve a ~9,45 M | era una carga parcial. Se anota el episodio y se sigue |
-| el total se queda en ~9,1 M | **la fuente perdió**, y deja de ser hipótesis |
-| el total se queda pero las ingestas se recuperan | hubo reclasificación + poda de otras modalidades |
-| sigue bajando | es una tendencia, no un episodio, y hay que avisar antes de los 3 días |
+## 4-bis · EL UMBRAL, escrito por adelantado
+
+Esto está acá para que **no se decida a criterio posterior**. Un umbral fijado
+después de ver los números no es un umbral: es una justificación. Los de abajo
+quedan escritos el 2-dic-2026, con la serie en **una** observación y sin saber
+qué va a pasar.
+
+Las cifras de referencia, con su denominador:
+
+- **línea base del total**: 9.447.161 filas (09-nov-2026, `secopMapeo.ts:811`).
+- **línea base de las cuatro modalidades de ingesta**: 433.767 + 235.373 +
+  4.817 + 138.280 = **812.237**. Hoy suman **655.595 = 80,7 %** de esa base.
+- hoy el total está en **96,38 %** de la base.
+
+### U1 · «La fuente perdió» — y entonces el modo descubrimiento se diseña
+
+Se cumple cuando **tres observaciones consecutivas, sin huecos de fecha entre
+ellas**, satisfacen las dos condiciones a la vez:
+
+1. **total < 9.352.689** (99 % de la línea base), y
+2. **suma de las cuatro modalidades de ingesta < 771.625** (95 % de su base).
+
+Cumplido U1, la pérdida **deja de ser hipótesis** y pasa lo siguiente, en este
+orden: (a) se anota en este documento con las tres fechas y los tres números;
+(b) **se habilita el diseño del modo descubrimiento** del raspador —hasta
+entonces explícitamente no se diseña, y la medición que lo sostendría ya está
+hecha y guardada en `docs/llave-identidad-licitaciones.md`—; (c) el radar
+declara en pantalla que su fuente está podada, por el mismo criterio de «nunca
+un cero silencioso».
+
+**Las dos condiciones, no una.** El total solo baja 3,62 % porque las dos
+modalidades gigantes pesan el 88 %: un umbral puesto únicamente sobre el total
+se dormiría mientras la parte que al radar le importa se vacía.
+
+### U2 · «Era una carga parcial» — y entonces no pasa nada
+
+Se cumple cuando **cualquier** observación posterior trae **total ≥ 9.352.689**.
+Se anota el episodio con sus fechas, se cierra, y el modo descubrimiento sigue
+sin diseñarse. Un episodio aislado no mueve una decisión de arquitectura.
+
+### U3 · «Sigue cayendo» — aviso inmediato, sin esperar los tres días
+
+Se cumple cuando una observación trae **total < 95 % de la observación anterior**
+(con las dos fechas consecutivas). Eso ya no es un episodio, es una caída en
+curso: **se avisa el mismo día**, sin esperar a U1. La regla de los tres días
+existe para no alarmar por un episodio, no para dejar correr un desplome.
+
+### Lo que NINGUNO de los tres resuelve
+
+Que haya habido **reclasificación** entre etiquetas (§4) es compatible con U1,
+con U2 y con U3, porque reetiquetar mueve filas de casilla y el umbral mira
+totales. Si U1 se cumple, la pregunta «cuánto de la pérdida fue reclasificación»
+sigue abierta y **necesita otra medición**, no esta serie.
 
 ---
 
