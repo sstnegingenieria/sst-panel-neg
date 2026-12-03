@@ -11,9 +11,15 @@ Fecha del registro: **2 de diciembre de 2026.**
 
 ## El encuadre
 
-> **CATAM no es una falla del panel: es la validación del radar y la medida del
-> costo de no tener el panel en servicio. El radar lo trajo 18 días antes; el
-> proceso manual lo perdió.**
+> **CATAM es la validación del radar y una fotografía de cómo se gestionan las
+> licitaciones hoy, sin panel. El radar lo trajo 18 días antes del cierre; el
+> trabajo manual, por fuera del panel, no dejó registro de su desenlace.**
+
+**Esto es línea base, no reproche.** El área mostró su operación real para que
+se midiera el punto de partida. No hay en este documento ninguna cifra
+presentada como costo imputable a nadie, y no debe haberla en los que se
+deriven de él. Lo que se mide acá es qué puede y qué no puede saber de sí
+mismo un proceso que vive en hojas de cálculo y correos.
 
 El módulo de Licitaciones **no ha sido entregado al área**. Está en
 construcción, `sigp_licitaciones_enabled` controla su visibilidad en el sidebar,
@@ -72,8 +78,10 @@ con la llave de lectura:
 - **No prueba que nadie lo haya visto.** El panel no registra lecturas:
   `revisado_por` solo se escribe cuando alguien admite o descarta. "No aparece"
   es "nunca se actuó", no "nunca se vio".
-- No dice nada sobre el proceso manual externo al panel, que es donde el
-  proceso se siguió y se perdió.
+- No dice nada sobre el trabajo manual externo al panel, que es donde el
+  proceso se siguió. Del desenlace de ese trabajo **no hay registro aquí**, y
+  no tenerlo no es prueba de nada: es justamente lo que un registro en hojas de
+  cálculo no conserva.
 
 ---
 
@@ -146,3 +154,38 @@ como plazo disponible presenta como alcanzables procesos que ya no lo son.
    sin retorno silencioso. Nota de diseño: la máquina de estados **ya admite ese
    corte** —`manifestada → descartada` es legal y exige motivo— así que lo que
    falta no es un estado, es la obligación.
+
+---
+
+## Y por qué este caso NO se convierte en una cifra
+
+Se intentó. La pregunta era buena: si en el registro del área hubiera muchos
+procesos que llegaron a un estado intermedio y dejaron pasar su plazo sin
+desenlace, el caso dejaría de ser un ejemplo y pasaría a ser **la medida de lo
+que hoy no se sabe** — que es un argumento mucho mejor que una anécdota.
+
+Se midió sobre los **372 migrados** y sobre todo el histórico disponible
+(2022, 2024, 2025, 2026). **El número no existe.**
+
+- `manifestada` en los migrados no significa lo que parece: es un cubo de dos
+  mitades opuestas (8 que sí manifestaron y esperaban el sorteo, 8 cuya acción
+  pendiente anotada era todavía *manifestar*).
+- «Presentado» son **seis** estados, no uno: la relación real no es 16 contra 4,
+  es **16 contra 75**.
+- Y lo que cierra el asunto: **los archivos se recibieron el 21-ago-2026 y esas
+  16 filas cierran entre el 24-ago y el 11-sep.** Cerraban después de la foto.
+  Ninguna podía tener desenlace anotado. El corte que dentro de la hoja separa
+  «resuelto» de «sin resolver» no es una conducta: es la fecha del archivo. Las
+  164 filas de 2025 están completamente resueltas.
+
+Procesos que dejaron pasar su plazo sin desenlace registrado: **0 de 372.**
+
+> **Queda anotado para que no vuelva como pendiente fantasma: la cifra se buscó,
+> se midió y no está. Volver a intentarlo con estos mismos archivos dará el
+> mismo cero.** Lo que haría falta es un corte del registro posterior a
+> septiembre de 2026 — dato del área, que se pide, no se raspa — o el módulo en
+> servicio, donde la pregunta es una consulta trivial.
+
+La medición completa, con su script reproducible y sin credenciales, está en
+`docs/lo-que-el-registro-no-sabe.md` (llega en el PR #298; no está en `main`
+todavía).
