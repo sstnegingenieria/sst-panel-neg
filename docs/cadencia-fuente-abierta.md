@@ -239,9 +239,32 @@ hoy, sin huecos, reconoció además la muestra repetida del arranque.
 
 ## Resultado de la serie horaria
 
-*Pendiente — se completa cuando terminen las 26 muestras. La serie cruda queda
-en `_datos/cadencia-p6dx/muestras.jsonl` (una línea JSON por muestra) y legible
-en `muestras.txt`; se interpreta con `analiza.py` (comando 3 de §4-bis), que
-declara la cobertura y los huecos **antes** de cualquier conclusión. Si la serie
-quedó con un hueco que se tragó la carga del día, lo que va acá es «se repite una
-noche», no una conclusión a medias.*
+### ⛔ MEDICIÓN ARCHIVADA el 2 de diciembre de 2026 — no se relanza
+
+**Decidido por el usuario. No es un pendiente: está cerrada.** Queda escrito acá
+con su razón para que no vuelva como pendiente fantasma dentro de tres semanas,
+que es lo que le pasa a toda medición que se abandona sin acta.
+
+**Qué pasó mecánicamente:** el muestreo de fondo murió con código de salida 4.
+La serie horaria nunca se completó y quedó a medias, con unos 18 días de atraso
+respecto de hoy. Nada de lo recogido alcanza para responder la pregunta del
+título.
+
+**Por qué no se relanza —y esta es la parte que importa—** no es que fuera
+difícil: es que **la pregunta pesa menos que la de al lado.** Saber si el
+conjunto se llena de una vez al amanecer o progresivamente a lo largo del día
+solo afinaría *a qué hora* conviene correr la ingesta, sobre un dato que de
+todos modos llega con días de retraso. La serie diaria de **tamaño**
+(`docs/tamano-dataset-serie-diaria.md`) responde algo más importante con el
+mismo esfuerzo: **si el conjunto está perdiendo filas.** Esa sí cambia
+decisiones de arquitectura — tiene umbral escrito y desbloquea o no el modo
+descubrimiento del raspador.
+
+**Lo que esto NO dice:** no dice que la contradicción del §3 —las dos marcas de
+tiempo que se contradicen— quedara resuelta. Sigue sin resolver. Dice que no
+vamos a gastar un muestreo horario en resolverla.
+
+**Si alguna vez se reabre**, el aparato está escrito y no hay que rediseñarlo:
+§4-bis tiene los comandos, §5 tiene qué se decide con cada resultado escrito
+antes de verlo, y §7 tiene el tratamiento de huecos. Lo que haría falta es una
+razón nueva, y hoy no la hay.

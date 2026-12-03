@@ -1,0 +1,29 @@
+[
+ {
+  "fecha": "2026-12-02",
+  "medido_en": "2026-12-03T00:31:29.134Z",
+  "total_filas": 9105313,
+  "modalidades_distintas": 17,
+  "modalidades": {
+   "Contratación directa": 4216647,
+   "Contratación régimen especial": 3782909,
+   "Mínima cuantía": 390915,
+   "Selección Abreviada de Menor Cuantía": 207473,
+   "Solicitud de información a los Proveedores": 176595,
+   "Selección abreviada subasta inversa": 97380,
+   "Contratación Directa (con ofertas)": 86551,
+   "Contratación régimen especial (con ofertas)": 54800,
+   "Concurso de méritos abierto": 36893,
+   "Licitación pública": 28005,
+   "Licitación pública Obra Publica": 18181,
+   "Subasta de prueba": 4814,
+   "Seleccion Abreviada Menor Cuantia Sin Manifestacion Interes": 2407,
+   "Enajenación de bienes con subasta": 808,
+   "Enajenación de bienes con sobre cerrado": 620,
+   "Licitación Pública Acuerdo Marco de Precios": 260,
+   "Concurso de méritos con precalificación": 55
+  },
+  "universo_radar_filas": 203662,
+  "universo_radar_portafolios": 150329
+ }
+]
