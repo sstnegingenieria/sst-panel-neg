@@ -174,6 +174,31 @@ export function avisoDeCobertura(
 }
 
 /**
+ * LA CITA DE FUENTE. Literal, siempre visible en la pantalla del radar.
+ *
+ * ── POR QUÉ ESTÁ ACÁ Y POR QUÉ ES LITERAL ───────────────────────────────────
+ * Es una OBLIGACIÓN, no una cortesía: la directriz 2 del concepto jurídico
+ * sobre el acceso al SECOP la exige «inmediatamente», y era —medido— el único
+ * incumplimiento verificado que teníamos. Lo único que autoriza al radar a
+ * existir es la política de datos abiertos, y citarla es la contrapartida.
+ *
+ * El texto no se parafrasea: va EXACTO, porque lo que se cita es el nombre del
+ * portal que nos autoriza, no una descripción nuestra de él. Hay un test que
+ * lo fija para que nadie lo «mejore» al pasar.
+ *
+ * ── LO QUE TODAVÍA NO DICE, y es deliberado ─────────────────────────────────
+ * La directriz pide además la fecha de última actualización del dato «cuando
+ * venga en el original». El original SÍ la trae —`fecha_de_ultima_publicaci`,
+ * presente en el 82,6 % de las filas vivas del universo del radar, medido el
+ * 2-dic-2026— pero hoy NO se persiste: está justificada como no-mapeada. Traerla
+ * exige una decisión de tipo (ISO verbatim contra `Timestamp`) que merece su
+ * propia revisión, así que la cita entra sola y la fecha queda scopeada. Decir
+ * la fuente sin la fecha es incompleto; no decir ninguna de las dos era el
+ * incumplimiento.
+ */
+export const CITA_FUENTE_RADAR = 'Fuente: PORTAL DE DATOS ABIERTOS - SECOPII'
+
+/**
  * ¿Esta licitación compite por un cupo de la semana?
  *
  * Solo verdes y amarillas. Una roja no ocupa capacidad porque el portero no

@@ -8,7 +8,7 @@ import {
   ESTADOS_ACTIVOS_BANDEJA, SEMAFORO_CHIP, SENAL_CHIP,
   repartirRadar, porQueNoAlcanza, manifestacionCerrada, sinFechaEnElOrigen,
   nacioVencida, vencioEsperando, capacidadSemanal,
-  avisoAlFilo, faltaFechaManifestacion,
+  avisoAlFilo, faltaFechaManifestacion, CITA_FUENTE_RADAR,
 } from '../bandejaLicitaciones'
 import type { LicitacionConId } from '../bandejaLicitaciones'
 import { ESTADOS_LICITACION, SENAL_LABEL } from '../../../types/sigp/licitacion'
@@ -793,5 +793,29 @@ describe('avisoDeCobertura — DERIVADO, no escrito', () => {
       const iso = `2026-${String(m).padStart(2, '0')}-15`
       expect(fechaEnPalabras(iso), iso).toMatch(/^15 de [a-z]+$/)
     }
+  })
+})
+
+// ───────────────────────────────────────────────────────────────────────────
+// LA CITA DE FUENTE
+//
+// Esto NO es un test de redaccion: es un test de CUMPLIMIENTO. La directriz 2
+// del concepto juridico sobre el acceso al SECOP exige citar la fuente
+// «inmediatamente», y lo que se cita es el NOMBRE del portal que nos autoriza
+// a existir — no una descripcion nuestra de el. Por eso va fijado al byte:
+// un «mejoramos la redaccion» de paso nos devuelve al incumplimiento sin que
+// nadie se entere, y era el unico incumplimiento VERIFICADO que teniamos.
+// Si alguna vez hay que cambiarlo, que sea con el concepto a la vista y
+// rompiendo este test a proposito.
+// ───────────────────────────────────────────────────────────────────────────
+describe('CITA_FUENTE_RADAR', () => {
+  it('es el texto EXACTO del portal, sin parafrasear', () => {
+    expect(CITA_FUENTE_RADAR).toBe('Fuente: PORTAL DE DATOS ABIERTOS - SECOPII')
+  })
+
+  it('no se adorna con cosas que la directriz no pide', () => {
+    // Ni fecha inventada, ni «segun», ni condicionales: es una atribucion.
+    expect(CITA_FUENTE_RADAR).not.toMatch(/\d{4}/)
+    expect(CITA_FUENTE_RADAR).not.toMatch(/aproximad|posiblemente|seg[uú]n nuestra/i)
   })
 })
