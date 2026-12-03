@@ -475,3 +475,16 @@ export const ingerirRadarSecopTarde = onSchedule(
   { ...OPCIONES_CORRIDA, schedule: '0 14 * * 1-5' },
   corridaDelRadar,
 )
+
+/**
+ * LA OBLIGACIÓN DE CIERRE CERCANO (punto 6), re-exportada para que
+ * firebase-tools la descubra como función de este codebase.
+ *
+ * Vive en `./obligacion` y NO en este archivo a propósito: es otra función,
+ * con su propio schedule (07:00 L–V), su propia cuenta de servicio
+ * (`avisos-licitacion@`) y su propia lista blanca de rutas
+ * (`obligacionRutas.ts`). El guardarraíl del radar —sus dos rutas de
+ * escritura y el test que lee ESTE archivo— queda intacto; la obligación trae
+ * el suyo, con su propio test sobre su propio archivo.
+ */
+export { avisarCierreLicitaciones } from './obligacion'

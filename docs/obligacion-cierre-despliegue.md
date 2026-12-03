@@ -1,0 +1,220 @@
+# Obligación de cierre — qué hay que hacer para desplegarla
+
+La obligación de cierre (punto 6) es **una función programada propia**:
+`avisarCierreLicitaciones`, en el codebase `radar`, a las 07:00 de lunes a
+viernes (Bogotá). Vive en ese codebase porque reutiliza su criterio en
+TypeScript, pero **tiene su propio horario**: la obligación tiene que sonar
+aunque el radar esté detenido, y ese fue el cambio explícito sobre el diseño
+(`docs/diseno-obligacion-cierre.md` la colgaba de la corrida de la mañana).
+
+> **Nada de esto se ha desplegado.** Ni la función, ni la regla. Este documento
+> es la secuencia, con sus comandos exactos y sus verificaciones, para la sesión
+> con Giovanny.
+
+---
+
+## 0. ⛔ PREREQUISITO: la cuenta de servicio no existe todavía
+
+La función declara en su código:
+
+```ts
+serviceAccount: 'avisos-licitacion@neg-sst-app.iam.gserviceaccount.com',
+```
+
+**Esa cuenta hay que crearla antes del primer deploy.** Que el deploy FALLE si
+no existe es el comportamiento correcto: es una compuerta, no un problema. Sin
+la compuerta, la alternativa sería que la función cayera a la cuenta de cómputo
+por defecto —que suele traer `roles/editor`, 12.497 permisos— y nadie se
+enteraría.
+
+### Quién ejecuta esto: la cuenta PROPIETARIA
+
+Por la regla de la casa «cada acto tiene su cuenta» (cap. 10 de
+`CLAUDE.md`): **crear cuentas de servicio y asignar roles de IAM es
+administración de infraestructura**, y eso lo hace la **cuenta propietaria** del
+proyecto — que hoy sigue siendo la compartida. No la nominal de quien despliega,
+y no la llave de escritura de datos.
+
+Es el mismo reparto que falló una vez y por eso está escrito: en el incidente
+del 25-nov la cuenta nominal asumió capacidades que no tenía y el acto murió a
+mitad de camino.
+
+### Los comandos
+
+```bash
+# 1. La cuenta dedicada de la obligación (PROPIA, no la del radar)
+gcloud iam service-accounts create avisos-licitacion \
+  --display-name="Avisos de cierre de licitacion (CF programada del punto 6)" \
+  --project=neg-sst-app
+
+# 2. Su UNICO rol: Firestore, nada mas
+gcloud projects add-iam-policy-binding neg-sst-app \
+  --member="serviceAccount:avisos-licitacion@neg-sst-app.iam.gserviceaccount.com" \
+  --role="roles/datastore.user"
+
+# 3. Que quien despliega pueda "actuar como" ella
+#    (si el proyecto ya migró al grupo, el member es
+#     --member="group:desplegadores@negingenieria.com")
+gcloud iam service-accounts add-iam-policy-binding \
+  avisos-licitacion@neg-sst-app.iam.gserviceaccount.com \
+  --member="user:giovanny.montes@negingenieria.com" \
+  --role="roles/iam.serviceAccountUser" \
+  --project=neg-sst-app
+```
+
+El `run.invoker` **no se concede a mano**: lo concede el CLI acotado al
+servicio, derivándolo de la cuenta declarada en el código. Está medido contra
+`firebase-tools` 15.22.4 en `docs/radar-cuenta-de-servicio.md` (sección «Paso
+4»), que es la referencia completa de este modelo de cuentas — este documento
+solo añade la cuenta nueva.
+
+### Verificación (que no quede en «quedó creada»)
+
+```bash
+# Que tenga EXACTAMENTE un rol a nivel de proyecto: datastore.user
+gcloud projects get-iam-policy neg-sst-app \
+  --flatten="bindings[].members" \
+  --filter="bindings.members:avisos-licitacion@neg-sst-app.iam.gserviceaccount.com" \
+  --format="table(bindings.role)"
+```
+
+### Lo que `datastore.user` NO da, dicho sin adornos
+
+**`roles/datastore.user` es todo-o-nada sobre la base de datos.** Esa cuenta
+puede escribir en cualquier colección del proyecto, `users` incluida; IAM no
+sabe acotar por colección ni por ruta, y el Admin SDK **omite las Security
+Rules** por diseño. Está medido y documentado en
+`docs/radar-cuenta-de-servicio.md`.
+
+Lo que impide que esta función escriba fuera de su sitio es **nuestro código**,
+y por eso tiene su guardarraíl con test:
+`src/utils/sigp/obligacionRutas.ts` es el único lugar que construye rutas de
+escritura de la obligación (lista blanca de tres entradas), con un validador que
+LANZA ante cualquier otra, y `obligacionRutas.test.ts` lee el código fuente de
+la Cloud Function para verificar que **toda** escritura pasa por el validador.
+La lista del radar y la de la obligación son **disjuntas**, y un test lo fija:
+el radar no puede escribir avisos y la obligación no puede escribir
+licitaciones.
+
+De `users` la función lee **solo `uid`, `rol` y `estado`**, y de esos tres solo
+los dos primeros llegan a escribirse (`proyectarUsuario`, con test que lo fija
+contra un documento realista con nombre, correo, celular y cédula).
+
+---
+
+## 1. La secuencia de despliegue
+
+| # | qué | con qué | por qué en este orden |
+|---|---|---|---|
+| 0 | crear `avisos-licitacion@` + roles | **cuenta propietaria**, comandos de arriba | sin esto el deploy aborta |
+| 1 | la función | `scripts/deploy-funciones.ps1 -Codebase radar` | hasta que el bundle esté vivo, nada se escribe |
+| 2 | el panel (campana) | merge → Vercel | la campana lee `notificaciones`, que **no necesita regla nueva** |
+| 3 | la regla de `avisos_licitacion` | `scripts/deploy-reglas.ps1` | ver abajo: no es prerequisito de nada |
+
+**La regla no tiene ventana que cerrar, y es importante decirlo:**
+`avisos_licitacion` es una colección **nueva** y su bloque solo **concede
+lectura** a quien gestiona licitaciones y **niega toda escritura de cliente**.
+Hasta que se despliegue, la colección queda cubierta por el CATCH-ALL, que
+deniega todo — o sea que el estado previo es *más* restrictivo, no menos. La
+función escribe con Admin SDK, así que **la obligación funciona sin la regla**;
+lo que la regla habilita es que el panel pueda LEER la proyección. Por eso va al
+final y por eso no hay prisa.
+
+**Antes del paso 1, el pre-vuelo** (solo lectura, no despliega):
+
+```powershell
+npx firebase login
+node scripts/verifica-permisos-despliegue.mjs
+.\scripts\deploy-funciones.ps1 -Codebase radar -Simulacro
+```
+
+⚠ **Desplegar el codebase `radar` re-despliega sus dos funciones de ingesta**
+(`ingerirRadarSecopManana` / `ingerirRadarSecopTarde`): el deploy es por
+codebase, no por función. Están en el mismo bundle y no cambian, pero el acto
+las toca — hay que verificar las tres después, no solo la nueva.
+
+### Verificación después del paso 1
+
+```bash
+# Las tres funciones del codebase, y con qué cuenta corre cada una
+gcloud functions describe avisarCierreLicitaciones --gen2 --region=us-central1 \
+  --project=neg-sst-app --format="value(serviceConfig.serviceAccountEmail)"
+# -> avisos-licitacion@neg-sst-app.iam.gserviceaccount.com
+
+gcloud functions describe ingerirRadarSecopManana --gen2 --region=us-central1 \
+  --project=neg-sst-app --format="value(serviceConfig.serviceAccountEmail)"
+# -> radar-secop@...  (sin cambios: son cuentas distintas a propósito)
+```
+
+Y que el horario quedó creado, que es cosa aparte de la función:
+
+```bash
+gcloud scheduler jobs list --project=neg-sst-app --location=us-central1 \
+  --format="table(name,schedule,timeZone,state)"
+# el job de avisarCierreLicitaciones: '0 7 * * 1-5', America/Bogota
+```
+
+### La primera corrida: dónde se mira
+
+La función deja su registro en **`configuracion/obligacion_cierre`**
+(`ultima_corrida`, `ultimo_resumen`, `ultima_frase`, `historial` de 30). Ese
+documento **no necesita regla nueva**: lo cubre el match genérico de
+`configuracion`, igual que `configuracion/radar_secop`.
+
+La frase del resumen está hecha para leerse de un tirón:
+
+> `obligación 2026-12-04: 5 vigilado(s) · 2 avisado(s) (T3 1 · T1 1 · T0 0) · 4 aviso(s) escrito(s) · 1 proceso(s) vigilados SIN fecha de cierre: a estos la obligación no los puede avisar · rol(es) sin usuario activo: gerencia_administrativa — se avisó a admin`
+
+Un día no hábil **no envía y lo dice** (`dia_no_habil: true`): el `1-5` del
+scheduler conoce los fines de semana, pero no los festivos colombianos.
+
+---
+
+## 2. La regla, para el turno con la sesión SST
+
+El bloque de `avisos_licitacion` **ya está escrito** en `firestore.rules`,
+inmediatamente después del bloque de `licitaciones`, y el diff es
+**+35 / −0 en un solo hunk, cero borrados** — verificado, no «el archivo aparece
+modificado» (la lección del incidente del PR #65: una sesión paralela
+sobrescribió reglas entre el E2E y el commit, y lo atrapó la pre-verificación
+del deploy).
+
+Para verificarlo en cualquier momento:
+
+```powershell
+git diff --stat firestore.rules
+git diff firestore.rules | Select-String '^-[^-]' | Measure-Object -Line
+```
+
+El bloque, en una línea: **lectura para `gestionaLicitaciones()`** (que ya
+contiene a los tres roles destinatarios, así que el helper alcanza tal cual) y
+**`create, update, delete: if false`** — un solo escritor y es server-side.
+
+Probado en el emulador, sin desplegar:
+`src/hooks/sigp/__tests__/obligacionCierreEmulador.test.ts` corre la matriz
+completa con contextos autenticados reales (los tres destinatarios leen,
+comercial lee, `sst` y `tecnico` no, el anónimo no, y **nadie** escribe).
+
+---
+
+## 3. Qué NO toca este bloque
+
+- **La app Flutter**: nada. Los avisos reutilizan `notificaciones` con un `tipo`
+  nuevo (`licitacion_cierre`), y el provider de producción filtra por
+  `user_id == uid` y su modelo es null-safe campo por campo: un `tipo`
+  desconocido deja `esAprobado`/`esRechazado` en false y no tiene camino de
+  crash. Verificado leyendo `notificaciones_provider.dart` y
+  `notificacion_model.dart` — solo lectura.
+- **Las funciones del codebase `default`**: nada. El deploy es por codebase.
+- **`licitaciones`**: la obligación la **lee** y nunca la escribe. Por eso el
+  estado de la obligación vive en una proyección aparte y no como campo del
+  proceso: escribir ahí movería `fecha_actualizacion` y `actualizado_por` en
+  cada corrida, y el proceso parecería «movido» todos los días sin que nadie lo
+  moviera — ruido justo en el campo que dice si alguien lo atendió.
+- **Storage**: nada.
+
+---
+
+*Escrito junto con el bloque, antes de desplegar nada. La referencia completa
+del modelo de cuentas de servicio y de los permisos de quien despliega es
+`docs/radar-cuenta-de-servicio.md`.*
