@@ -14,6 +14,7 @@ import {
   cabecerasConsulta, ventanaIngesta, paginasPara, verificarCosecha,
   EXPR_FECHA_VENTANA, MODO_INGESTA_DEFECTO, DEPARTAMENTOS_OBSERVADOS,
 } from '../secopConsulta'
+import { DEPARTAMENTOS_NEG } from '../semaforo'
 
 let fetchOriginal: typeof globalThis.fetch
 beforeAll(() => {
@@ -35,7 +36,17 @@ describe('endpoint y vocabularios', () => {
   })
 
   it('los departamentos llevan el texto EXACTO de SECOP, con tilde', () => {
-    expect(DEPARTAMENTOS_INGESTA).toEqual(['Distrito Capital de Bogotá', 'Cundinamarca'])
+    expect(DEPARTAMENTOS_INGESTA).toEqual([
+      'Distrito Capital de Bogotá', 'Cundinamarca', 'Boyacá', 'Antioquia',
+    ])
+  })
+
+  it('la consulta y el clasificador usan LA MISMA lista, no una copia', () => {
+    // Era una copia literal, y una copia que nadie obliga a coincidir es una
+    // trampa: si la consulta pide menos departamentos de los que el
+    // clasificador acepta, esos procesos no llegan nunca y el radar se ve
+    // vacío sin ningún error a la vista.
+    expect(DEPARTAMENTOS_INGESTA).toBe(DEPARTAMENTOS_NEG)
   })
 
   it('las modalidades: las dos del brief, la variante sin tildes y el régimen especial CON OFERTAS', () => {
@@ -163,15 +174,21 @@ describe('whereIngesta', () => {
     expect(w).toContain("modalidad_de_contratacion in('Mínima cuantía'")
   })
 
-  it('trae los departamentos OBSERVADOS para contarlos (B.1c)', () => {
-    // No abrirlos es una decisión; sin traerlos no habría nada que contar.
+  it('Antioquia y Boyacá llegan por la puerta principal, no como observados', () => {
+    // Hasta el 3-dic-2026 los traía `DEPARTAMENTOS_OBSERVADOS` para contarlos
+    // y el clasificador los descartaba. Ahora están en la lista de ingesta y
+    // producen documento. La consulta pide los mismos cuatro departamentos.
     const w = whereIngesta()
     expect(w).toContain("'Antioquia'")
     expect(w).toContain("'Boyacá'")
-    expect(DEPARTAMENTOS_OBSERVADOS).toEqual(['Antioquia', 'Boyacá'])
-    // Y se pueden dejar fuera explícitamente.
+    expect(DEPARTAMENTOS_OBSERVADOS).toEqual([])
+
+    // `incluir_observados: false` ya no les quita nada: con la lista vacía es
+    // un no-op. La bandera se queda para el próximo departamento que se quiera
+    // mirar sin abrir, y este test fija que hoy no esconde los cuatro.
     const sin = whereIngesta({ incluir_observados: false })
-    expect(sin).not.toContain('Antioquia')
+    expect(sin).toContain("'Antioquia'")
+    expect(sin).toContain("'Boyacá'")
     expect(sin).toContain("'Cundinamarca'")
   })
 

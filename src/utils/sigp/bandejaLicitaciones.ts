@@ -11,9 +11,12 @@
  * el trabajo que no cabe sigue existiendo.
  */
 import type {
-  EstadoLicitacion, Licitacion, SenalClasificacion, Semaforo, Timestamp,
+  EstadoFuenteSecop, EstadoLicitacion, Licitacion, SenalClasificacion, Semaforo,
+  Timestamp,
 } from '../../types/sigp/licitacion'
-import { esDelRadar, esLicitacionTerminal } from '../../types/sigp/licitacion'
+import {
+  ESTADOS_FUENTE_DETENIDOS, esDelRadar, esLicitacionTerminal,
+} from '../../types/sigp/licitacion'
 import { evaluarVentana, isoLocal } from './ventanaLicitacion'
 import { ETIQUETA_FUERA_DE_ZONA, esZonaPrincipal } from './semaforo'
 
@@ -224,6 +227,92 @@ export function ordenarPorCierre(a: LicitacionConId, b: LicitacionConId): number
   if (mb === null) return -1
   if (ma !== mb) return ma - mb
   return a.numero_proceso.localeCompare(b.numero_proceso, 'es')
+}
+
+// ── Lo que dice la FUENTE sobre el proceso (4-dic-2026) ─────────────────────
+
+/**
+ * Lectura de `estado_fuente` para la pantalla: qué dice la entidad del
+ * proceso, y qué se puede hacer con eso sin pisarle la decisión a nadie.
+ */
+export interface LecturaDeLaFuente {
+  /** Lo que la fuente reporta, o `null` si no hay dato utilizable. */
+  fuente: EstadoFuenteSecop | null
+  /** La fuente dice que el proceso está detenido (cancelado o suspendido). */
+  detenido: boolean
+  /** Alguien de NEG ya decidió algo sobre este proceso. */
+  decidido_por_persona: boolean
+  /**
+   * Estado al que el panel PROPONE mover el proceso, o `null` si no propone
+   * nada. Nunca se aplica solo: es una propuesta para que una persona la
+   * acepte, y el descarte exige además un motivo que el sistema no elige.
+   */
+  destino_propuesto: EstadoLicitacion | null
+  /** La frase que va en la fila. Vacía si no hay nada que decir. */
+  frase: string
+}
+
+/** Las etiquetas de pantalla, en un solo sitio. */
+export const FRASE_FUENTE: Record<EstadoFuenteSecop, string> = {
+  cancelado: 'la entidad canceló el proceso',
+  suspendido: 'la entidad suspendió el proceso',
+  seleccionado: '',
+  publicado: '',
+  evaluacion: '',
+  borrador: '',
+  abierto: '',
+  aprobado: '',
+  en_aprobacion: '',
+}
+
+/**
+ * ¿Qué dice la fuente, y qué se hace con eso?
+ *
+ * ── LA REGLA QUE NO SE NEGOCIA ──────────────────────────────────────────────
+ * **Nunca se sobrescribe una decisión humana.** El único estado que escribe el
+ * radar es `detectada`, el del nacimiento: cualquier otro lo puso una persona.
+ * Así que la línea es exactamente esa, y es verificable sin adivinar
+ * intenciones — `estado !== 'detectada'` significa que alguien ya decidió.
+ *
+ *  · `detectada` + la fuente dice cancelado → se PROPONE `descartada`, que es
+ *    una transición legal desde `detectada` y no exige consecutivo. La
+ *    propuesta no se aplica sola: `descartada` necesita un `motivo_descarte`
+ *    del vocabulario cerrado, y elegirlo es de la persona. El panel abre el
+ *    modal; no escribe.
+ *  · cualquier otro estado → `destino_propuesto: null`. SOLO SE ANOTA. Si NEG
+ *    ya presentó la oferta, que la entidad cancele es un hecho que hay que
+ *    ver, no una razón para borrar que se presentó.
+ *
+ * ── POR QUÉ NO EXISTE UN ESTADO `cancelada` ─────────────────────────────────
+ * Porque crearlo no es una decisión de implementación: cambia la máquina de
+ * estados, el vocabulario de descarte con el que se cuenta el año, y las
+ * reglas. Quedó como pregunta para Giovanny, y mientras no se responda el
+ * panel refleja el hecho sin inventar un estado para guardarlo.
+ */
+export function lecturaDeLaFuente(
+  l: Pick<Licitacion, 'estado' | 'estado_fuente'>,
+): LecturaDeLaFuente {
+  const fuente = l.estado_fuente ?? null
+  const detenido = fuente !== null && ESTADOS_FUENTE_DETENIDOS.includes(fuente)
+  const decidido_por_persona = l.estado !== 'detectada'
+  if (!detenido) {
+    return {
+      fuente, detenido: false, decidido_por_persona,
+      destino_propuesto: null, frase: '',
+    }
+  }
+  const que_dice = FRASE_FUENTE[fuente as EstadoFuenteSecop]
+  return {
+    fuente,
+    detenido: true,
+    decidido_por_persona,
+    destino_propuesto: decidido_por_persona ? null : 'descartada',
+    frase: decidido_por_persona
+      // Ni «incumplimiento» ni «error»: es un hecho de la fuente puesto al
+      // lado de una decisión de NEG que sigue en pie.
+      ? `${que_dice} — tu decisión se queda como está`
+      : `${que_dice} — conviene descartarlo con motivo`,
+  }
 }
 
 /**

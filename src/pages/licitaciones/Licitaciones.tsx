@@ -37,7 +37,7 @@ import {
   avisoAlFilo, faltaFechaManifestacion, FASE_MANIFESTACION, avisoDeCobertura,
   CITA_FUENTE_RADAR,
   repartirPorCapacidad, coincideBusqueda,
-  fueraDeZonaPrincipal, ETIQUETA_FUERA_DE_ZONA,
+  fueraDeZonaPrincipal, ETIQUETA_FUERA_DE_ZONA, lecturaDeLaFuente,
   contarSecciones, planIntercambioCupo, patchLiberarCupo,
 } from '../../utils/sigp/bandejaLicitaciones'
 import type {
@@ -674,6 +674,7 @@ function Fila({
   // quien la tome. Mismo criterio que el rojo informado.
   const alFilo = noAlcanza ? null : avisoAlFilo(l, hoy, horasUtilesDia)
   const faltaManifestacion = !noAlcanza && faltaFechaManifestacion(l)
+  const fuente = lecturaDeLaFuente(l)
   const haySorteo = l.cronograma.sorteo !== null
   const sorteo = haySorteo ? frasesSorteo(l.manifestaciones, probabilidadSorteo(l.manifestaciones)) : null
 
@@ -772,6 +773,21 @@ function Fila({
       {enRadar && l.radar && <Procedencia radar={l.radar} />}
 
       <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+        {/* Lo que dice la FUENTE (4-dic-2026). Va PRIMERO entre los chips: si
+            la entidad canceló el proceso, es lo primero que hay que saber
+            antes de mirar cuántos días quedan. Y el texto cambia según haya
+            o no una decisión de NEG encima — nunca la contradice. */}
+        {fuente.detenido && (
+          <span
+            className={fuente.decidido_por_persona
+              ? 'px-2 py-0.5 rounded bg-gray-100 text-gray-700 border border-gray-300'
+              : 'px-2 py-0.5 rounded bg-red-50 text-red-800 border border-red-200 font-medium'}
+            title={'Dato de SECOP II (`estado_del_procedimiento`), refrescado '
+              + 'en cada corrida del radar. El estado de NEG no se toca.'}
+          >
+            ⛔ {fuente.frase}
+          </span>
+        )}
         {alFilo && (
           <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">
             ⏱ {alFilo}

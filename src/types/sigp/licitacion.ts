@@ -54,6 +54,36 @@ export type OrigenLicitacion = typeof ORIGENES_LICITACION[number]
 export const SEMAFOROS = ['verde', 'amarillo', 'rojo'] as const
 export type Semaforo = typeof SEMAFOROS[number]
 
+/**
+ * Los nueve estados que SECOP II publica en `estado_del_procedimiento`,
+ * normalizados. Medidos sobre la colección completa el 4-dic-2026, sin un
+ * solo nulo. El vocabulario crudo y los volúmenes están en
+ * `ESTADO_FUENTE_SECOP` (`utils/sigp/secopMapeo.ts`).
+ *
+ * ESTE NO ES EL ESTADO DE NEG. `EstadoLicitacion` es la decisión de NEG sobre
+ * el proceso; esto es lo que la ENTIDAD dice del proceso. Los dos conviven: un
+ * proceso puede estar `presentada` para NEG y `cancelado` en la fuente, y las
+ * dos cosas son ciertas.
+ */
+export const ESTADOS_FUENTE_SECOP = [
+  'seleccionado', 'publicado', 'evaluacion', 'cancelado', 'borrador',
+  'abierto', 'aprobado', 'en_aprobacion', 'suspendido',
+] as const
+export type EstadoFuenteSecop = typeof ESTADOS_FUENTE_SECOP[number]
+
+/**
+ * Los estados de la fuente que dicen «este proceso ya no está en juego».
+ *
+ * `suspendido` entra con `cancelado` a propósito: suspendido no es cancelado
+ * —puede reanudarse— pero tampoco es un proceso al que se le pueda armar una
+ * propuesta con el reloj corriendo. Son 168 filas en todo el dataset, así que
+ * el caso es raro; tratarlo como «mirá esto» cuesta nada y no tratarlo cuesta
+ * una propuesta armada contra un cronograma congelado.
+ */
+export const ESTADOS_FUENTE_DETENIDOS: readonly EstadoFuenteSecop[] = [
+  'cancelado', 'suspendido',
+]
+
 export const ESTADOS_LICITACION = [
   'detectada', 'en_evaluacion', 'descartada', 'en_preparacion',
   'manifestada', 'presentada', 'adjudicada', 'perdida',
@@ -332,6 +362,20 @@ export interface Licitacion {
   origen: OrigenLicitacion
   /** Por qué lo trajo el radar, o `null` si no vino de ahí. Ver `esDelRadar`. */
   radar: ProcedenciaRadar | null
+  /**
+   * EL ESTADO QUE LA FUENTE REPORTA, refrescado en cada corrida del radar.
+   *
+   * OPCIONAL a propósito: los documentos que ya están en producción —los del
+   * registro histórico y todo lo que el radar creó antes del 4-dic-2026— NO
+   * tienen el campo, así que al leerlos llega `undefined`. Eso significa «no
+   * se sabe», y no se puede confundir con `null`, que significa «el origen no
+   * lo trajo o trajo algo fuera del vocabulario». Ninguno de los dos significa
+   * «vigente»: quien lea este campo tiene que tratar el caso sin dato, y por
+   * eso no se declara `EstadoFuenteSecop | null` a secas.
+   *
+   * NO ES `estado`. `estado` es la decisión de NEG y nadie la sobrescribe.
+   */
+  estado_fuente?: EstadoFuenteSecop | null
   url_proceso: string
   entidad: EntidadLicitacion
   objeto: string

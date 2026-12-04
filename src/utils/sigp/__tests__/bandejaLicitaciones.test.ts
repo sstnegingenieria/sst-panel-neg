@@ -10,9 +10,13 @@ import {
   nacioVencida, vencioEsperando, capacidadSemanal,
   avisoAlFilo, faltaFechaManifestacion, CITA_FUENTE_RADAR,
   fueraDeZonaPrincipal, ordenarZonaPrincipalPrimero, ETIQUETA_FUERA_DE_ZONA,
+  lecturaDeLaFuente, FRASE_FUENTE,
 } from '../bandejaLicitaciones'
 import type { LicitacionConId } from '../bandejaLicitaciones'
-import { ESTADOS_LICITACION, SENAL_LABEL } from '../../../types/sigp/licitacion'
+import {
+  ESTADOS_LICITACION, SENAL_LABEL, ESTADOS_FUENTE_SECOP,
+  ESTADOS_FUENTE_DETENIDOS, puedeTransicionarLicitacion,
+} from '../../../types/sigp/licitacion'
 import type {
   EstadoLicitacion, Licitacion, OrigenFecha, SenalClasificacion, Semaforo,
 } from '../../../types/sigp/licitacion'
@@ -593,6 +597,81 @@ describe('repartirRadar', () => {
 
   it('con la lista vacía devuelve los tres grupos vacíos, no undefined', () => {
     expect(repartirRadar([], HOY, HU)).toEqual({ sinFecha: [], vigentes: [], noAlcanza: [] })
+  })
+})
+
+// ── Lo que dice la fuente (4-dic-2026) ─────────────────────────────────────
+
+describe('lecturaDeLaFuente — la fuente se refleja, la decisión humana no se pisa', () => {
+  const con = (estado: Licitacion['estado'], fuente?: Licitacion['estado_fuente']) =>
+    lic({ estado, ...(fuente === undefined ? {} : { estado_fuente: fuente }) })
+
+  it('sin dato no dice nada, y «sin dato» no es «vigente»', () => {
+    // Los documentos de producción anteriores al 4-dic-2026 no traen el campo.
+    const viejo = lecturaDeLaFuente(con('detectada'))
+    expect(viejo.fuente).toBeNull()
+    expect(viejo.detenido).toBe(false)
+    expect(viejo.frase).toBe('')
+    expect(viejo.destino_propuesto).toBeNull()
+    // Y lo mismo si el origen trajo algo fuera del vocabulario.
+    expect(lecturaDeLaFuente(con('detectada', null)).detenido).toBe(false)
+  })
+
+  it('un estado normal de la fuente no ensucia la fila', () => {
+    for (const e of ['seleccionado', 'publicado', 'evaluacion', 'abierto'] as const) {
+      const r = lecturaDeLaFuente(con('detectada', e))
+      expect(r.detenido, e).toBe(false)
+      expect(r.frase, e).toBe('')
+    }
+  })
+
+  it('CANCELADO sobre una recién detectada: se propone descartarla', () => {
+    const r = lecturaDeLaFuente(con('detectada', 'cancelado'))
+    expect(r.detenido).toBe(true)
+    expect(r.decidido_por_persona).toBe(false)
+    expect(r.destino_propuesto).toBe('descartada')
+    expect(r.frase).toMatch(/canceló el proceso/)
+    // Y la propuesta es una transición LEGAL: si alguien cambia la máquina de
+    // estados y rompe esto, el test cae acá y no en producción.
+    expect(puedeTransicionarLicitacion('detectada', 'descartada')).toBe(true)
+  })
+
+  it('SUSPENDIDO cuenta como detenido, aunque no sea cancelado', () => {
+    const r = lecturaDeLaFuente(con('detectada', 'suspendido'))
+    expect(r.detenido).toBe(true)
+    expect(r.frase).toMatch(/suspendió el proceso/)
+  })
+
+  it('NUNCA PROPONE NADA SOBRE UNA DECISIÓN HUMANA — solo anota', () => {
+    // El corazón de la corrección. `detectada` es el único estado que escribe
+    // el radar; todos los demás los puso una persona.
+    const humanos = ESTADOS_LICITACION.filter(e => e !== 'detectada')
+    expect(humanos.length).toBe(ESTADOS_LICITACION.length - 1)
+    for (const e of humanos) {
+      const r = lecturaDeLaFuente(con(e, 'cancelado'))
+      expect(r.detenido, e).toBe(true)
+      expect(r.decidido_por_persona, e).toBe(true)
+      expect(r.destino_propuesto, e).toBeNull()
+      expect(r.frase, e).toMatch(/tu decisión se queda como está/)
+    }
+  })
+
+  it('el texto de pantalla no acusa a nadie', () => {
+    for (const e of ESTADOS_LICITACION) {
+      const f = lecturaDeLaFuente(con(e, 'cancelado')).frase
+      expect(f, e).not.toMatch(/incumpl|error|mal|culpa|olvid/i)
+    }
+  })
+
+  it('cada estado de la fuente tiene su frase definida, incluso vacía', () => {
+    // Si mañana aparece un décimo valor en SECOP, el `Record` obliga a
+    // decidir qué dice la pantalla en vez de mostrar `undefined`.
+    for (const e of ESTADOS_FUENTE_SECOP) {
+      expect(typeof FRASE_FUENTE[e], e).toBe('string')
+    }
+    // Y los detenidos son exactamente los que tienen frase.
+    const conFrase = ESTADOS_FUENTE_SECOP.filter(e => FRASE_FUENTE[e] !== '')
+    expect([...conFrase].sort()).toEqual([...ESTADOS_FUENTE_DETENIDOS].sort())
   })
 })
 

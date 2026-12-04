@@ -215,6 +215,11 @@ export const CAMPOS_REFRESCABLES = [
   'objeto', 'url_proceso', 'entidad', 'categoria_unspsc',
   'presupuesto_oficial', 'lotes', 'cronograma', 'ofertas_recibidas',
   'ganador', 'oferta_ganador',
+  // `estado_fuente` es REFRESCABLE y es el punto entero de que exista
+  // (4-dic-2026): un proceso que la entidad canceló ayer tiene que dejar de
+  // parecer vivo hoy. Va acá y no dentro de `radar` —que está protegido—
+  // porque `radar` es historia del nacimiento y esto es estado.
+  'estado_fuente',
 ] as const
 
 /**
@@ -585,6 +590,23 @@ export interface PlanEscritura {
   cambios_materiales: { doc_id: string; campos: string[] }[]
   /** Los que no nacen por el piso de presupuesto. */
   excluidos_por_piso: ExclusionPorPiso
+  /** Lo que el refresco de los fuera de familia movió en esta corrida. */
+  refresco_sin_familia: RefrescoSinFamilia
+}
+
+/**
+ * Qué hizo, en UNA corrida, la lista de los que no nacen por familia pero sí
+ * refrescan (4-dic-2026).
+ *
+ * `no_creados` es la cifra que importa mirar: son procesos cuyo código salió
+ * de la familia y que NO tienen documento. No se crean —eso sería ampliar el
+ * filtro de nacimiento, que no es esto— y quedan contados para que la
+ * decisión de ampliarlo o no se tome con un número.
+ */
+export interface RefrescoSinFamilia {
+  refrescados: number
+  sin_cambio: number
+  no_creados: number
 }
 
 /**
@@ -775,17 +797,32 @@ export function lotesDePortafolios(
  *
  * `existentes` es un mapa doc_id -> documento actual (lo que el caller leyó).
  * PURA: no lee ni escribe; solo decide.
+ *
+ * ── DOS LISTAS, DOS PERMISOS (4-dic-2026) ───────────────────────────────────
+ * `registros` puede crear y refrescar. `soloRefresco` SOLO puede refrescar:
+ * son los que el filtro de familia UNSPSC descartó, y ese filtro es de
+ * nacimiento. Si no tienen documento, se cuentan en `no_creados` y no se
+ * escribe nada — exactamente como el piso de $20M.
+ *
+ * Un `doc_id` que aparece en las DOS listas lo resuelve `registros`: esa es la
+ * fase que calificó, y la que no calificó no puede pisarla. Sin esa guarda la
+ * misma corrida escribiría dos veces el mismo documento, con la segunda
+ * escritura decidida por la fase peor.
  */
 export function planearEscritura(
   registros: readonly { doc: LicitacionDetectada; meta: { doc_id: string } }[],
   existentes: ReadonlyMap<string, Readonly<Partial<LicitacionDetectada>>>,
+  soloRefresco: readonly { doc: LicitacionDetectada; meta: { doc_id: string } }[] = [],
 ): PlanEscritura {
   const plan: PlanEscritura = {
     crear: [], refrescar: [], sin_cambio: 0, cambios_materiales: [],
     excluidos_por_piso: { piso_cop: PISO_PRESUPUESTO_COP, procesos: 0, valor_total: 0 },
+    refresco_sin_familia: { refrescados: 0, sin_cambio: 0, no_creados: 0 },
   }
+  const resueltos = new Set<string>()
   for (const r of registros) {
     const doc_id = r.meta.doc_id
+    resueltos.add(doc_id)
     const actual = existentes.get(doc_id)
     if (!actual) {
       if (bajoElPiso(r.doc.presupuesto_oficial)) {
@@ -802,6 +839,26 @@ export function planearEscritura(
     }
     if (hayQueEscribir(p)) plan.refrescar.push({ doc_id, patch: p.patch, cambios: p.cambios })
     else plan.sin_cambio++
+  }
+
+  // Los que no nacen por familia: refrescan si ya existen, y nada más.
+  for (const r of soloRefresco) {
+    const doc_id = r.meta.doc_id
+    if (resueltos.has(doc_id)) continue
+    resueltos.add(doc_id)
+    const actual = existentes.get(doc_id)
+    if (!actual) { plan.refresco_sin_familia.no_creados++; continue }
+    const p = patchRadarSobreExistente(actual, r.doc)
+    if (p.cambios_materiales.length > 0) {
+      plan.cambios_materiales.push({ doc_id, campos: p.cambios_materiales })
+    }
+    if (hayQueEscribir(p)) {
+      plan.refrescar.push({ doc_id, patch: p.patch, cambios: p.cambios })
+      plan.refresco_sin_familia.refrescados++
+    } else {
+      plan.sin_cambio++
+      plan.refresco_sin_familia.sin_cambio++
+    }
   }
   return plan
 }
@@ -822,6 +879,12 @@ export interface RegistroCorridaRadar extends ResumenCorridaRadar {
   marca_nueva: string | null
   /** Lo que el piso de presupuesto dejó sin documento en esta corrida. */
   excluidos_por_piso: ExclusionPorPiso
+  /**
+   * Lo que movió el refresco de los fuera de familia. OPCIONAL: ausente en
+   * las corridas anteriores al 4-dic-2026, y un registro viejo no se reescribe
+   * para inventarle un cero que nadie midió.
+   */
+  refresco_sin_familia?: RefrescoSinFamilia
 }
 
 /**
@@ -835,8 +898,12 @@ export function construirRegistroCorrida(
   escritura: ResultadoEscritura | null,
   marca_nueva: string | null,
   excluidos_por_piso: ExclusionPorPiso,
+  refresco_sin_familia?: RefrescoSinFamilia,
 ): RegistroCorridaRadar {
-  return { ...resumen, volumen, escritura, marca_nueva, excluidos_por_piso }
+  return {
+    ...resumen, volumen, escritura, marca_nueva, excluidos_por_piso,
+    ...(refresco_sin_familia ? { refresco_sin_familia } : {}),
+  }
 }
 
 /**
@@ -873,6 +940,11 @@ export function resumenLegible(r: RegistroCorridaRadar): string {
   if (piso.procesos > 0) {
     partes.push(`bajo el piso de ${fmtMoney(piso.piso_cop)}: `
       + `${piso.procesos} (${fmtMoney(piso.valor_total)})`)
+  }
+  const rsf = r.refresco_sin_familia
+  if (rsf && (rsf.refrescados > 0 || rsf.no_creados > 0)) {
+    partes.push(`fuera de familia: refrescados ${rsf.refrescados}`
+      + ` · sin documento, no creados ${rsf.no_creados}`)
   }
   if (r.descartes.con_texto_coincidente > 0) {
     partes.push(`descartados por código con texto de NEG: ${r.descartes.con_texto_coincidente}`)
