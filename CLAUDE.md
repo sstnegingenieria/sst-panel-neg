@@ -491,6 +491,20 @@ Ejemplos:
 - `consecutivos: transacción atómica para OFR`
 - `docs: actualiza CLAUDE.md con regla de saldo contratista`
 
+### Buzón del frente de Licitaciones Estatales
+
+Desde el 3-dic-2026, las instrucciones del relevo (Claude, que diseña y revisa) llegan por un buzón, no pegadas en el chat:
+`C:\apps\AREA COMERCIAL LICITACIONES\BUZON\`
+
+- Cuando Giovanny diga «lee el buzón» (con o sin número), leer primero `BUZON\README.md` y seguir su protocolo.
+- Ejecutar una sola instrucción por sesión: la que se indique o, si no se indica, la pendiente de número más bajo. Una instrucción está pendiente si no tiene `resumenes\NN_resumen.md`.
+- Respetar el modelo y la sesión que indica el encabezado de la instrucción. Si no coinciden con los de la sesión que la ejecuta, indicarlo en el resumen.
+- Trabajar en silencio. Al terminar, escribir `resumenes\NN_resumen.md` con lo importante y la línea fija de estado contra `docs/criterios-entrega-licitaciones.md`. Ese archivo es la respuesta; en el chat basta una línea que diga que quedó escrito.
+- No editar, borrar ni mover archivos de `instrucciones\` ni de `archivo\`. Archivar corresponde al relevo.
+- No escribir en el buzón credenciales ni el contenido de una llave.
+- Si una instrucción pide decidir algo que no corresponde a la sesión (negocio, despliegue, reglas compartidas con SST), detenerse y dejarlo como pregunta en el resumen.
+- Los despliegues, las reglas y los merges a `main` siguen requiriendo el OK explícito que indique la instrucción. El buzón no cambia ninguna compuerta.
+
 ---
 
 ## 11. Cuándo consultar al humano
