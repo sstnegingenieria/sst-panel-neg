@@ -21,6 +21,7 @@ import {
 } from '../radarCorrida'
 import {
   ingerirSecop, construirResumenCorrida, colapsarPorProceso, mapearProceso,
+  PISO_PRESUPUESTO_COP, bajoElPiso,
   type FilaSecop, type LicitacionDetectada,
 } from '../secopMapeo'
 import { ventanaIngesta } from '../secopConsulta'
@@ -387,13 +388,16 @@ describe('el sello del escritor', () => {
 describe('plan de escritura', () => {
   const reporte = () => ingerirSecop(Object.values(casos).flatMap(c => c.filas), hash)
 
-  it('sin nada en la colección, todo se crea', () => {
+  it('sin nada en la colección, se crea todo lo que no está bajo el piso', () => {
     const rep = reporte()
+    const bajo = rep.registros.filter(r => bajoElPiso(r.doc.presupuesto_oficial))
+    expect(bajo.length, 'las fixtures traen casos bajo el piso').toBeGreaterThan(0)
     const plan = planearEscritura(rep.registros, new Map())
-    expect(plan.crear).toHaveLength(rep.registros.length)
+    expect(plan.crear).toHaveLength(rep.registros.length - bajo.length)
+    expect(plan.excluidos_por_piso.procesos).toBe(bajo.length)
     expect(plan.refrescar).toEqual([])
     expect(plan.sin_cambio).toBe(0)
-    expect(cuantosCrearia(rep, new Set())).toBe(rep.registros.length)
+    expect(cuantosCrearia(rep, new Set())).toBe(plan.crear.length)
   })
 
   it('con todo ya escrito e idéntico, NO se escribe nada', () => {
@@ -408,8 +412,9 @@ describe('plan de escritura', () => {
 
   it('mezcla: uno nuevo, uno cambiado y uno igual', () => {
     const rep = reporte()
-    expect(rep.registros.length).toBeGreaterThanOrEqual(3)
-    const [a, b, c] = rep.registros
+    const sobrePiso = rep.registros.filter(r => !bajoElPiso(r.doc.presupuesto_oficial))
+    expect(sobrePiso.length).toBeGreaterThanOrEqual(3)
+    const [a, b, c] = sobrePiso
     const existentes = new Map<string, Partial<LicitacionDetectada>>([
       [b.meta.doc_id, { ...b.doc, presupuesto_oficial: 1 }],   // cambió
       [c.meta.doc_id, c.doc],                                   // igual
@@ -446,7 +451,11 @@ describe('registro de la corrida', () => {
     const escritura = escribio
       ? { creados: rep.registros.length, refrescados: 0, sin_cambio: 0, cambios_materiales: [] }
       : null
-    return { ventana, registro: construirRegistroCorrida(resumen, volumen, escritura, escribio ? ventana.hasta : null) }
+    return {
+      ventana,
+      registro: construirRegistroCorrida(resumen, volumen, escritura,
+        escribio ? ventana.hasta : null, planearEscritura(rep.registros, new Map()).excluidos_por_piso),
+    }
   }
 
   it('lleva el agregado, la guarda, lo escrito y la marca nueva', () => {
@@ -733,5 +742,138 @@ describe('lotesDePortafolios', () => {
 
   it('ignora nulos y vacios — no se consulta por nada', () => {
     expect(lotesDePortafolios([reg('a', null), reg('b', '')])).toEqual([])
+  })
+})
+
+// ── El piso de presupuesto (3-dic-2026) ─────────────────────────────────────
+
+describe('piso de presupuesto — qué se considera BAJO el piso', () => {
+  it('es de $20.000.000', () => {
+    expect(PISO_PRESUPUESTO_COP).toBe(20_000_000)
+  })
+
+  it('solo un presupuesto CONOCIDO y menor al piso queda bajo él', () => {
+    expect(bajoElPiso(19_999_999)).toBe(true)
+    expect(bajoElPiso(1)).toBe(true)
+    expect(bajoElPiso(20_000_000), 'el piso exacto entra').toBe(false)
+    expect(bajoElPiso(564_337_823)).toBe(false)
+  })
+
+  it('CLAVE: nulo, cero o ilegible NO quedan bajo el piso — entran', () => {
+    // Un `>= PISO` sobre el valor los habría excluido sin avisar.
+    expect(bajoElPiso(0)).toBe(false)
+    expect(bajoElPiso(null)).toBe(false)
+    expect(bajoElPiso(undefined)).toBe(false)
+    expect(bajoElPiso(Number.NaN)).toBe(false)
+    expect(bajoElPiso(-35_272_818)).toBe(false)
+  })
+})
+
+describe('piso de presupuesto — de la fila de SECOP al plan de escritura', () => {
+  // Fila real de mínima cuantía en el territorio; solo se le cambia el precio.
+  const filaBase = caso('minima_limpia')[0]
+  const ingerirCon = (precio_base: unknown) =>
+    ingerirSecop([{ ...filaBase, precio_base } as FilaSecop], hash)
+
+  it.each([
+    ['ausente', undefined],
+    ['nulo', null],
+    ['vacío', ''],
+    ['cero', '0'],
+    ['«No Definido»', 'No Definido'],
+    ['ilegible', '12.000.000 COP'],
+    ['negativo', '-35272818'],
+    ['absurdo', '11111111111111111'],
+  ])('CLAVE: con presupuesto %s el proceso SÍ crea documento', (_n, precio) => {
+    const rep = ingerirCon(precio)
+    expect(rep.registros).toHaveLength(1)
+    const plan = planearEscritura(rep.registros, new Map())
+    expect(plan.crear).toHaveLength(1)
+    expect(plan.excluidos_por_piso.procesos).toBe(0)
+    expect(cuantosCrearia(rep, new Set())).toBe(1)
+  })
+
+  it('con presupuesto conocido menor al piso NO crea documento, y se cuenta', () => {
+    const rep = ingerirCon('6000000')
+    const plan = planearEscritura(rep.registros, new Map())
+    expect(plan.crear).toEqual([])
+    expect(plan.excluidos_por_piso).toEqual({
+      piso_cop: PISO_PRESUPUESTO_COP, procesos: 1, valor_total: 6_000_000,
+    })
+    expect(cuantosCrearia(rep, new Set())).toBe(0)
+  })
+
+  it('exactamente el piso crea documento', () => {
+    const plan = planearEscritura(ingerirCon('20000000').registros, new Map())
+    expect(plan.crear).toHaveLength(1)
+    expect(plan.excluidos_por_piso.procesos).toBe(0)
+  })
+
+  it('suma procesos y valor de todo lo que dejó afuera', () => {
+    const rep = ingerirSecop([
+      { ...filaBase, id_del_proceso: 'CO1.REQ.1', precio_base: '6000000' },
+      { ...filaBase, id_del_proceso: 'CO1.REQ.2', precio_base: '19999999' },
+      { ...filaBase, id_del_proceso: 'CO1.REQ.3', precio_base: '90000000' },
+    ] as FilaSecop[], hash)
+    const plan = planearEscritura(rep.registros, new Map())
+    expect(plan.crear).toHaveLength(1)
+    expect(plan.excluidos_por_piso.procesos).toBe(2)
+    expect(plan.excluidos_por_piso.valor_total).toBe(25_999_999)
+  })
+
+  it('un documento que YA existe se sigue refrescando aunque esté bajo el piso', () => {
+    // El piso impide NACER; no congela lo que ya está en la bandeja.
+    const rep = ingerirCon('6000000')
+    const r = rep.registros[0]
+    const plan = planearEscritura(rep.registros, new Map<string, Partial<LicitacionDetectada>>([
+      [r.meta.doc_id, { ...r.doc, presupuesto_oficial: 90_000_000 }],
+    ]))
+    expect(plan.refrescar.map(x => x.doc_id)).toEqual([r.meta.doc_id])
+    expect(plan.excluidos_por_piso.procesos).toBe(0)
+  })
+
+  it('el piso no altera el reporte de ingesta: el guard sigue viendo todo', () => {
+    // Si se filtrara dentro de la ingesta, el % de presupuestos inservibles
+    // subiría artificialmente y podría bloquear la escritura.
+    const rep = ingerirCon('6000000')
+    expect(rep.registros).toHaveLength(1)
+    expect(rep.puede_escribir).toBe(true)
+  })
+})
+
+describe('piso de presupuesto — cada corrida deja el número', () => {
+  const corrida = (escribio: boolean) => {
+    const filaBase = caso('minima_limpia')[0]
+    const rep = ingerirSecop([
+      { ...filaBase, id_del_proceso: 'CO1.REQ.1', precio_base: '6000000' },
+      { ...filaBase, id_del_proceso: 'CO1.REQ.3', precio_base: '90000000' },
+    ] as FilaSecop[], hash)
+    const plan = planearEscritura(rep.registros, new Map())
+    const ventana = ventanaIngesta('2026-11-01', AHORA)
+    const resumen = construirResumenCorrida(rep, {
+      ejecutada_en: AHORA.toISOString(), modo: 'radar', ventana,
+    })
+    const escritura = escribio
+      ? { creados: 1, refrescados: 0, sin_cambio: 0, cambios_materiales: [] }
+      : null
+    return construirRegistroCorrida(resumen, evaluarVolumen(1, ventana), escritura,
+      null, plan.excluidos_por_piso)
+  }
+
+  it('en el registro, en el historial y en la línea legible', () => {
+    const registro = corrida(true)
+    expect(registro.excluidos_por_piso).toEqual({
+      piso_cop: PISO_PRESUPUESTO_COP, procesos: 1, valor_total: 6_000_000,
+    })
+    expect(resumenLegible(registro)).toContain('bajo el piso de $ 20.000.000: 1 ($ 6.000.000)')
+    const estado = avanzarEstadoRadar(null, registro)
+    expect(estado.corridas[0].excluidos_por_piso).toEqual(registro.excluidos_por_piso)
+    expect(estado.ultima_corrida!.excluidos_por_piso.procesos).toBe(1)
+  })
+
+  it('una corrida detenida también lo deja', () => {
+    const estado = avanzarEstadoRadar(null, corrida(false))
+    expect(estado.corridas[0].escribio).toBe(false)
+    expect(estado.corridas[0].excluidos_por_piso?.procesos).toBe(1)
   })
 })

@@ -417,6 +417,32 @@ export function problemaPresupuesto(n: number | null): ProblemaPresupuesto {
   return null
 }
 
+/**
+ * PISO DE PRESUPUESTO DEL RADAR.
+ *
+ * Decisión de Giovanny del 3-dic-2026: un proceso con presupuesto CONOCIDO
+ * menor a este valor no crea documento. Razón: los procesos pequeños consumen
+ * tanto tiempo como los grandes y no compensan.
+ *
+ * Es un piso de NACIMIENTO, no de ingesta: se aplica al plan de escritura
+ * (`planearEscritura`). Lo que ya está en la bandeja se sigue refrescando, y
+ * el reporte de ingesta —y su guard de presupuestos inservibles— sigue
+ * viendo todo lo que SECOP trajo.
+ */
+export const PISO_PRESUPUESTO_COP = 20_000_000
+
+/**
+ * ¿Queda bajo el piso? SOLO si el presupuesto se conoce (> 0) y es menor.
+ * Nulo, cero, ilegible, negativo o absurdo NO quedan bajo el piso: no se sabe
+ * cuánto valen, así que ENTRAN (en el documento mapeado todos ellos son 0,
+ * salvo la ilegibilidad, que también acaba en 0). Escrito en positivo a
+ * propósito: negar un `>= PISO` los excluiría sin avisar.
+ */
+export function bajoElPiso(presupuesto: number | null | undefined): boolean {
+  return typeof presupuesto === 'number'
+    && presupuesto > 0 && presupuesto < PISO_PRESUPUESTO_COP
+}
+
 /** Desfase horario de Colombia: sin horario de verano desde 1993 (trampa 7). */
 export const OFFSET_COLOMBIA_HORAS = -5
 

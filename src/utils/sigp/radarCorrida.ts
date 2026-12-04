@@ -31,9 +31,11 @@
  *     `construirResumenCorrida` (en `secopMapeo.ts`) y acá se le pega el
  *     resultado de la escritura: creados, refrescados, sin cambio.
  */
-import type {
-  LicitacionDetectada, ReporteIngestaSecop, ResumenCorridaRadar,
+import {
+  PISO_PRESUPUESTO_COP, bajoElPiso,
+  type LicitacionDetectada, type ReporteIngestaSecop, type ResumenCorridaRadar,
 } from './secopMapeo'
+import { fmtMoney } from './formato'
 import type { CronogramaLicitacion, Licitacion } from '../../types/sigp/licitacion'
 import type { VentanaIngesta } from './secopConsulta'
 
@@ -581,6 +583,20 @@ export interface PlanEscritura {
   sin_cambio: number
   /** Cambios en campos protegidos, contados y no escritos. */
   cambios_materiales: { doc_id: string; campos: string[] }[]
+  /** Los que no nacen por el piso de presupuesto. */
+  excluidos_por_piso: ExclusionPorPiso
+}
+
+/**
+ * Lo que el piso dejó afuera en UNA corrida: cuántos habrían nacido y cuánto
+ * suman. No hay acumulado entre corridas a propósito: las ventanas se solapan
+ * y un excluido, como no tiene documento, se vuelve a contar en cada corrida
+ * mientras siga dentro de la ventana — sumarlos inflaría el número.
+ */
+export interface ExclusionPorPiso {
+  piso_cop: number
+  procesos: number
+  valor_total: number
 }
 
 // ── La identidad del documento y el portafolio (3a) ─────────────────────────
@@ -766,11 +782,17 @@ export function planearEscritura(
 ): PlanEscritura {
   const plan: PlanEscritura = {
     crear: [], refrescar: [], sin_cambio: 0, cambios_materiales: [],
+    excluidos_por_piso: { piso_cop: PISO_PRESUPUESTO_COP, procesos: 0, valor_total: 0 },
   }
   for (const r of registros) {
     const doc_id = r.meta.doc_id
     const actual = existentes.get(doc_id)
     if (!actual) {
+      if (bajoElPiso(r.doc.presupuesto_oficial)) {
+        plan.excluidos_por_piso.procesos++
+        plan.excluidos_por_piso.valor_total += r.doc.presupuesto_oficial
+        continue
+      }
       plan.crear.push({ doc_id, doc: r.doc })
       continue
     }
@@ -798,6 +820,8 @@ export interface RegistroCorridaRadar extends ResumenCorridaRadar {
   escritura: ResultadoEscritura | null
   /** Marca que queda para la próxima corrida. */
   marca_nueva: string | null
+  /** Lo que el piso de presupuesto dejó sin documento en esta corrida. */
+  excluidos_por_piso: ExclusionPorPiso
 }
 
 /**
@@ -810,8 +834,9 @@ export function construirRegistroCorrida(
   volumen: VeredictoVolumen | VeredictoVentana,
   escritura: ResultadoEscritura | null,
   marca_nueva: string | null,
+  excluidos_por_piso: ExclusionPorPiso,
 ): RegistroCorridaRadar {
-  return { ...resumen, volumen, escritura, marca_nueva }
+  return { ...resumen, volumen, escritura, marca_nueva, excluidos_por_piso }
 }
 
 /**
@@ -844,6 +869,11 @@ export function resumenLegible(r: RegistroCorridaRadar): string {
       ? `creados ${e.creados} · refrescados ${e.refrescados} · sin cambio ${e.sin_cambio}`
       : `NO SE ESCRIBIÓ: ${r.volumen.motivo ?? 'guarda de volumen'}`,
   ]
+  const piso = r.excluidos_por_piso
+  if (piso.procesos > 0) {
+    partes.push(`bajo el piso de ${fmtMoney(piso.piso_cop)}: `
+      + `${piso.procesos} (${fmtMoney(piso.valor_total)})`)
+  }
   if (r.descartes.con_texto_coincidente > 0) {
     partes.push(`descartados por código con texto de NEG: ${r.descartes.con_texto_coincidente}`)
   }
@@ -888,6 +918,8 @@ export interface EstadoRadar {
     procesos_vistos: number
     persistidos: number
     escribio: boolean
+    /** Ausente en las corridas anteriores al piso (3-dic-2026). */
+    excluidos_por_piso?: ExclusionPorPiso
   }[]
   /** Totales monótonos, que sobreviven a la poda del historial. */
   acumulado: {
@@ -942,6 +974,7 @@ export function avanzarEstadoRadar(
     procesos_vistos: registro.procesos_vistos,
     persistidos: e ? e.creados + e.refrescados : 0,
     escribio,
+    excluidos_por_piso: registro.excluidos_por_piso,
   }
   const a = base.acumulado
   return {
@@ -975,6 +1008,8 @@ export function cuantosCrearia(
   existentes: ReadonlySet<string>,
 ): number {
   let n = 0
-  for (const r of reporte.registros) if (!existentes.has(r.meta.doc_id)) n++
+  for (const r of reporte.registros) {
+    if (!existentes.has(r.meta.doc_id) && !bajoElPiso(r.doc.presupuesto_oficial)) n++
+  }
   return n
 }
