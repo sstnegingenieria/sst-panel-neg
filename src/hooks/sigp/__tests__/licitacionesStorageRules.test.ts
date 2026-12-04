@@ -258,10 +258,14 @@ describe('REGRESIÓN — los bloques que ya existían no cambiaron', () => {
     await assertSucceeds(getBytes(ref(interno('marcela', 'gerencia_administrativa'), medico)))
   }, TIMEOUT)
 
-  it('17. proveedores/{id}/rut sigue auth-only', async () => {
+  it('17. proveedores/{id}/rut es solo-interno (#287)', async () => {
+    // Era auth-only hasta el 25-nov: el RUT de persona natural trae datos personales.
     const p = 'proveedores/prov_1/rut/uuid.pdf'
     await sembrar(p)
-    await assertSucceeds(getBytes(ref(sinClaims('cualquiera'), p)))
+    await assertSucceeds(getBytes(ref(interno('karen', 'operacion_comercial'), p)))
+    await assertFails(getBytes(ref(sinClaims('cualquiera'), p)))
+    await assertFails(getBytes(ref(residente('cesar', 'cliente_claro'), p)))
+    await assertFails(getBytes(ref(anon(), p)))
   }, TIMEOUT)
 
   it('18. propuestas_actividad sigue admitiendo al residente de SU cliente', async () => {
