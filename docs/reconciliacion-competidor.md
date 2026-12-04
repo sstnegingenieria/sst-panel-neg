@@ -179,9 +179,32 @@ con el léxico.**
 
 > **Este es el hallazgo del documento.** Sobre las menores cuantías del
 > competidor —la modalidad donde están los tres contratos más grandes de la
-> historia de NEG— **la familia de códigos UNSPSC es la ÚNICA causa de todo lo
-> que el radar no traería**: 15 de 40, por $5.162.279.450. Ni modalidad, ni
-> territorio, ni vocabulario. Y **en 11 de esos 15 el texto ya coincidía.**
+> historia de NEG— **la familia de códigos UNSPSC es la ÚNICA causa que frena
+> todo lo que el radar no traería**: 15 de 40, por $5.162.279.450. Ni
+> modalidad, ni territorio, ni vocabulario.
+
+### Precisión importante: 15 frenadas, pero solo 11 recuperables
+
+Las dos cifras dicen cosas distintas y conviene no confundirlas, porque la
+decisión cuelga de la segunda:
+
+| | n | Valor |
+|---|---:|---:|
+| Frenadas con señal `codigo_fuera_de_familia` | **15** | $ 5.162.279.450 |
+| …que **se recuperarían** si la familia dejara de excluir | **11** | **$ 4.161.668.232** |
+| …que **no**, porque el texto tampoco alcanza (`sin_codigo_ni_texto`) | 4 | $ 1.000.611.218 |
+
+O sea: **la cifra accionable es 11 de 40 (27,5 %), no 15.** Para las otras 4 la
+familia es la causa que aparece primero en la precedencia, pero quitarla no las
+traería: el léxico las frenaría igual. Medido por separado el 2026-12-03,
+reclasificando cada contrato con y sin el código de categoría.
+
+> **Y el reparo que más pesa, medido también el 2026-12-03: ninguna de las 11
+> es de 2026.** Por año de firma son **2020: 1 · 2023: 2 · 2024: 4 · 2025: 4**.
+> El argumento histórico para soltar la familia UNSPSC se sostiene entero en
+> contratos de 2020 a 2025 y **no recupera nada del año en curso**. Eso no lo
+> invalida —son $4.161.668.232 reales— pero sí quita la urgencia: no es una
+> puerta que se esté cerrando hoy.
 
 Nótese que son **40** menores cuantías y **62** contratos, no las 41 y 66 de la
 medición previa. La diferencia es de **fecha de medición**: el conjunto de
@@ -242,9 +265,10 @@ toda ventana — contadas aparte, no en silencio.
   proponente del mismo proceso); en el lado firmado es por
   `documento_proveedor`. Son llaves distintas y la asimetría está declarada.
 - **Queda abierto, y no se decide acá:** la **familia de códigos UNSPSC**. Es
-  hoy la única causa de exclusión de las menores cuantías de un competidor real,
-  por $5.162.279.450, con el texto ya coincidiendo en 11 de 15 casos. Va al
-  carril de calibración junto con la muestra de 100 procesos no traídos.
+  hoy la única causa que frena menores cuantías de un competidor real, y lo
+  accionable son **11 contratos por $4.161.668.232** —no los 15 de la fila—,
+  **ninguno de 2026**. Va al carril de calibración junto con la muestra de 100
+  procesos no traídos.
 - **Queda abierto:** cuál de los dos conjuntos manda para el indicador de
   facturación. La misma pregunta tiene dos respuestas que difieren en más del
   doble.
