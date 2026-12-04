@@ -37,6 +37,7 @@ import {
   avisoAlFilo, faltaFechaManifestacion, FASE_MANIFESTACION, avisoDeCobertura,
   CITA_FUENTE_RADAR,
   repartirPorCapacidad, coincideBusqueda,
+  fueraDeZonaPrincipal, ETIQUETA_FUERA_DE_ZONA,
   contarSecciones, planIntercambioCupo, patchLiberarCupo,
 } from '../../utils/sigp/bandejaLicitaciones'
 import type {
@@ -747,6 +748,26 @@ function Fila({
         {l.entidad.ciudad ? ` · ${l.entidad.ciudad}` : ''}
         {l.presupuesto_oficial > 0 ? ` · ${fmtMoney(l.presupuesto_oficial)}` : ''}
       </p>
+
+      {/* Fuera de la zona principal (4-dic-2026): se MUESTRA, no se filtra.
+          Boyacá y Antioquia entran al radar porque NEG tiene cuadrilla y ya
+          ganó en los dos; la etiqueta está para que quien mira sepa que esa
+          fila no es de Bogotá antes de abrirla, no para penalizarla. Lleva el
+          departamento al lado porque «fuera de zona» sin decir de dónde
+          obliga a abrir la fila para averiguarlo. */}
+      {fueraDeZonaPrincipal(l) && (
+        <p className="mt-1">
+          <span
+            className="inline-block px-2 py-0.5 rounded text-[11px] bg-gray-100
+                       text-gray-700 border border-gray-300"
+            title={'NEG está domiciliada en Bogotá. Este proceso es de otro '
+              + 'departamento de la zona de operación: si saliera limitado a '
+              + 'MiPyme del territorio, NEG quedaría fuera.'}
+          >
+            📍 {ETIQUETA_FUERA_DE_ZONA} · {l.entidad.departamento}
+          </span>
+        </p>
+      )}
 
       {enRadar && l.radar && <Procedencia radar={l.radar} />}
 

@@ -9,6 +9,7 @@ import {
   repartirRadar, porQueNoAlcanza, manifestacionCerrada, sinFechaEnElOrigen,
   nacioVencida, vencioEsperando, capacidadSemanal,
   avisoAlFilo, faltaFechaManifestacion, CITA_FUENTE_RADAR,
+  fueraDeZonaPrincipal, ordenarZonaPrincipalPrimero, ETIQUETA_FUERA_DE_ZONA,
 } from '../bandejaLicitaciones'
 import type { LicitacionConId } from '../bandejaLicitaciones'
 import { ESTADOS_LICITACION, SENAL_LABEL } from '../../../types/sigp/licitacion'
@@ -595,6 +596,88 @@ describe('repartirRadar', () => {
   })
 })
 
+// ── Zona principal primero (4-dic-2026) ────────────────────────────────────
+
+describe('zona principal primero en la cola del radar', () => {
+  const enDepto = (depto: string, cierre: string, id: string) =>
+    conFase(cierre, 'minima_cuantia', null, [], {
+      id,
+      entidad: { nombre: 'Entidad', nit: '', orden: '', departamento: depto, ciudad: '' },
+    })
+
+  it('fueraDeZonaPrincipal distingue los cuatro departamentos del radar', () => {
+    expect(fueraDeZonaPrincipal(enDepto('Distrito Capital de Bogotá', '2026-11-30', 'a'))).toBe(false)
+    expect(fueraDeZonaPrincipal(enDepto('Cundinamarca', '2026-11-30', 'b'))).toBe(false)
+    expect(fueraDeZonaPrincipal(enDepto('Boyacá', '2026-11-30', 'c'))).toBe(true)
+    expect(fueraDeZonaPrincipal(enDepto('Antioquia', '2026-11-30', 'd'))).toBe(true)
+  })
+
+  it('un departamento VACÍO no se acusa de estar fuera de zona', () => {
+    // El dato no dice nada; inventarle una etiqueta sería afirmar algo que
+    // no se sabe. Y es el caso por defecto de casi toda la colección vieja.
+    expect(fueraDeZonaPrincipal(enDepto('', '2026-11-30', 'x'))).toBe(false)
+    expect(fueraDeZonaPrincipal(enDepto('   ', '2026-11-30', 'y'))).toBe(false)
+  })
+
+  it('Bogotá va antes que Boyacá aunque Boyacá cierre primero', () => {
+    const boyaca = enDepto('Boyacá', '2026-11-20', 'boyaca-cierra-antes')
+    const bogota = enDepto('Distrito Capital de Bogotá', '2026-11-30', 'bogota-cierra-despues')
+    const r = repartirRadar([boyaca, bogota], HOY, HU)
+    expect(r.vigentes.map(l => l.id))
+      .toEqual(['bogota-cierra-despues', 'boyaca-cierra-antes'])
+  })
+
+  it('dentro de cada mitad sigue mandando la fecha de cierre', () => {
+    const docs = [
+      enDepto('Antioquia', '2026-11-20', 'fuera-pronto'),
+      enDepto('Cundinamarca', '2026-12-05', 'dentro-tarde'),
+      enDepto('Boyacá', '2026-12-10', 'fuera-tarde'),
+      enDepto('Distrito Capital de Bogotá', '2026-11-25', 'dentro-pronto'),
+    ]
+    expect(repartirRadar(docs, HOY, HU).vigentes.map(l => l.id)).toEqual([
+      'dentro-pronto', 'dentro-tarde', 'fuera-pronto', 'fuera-tarde',
+    ])
+  })
+
+  it('las que ya no alcanzan también ordenan por zona, y el desempate sigue al revés', () => {
+    const docs = [
+      enDepto('Boyacá', '2026-11-05', 'fuera-vieja'),
+      enDepto('Distrito Capital de Bogotá', '2026-11-05', 'dentro-vieja'),
+      enDepto('Cundinamarca', '2026-11-10', 'dentro-reciente'),
+    ]
+    const r = repartirRadar(docs, HOY, HU)
+    // Dentro primero y, entre las de dentro, la más reciente arriba.
+    expect(r.noAlcanza.map(x => x.l.id))
+      .toEqual(['dentro-reciente', 'dentro-vieja', 'fuera-vieja'])
+  })
+
+  it('EL CUPO DE LA SEMANA NO SE REORDENA POR TERRITORIO', () => {
+    // La decisión que la etiqueta no debe contaminar: un proceso de Tunja que
+    // cierra mañana no puede caer fuera del cupo para que entre uno de Bogotá
+    // que cierra en tres semanas. `repartirPorCapacidad` ordena por cierre.
+    const tunja = enDepto('Boyacá', '2026-11-13', 'tunja-manana')
+    const bogota = enDepto('Distrito Capital de Bogotá', '2026-12-04', 'bogota-en-tres-semanas')
+    const r = repartirPorCapacidad([bogota, tunja], 1)
+    expect(r.dentro.map(l => l.id)).toEqual(['tunja-manana'])
+    expect(r.fuera.map(l => l.id)).toEqual(['bogota-en-tres-semanas'])
+  })
+
+  it('el comparador es estable y simétrico en los dos sentidos', () => {
+    const dentro = enDepto('Cundinamarca', '2026-12-01', 'dentro')
+    const fuera = enDepto('Antioquia', '2026-11-20', 'fuera')
+    expect(ordenarZonaPrincipalPrimero(dentro, fuera)).toBeLessThan(0)
+    expect(ordenarZonaPrincipalPrimero(fuera, dentro)).toBeGreaterThan(0)
+    expect(ordenarZonaPrincipalPrimero(dentro, dentro)).toBe(0)
+  })
+
+  it('la etiqueta es una constante, no un literal repetido por la UI', () => {
+    expect(ETIQUETA_FUERA_DE_ZONA).toBe('fuera de zona principal')
+    // Nunca «incumplimiento», nunca «descartar»: la fila se muestra, no se
+    // penaliza.
+    expect(ETIQUETA_FUERA_DE_ZONA).not.toMatch(/descart|incumpl|penaliz/i)
+  })
+})
+
 describe('avisoAlFilo', () => {
   it('EL CASO MEDIDO: cierra mañana, 1 hábil y hace falta 1', () => {
     // Las cuatro mínimas de la cola real. Caben — exactamente. Se quedan
@@ -615,8 +698,26 @@ describe('avisoAlFilo', () => {
 
   it('una menor cuantía al filo necesita DOS hábiles, no uno', () => {
     // 6 h de armado contra 4 h útiles al día. El umbral sale de la modalidad.
-    expect(avisoAlFilo(conFase('2026-11-16', 'menor_cuantia', null, []), HOY, HU))
+    //
+    // El cierre se movió del lun 16 al mar 17-nov-2026 cuando
+    // `diasHabilesEntre` aprendió los festivos (4-dic-2026): el 11 de
+    // noviembre de 2026 cae MIÉRCOLES, así que la Ley Emiliani lo corre al
+    // lunes siguiente, que era justo el 16. Con el cierre en festivo quedaba
+    // 1 solo hábil y el caso dejaba de ser «al filo» para ser insuficiente,
+    // que es otra prueba. Desde el mar 17 hay dos hábiles —vie 13 y mar 17,
+    // porque el lun 16 no cuenta— y el caso vuelve a ser el que se quería
+    // probar.
+    expect(avisoAlFilo(conFase('2026-11-17', 'menor_cuantia', null, []), HOY, HU))
       .toMatch(/2 días hábiles y hacen falta 2/)
+  })
+
+  it('un festivo dentro de la ventana la acorta, y el aviso lo refleja', () => {
+    // El mismo cierre de arriba, pero de mínima cuantía: necesita 1 hábil.
+    // Del jue 12 al lun 16-nov-2026 hay dos días L-V (vie 13 y lun 16) y el
+    // lunes es el 11-nov trasladado, así que queda 1. Antes del 4-dic-2026
+    // este caso contaba 2 y no avisaba nada.
+    expect(avisoAlFilo(conFase('2026-11-16', 'minima_cuantia', null, []), HOY, HU))
+      .toMatch(/1 día hábil y hace falta 1/)
   })
 })
 

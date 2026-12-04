@@ -15,6 +15,7 @@ import type {
 } from '../../types/sigp/licitacion'
 import { esDelRadar, esLicitacionTerminal } from '../../types/sigp/licitacion'
 import { evaluarVentana, isoLocal } from './ventanaLicitacion'
+import { ETIQUETA_FUERA_DE_ZONA, esZonaPrincipal } from './semaforo'
 
 /** Licitación con su id de documento (lo que consume la UI). */
 export type LicitacionConId = Licitacion & { id: string }
@@ -226,6 +227,45 @@ export function ordenarPorCierre(a: LicitacionConId, b: LicitacionConId): number
 }
 
 /**
+ * ¿Esta fila llega de fuera de la zona principal? (todo lo que no es Bogotá
+ * ni Cundinamarca dentro de la frontera del radar: hoy Boyacá y Antioquia).
+ *
+ * Un departamento vacío NO se trata como fuera de zona: eso sería acusar al
+ * proceso de algo que el dato no dice. Se queda con los de adentro y la fila
+ * no lleva etiqueta.
+ */
+export function fueraDeZonaPrincipal(l: Pick<Licitacion, 'entidad'>): boolean {
+  const d = l.entidad.departamento
+  if (!d || d.trim() === '') return false
+  return !esZonaPrincipal(d)
+}
+
+/** La etiqueta que llevan esas filas, una sola vez en todo el sistema. */
+export { ETIQUETA_FUERA_DE_ZONA }
+
+/**
+ * Orden de la COLA DEL RADAR: la zona principal primero y, dentro de cada
+ * grupo, lo que vence primero primero.
+ *
+ * ── POR QUÉ ACÁ Y NO EN LA CAPACIDAD (4-dic-2026) ────────────────────────
+ * Esta cola es de TRIAGE: en qué orden mirar lo que acaba de llegar. Ahí sí
+ * tiene sentido que Bogotá y Cundinamarca vayan primero — es donde NEG es la
+ * MiPyme local y donde está el grueso de su historia.
+ *
+ * `repartirPorCapacidad` NO usa este orden, y es deliberado: esa es la cola
+ * de TRABAJO de la semana y se ordena por fecha de cierre. Poner el
+ * territorio por encima del plazo empujaría fuera del cupo un proceso de
+ * Tunja que cierra mañana para dejar entrar uno de Bogotá que cierra en tres
+ * semanas. Un plazo no se negocia con la geografía.
+ */
+export function ordenarZonaPrincipalPrimero(a: LicitacionConId, b: LicitacionConId): number {
+  const fa = fueraDeZonaPrincipal(a) ? 1 : 0
+  const fb = fueraDeZonaPrincipal(b) ? 1 : 0
+  if (fa !== fb) return fa - fb
+  return ordenarPorCierre(a, b)
+}
+
+/**
  * ¿El origen no le dio ninguna fecha a este proceso?
  *
  * Desde el PR #252 la corrida automática excluye estas filas, así que una que
@@ -395,7 +435,9 @@ export interface RepartoRadar {
 
 /**
  * Reparte la cola del radar en tres, y es el ÚNICO criterio de orden de esa
- * sección.
+ * sección. Desde el 4-dic-2026 el orden lleva un primer nivel: la zona
+ * principal va antes que lo de fuera (`ordenarZonaPrincipalPrimero`), y
+ * dentro de cada mitad manda lo de siempre.
  *
  * ── POR QUÉ EL GRUPO DE ABAJO NO ES «VENCIDOS» ───────────────────────
  * Porque «vencido» se queda corto. Medido sobre la cola real con
@@ -429,11 +471,19 @@ export function repartirRadar(
     else vigentes.push(l)
   }
   return {
-    sinFecha: sinFecha.sort(ordenarPorCierre),
-    vigentes: vigentes.sort(ordenarPorCierre),
+    // Zona principal primero en los tres grupos (4-dic-2026): Bogotá y
+    // Cundinamarca arriba, y dentro de cada mitad el orden de siempre.
+    sinFecha: sinFecha.sort(ordenarZonaPrincipalPrimero),
+    vigentes: vigentes.sort(ordenarZonaPrincipalPrimero),
     // La más reciente primero: la que acaba de quedar fuera es la que todavía
-    // puede importarle a alguien.
-    noAlcanza: noAlcanza.sort((a, b) => ordenarPorCierre(b.l, a.l)),
+    // puede importarle a alguien. La zona sigue mandando por encima, pero el
+    // desempate va al revés —`b` contra `a`— como antes.
+    noAlcanza: noAlcanza.sort((x, y) => {
+      const fx = fueraDeZonaPrincipal(x.l) ? 1 : 0
+      const fy = fueraDeZonaPrincipal(y.l) ? 1 : 0
+      if (fx !== fy) return fx - fy
+      return ordenarPorCierre(y.l, x.l)
+    }),
   }
 }
 

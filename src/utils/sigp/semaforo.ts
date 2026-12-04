@@ -8,7 +8,7 @@
  *             (corta seco: no se acumulan motivos amarillos encima)
  *
  *   AMARILLO  hay sorteo de consolidación  ->  SORTEO
- *             limitación MiPyme fuera del territorio de NEG
+ *             limitación MiPyme fuera de la zona principal
  *                                          ->  LIMITACION_MIPYME
  *             el pliego pide lectura       ->  REQUIERE_LECTURA
  *
@@ -29,10 +29,50 @@ import type { ModalidadLicitacion, MotivoSemaforo, Semaforo } from '../../types/
 export const SEMAFORO_VERSION = 'v1.1'
 
 /**
- * Departamentos donde NEG sí compite bajo limitación MiPyme territorial.
- * Nombres tal como los escribe SECOP II.
+ * Departamentos que el RADAR cubre. Nombres tal como los escribe SECOP II.
+ *
+ * ── AMPLIACIÓN DEL 4-dic-2026 (decisión de Giovanny) ─────────────────────
+ * Entran Boyacá y Antioquia. No es una apuesta: NEG tiene cuadrilla
+ * permanente en Tunja y en Medellín, y **ya ganó en los dos** — Boyacá
+ * $32.000.000 y Antioquia $149.979.453, el segundo contrato más grande de los
+ * últimos tres años. Medido sobre SECOP el 3-dic-2026, son el tercer y cuarto
+ * departamento por volumen de procesos que pasan el léxico y el piso de $20M
+ * (1.112 y 1.007), después de Bogotá y Cundinamarca.
+ *
+ * ESTA LISTA ES LA FRONTERA DE INGESTA, no la de la limitación MiPyme. El
+ * único uso que decide si nace un documento es `clasificarProceso` en
+ * `secopMapeo.ts` (señal `fuera_de_territorio`). Para todo lo que tiene que
+ * ver con que NEG sea la MiPyme local está `ZONA_PRINCIPAL`, abajo — y la
+ * diferencia importa, porque NEG está domiciliada en Bogotá.
  */
 export const DEPARTAMENTOS_NEG = [
+  'Distrito Capital de Bogotá',
+  'Cundinamarca',
+  'Boyacá',
+  'Antioquia',
+] as const
+
+/**
+ * Zona PRINCIPAL: donde NEG es la MiPyme local y donde la bandeja mira
+ * primero. Es el subconjunto que `DEPARTAMENTOS_NEG` tenía antes del
+ * 4-dic-2026, y se separó para que ampliar la frontera del radar no cambiara
+ * de callada el criterio del semáforo.
+ *
+ * ── POR QUÉ NO SON LOS CUATRO ────────────────────────────────────────────
+ * La limitación MiPyme TERRITORIAL exige domicilio en el territorio del
+ * proceso. NEG está domiciliada en Bogotá: en Bogotá y Cundinamarca la
+ * limitación juega a su favor, y en Boyacá o Antioquia la DEJA AFUERA. Si
+ * esta lista creciera a cuatro, un proceso de Tunja limitado al territorio
+ * saldría verde cuando NEG no puede ni presentarse.
+ *
+ * ⚠ Lo que esta separación NO hace, a propósito: levantar el amarillo
+ * `LIMITACION_MIPYME` en Boyacá y Antioquia. Hoy el motor da exactamente el
+ * mismo resultado que en la v1.1 para todo documento que exista — ver la nota
+ * en `calcularSemaforo`. Convertir «fuera de la zona principal» en una
+ * bandera amarilla propia SÍ sería criterio nuevo y versión nueva; está
+ * anotado como pregunta, no implementado.
+ */
+export const ZONA_PRINCIPAL = [
   'Distrito Capital de Bogotá',
   'Cundinamarca',
 ] as const
@@ -75,12 +115,29 @@ function normalizarDepartamento(d: string): string {
     .toLowerCase()
 }
 
-const DEPARTAMENTOS_NEG_NORM = DEPARTAMENTOS_NEG.map(normalizarDepartamento)
+const DEPARTAMENTOS_NEG_NORM: readonly string[] =
+  DEPARTAMENTOS_NEG.map(normalizarDepartamento)
+const ZONA_PRINCIPAL_NORM: readonly string[] =
+  ZONA_PRINCIPAL.map(normalizarDepartamento)
 
-/** ¿El departamento es territorio de NEG? (Bogotá o Cundinamarca). */
+/**
+ * ¿El departamento está dentro de la frontera del RADAR? (los cuatro de
+ * `DEPARTAMENTOS_NEG`). Decide si el proceso llega a existir.
+ */
 export function esTerritorioNeg(departamento: string): boolean {
   return DEPARTAMENTOS_NEG_NORM.includes(normalizarDepartamento(departamento))
 }
+
+/**
+ * ¿Está en la zona PRINCIPAL? (Bogotá o Cundinamarca). Decide dónde NEG es la
+ * MiPyme local y qué va primero en la bandeja.
+ */
+export function esZonaPrincipal(departamento: string): boolean {
+  return ZONA_PRINCIPAL_NORM.includes(normalizarDepartamento(departamento))
+}
+
+/** Etiqueta visible de las filas que llegan de fuera de la zona principal. */
+export const ETIQUETA_FUERA_DE_ZONA = 'fuera de zona principal'
 
 /**
  * Calcula el semáforo. Puro: mismas entradas, mismo resultado, sin efectos.
@@ -133,9 +190,23 @@ export function calcularSemaforo(input: EntradaSemaforo): ResultadoSemaforo {
 
   if (input.tiene_sorteo) motivos.push('SORTEO')
 
-  // La limitación MiPyme solo pesa FUERA del territorio de NEG: en Bogotá y
+  // La limitación MiPyme solo pesa FUERA de la zona principal: en Bogotá y
   // Cundinamarca NEG es la MiPyme local, así que la limitación juega a favor.
-  if (input.limitacion_mipyme && !esTerritorioNeg(input.departamento)) {
+  //
+  // ── ESTO NO CAMBIÓ DE CRITERIO EL 4-dic-2026 ───────────────────────────
+  // La condición se fijó a `esZonaPrincipal` (Bogotá + Cundinamarca) justo
+  // para que siga dando LO MISMO que daba en la v1.1, cuando
+  // `DEPARTAMENTOS_NEG` era esa pareja. Si hubiera quedado en
+  // `esTerritorioNeg`, ampliar la frontera del radar a Boyacá y Antioquia
+  // habría apagado este amarillo en los dos departamentos nuevos sin que
+  // nadie lo decidiera — un cambio de criterio por efecto colateral, que es
+  // exactamente lo que la invariante 5 de `licitacion.ts` prohíbe. Por eso
+  // `SEMAFORO_VERSION` sigue en v1.1: ningún documento calcula distinto.
+  //
+  // Y además: `limitacion_mipyme` llega SIEMPRE en `false` desde el radar
+  // (`secopMapeo.ts`) y desde la importación — vive en el pliego, no en los
+  // datos abiertos. Hoy solo lo prende una persona en `LicitacionNueva`.
+  if (input.limitacion_mipyme && !esZonaPrincipal(input.departamento)) {
     motivos.push('LIMITACION_MIPYME')
   }
 
