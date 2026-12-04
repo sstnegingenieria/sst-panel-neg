@@ -356,7 +356,13 @@ async function corridaDelRadar(): Promise<void> {
   })
 
   // ── 4. Qué hay ya en la colección ──
-  const ids = reporte.registros.map(r => r.meta.doc_id)
+  // Los dos conjuntos: los que pueden nacer y los que solo pueden refrescar
+  // (fuera de familia UNSPSC, 4-dic-2026). Los segundos TAMBIEN hay que
+  // leerlos, porque la pregunta que se les hace es justamente "¿ya existe?".
+  const ids = [
+    ...reporte.registros.map(r => r.meta.doc_id),
+    ...reporte.registros_solo_refresco.map(r => r.meta.doc_id),
+  ]
   const existentes = new Map<string, Partial<LicitacionDetectada>>()
   for (const grupo of trozos(ids, LOTE_LECTURA)) {
     const snaps = await db.getAll(...grupo.map(id => refLectura(db, rutaLicitacion(id))))
@@ -376,7 +382,8 @@ async function corridaDelRadar(): Promise<void> {
   // indice declarado. Lo que si tiene tope es el operador `in`: 30 valores
   // (tambien medido, con 31 responde `'IN' supports up to 30`).
   const docIdPorPortafolio = new Map<string, string>()
-  for (const lote of lotesDePortafolios(reporte.registros)) {
+  for (const lote of lotesDePortafolios(
+    [...reporte.registros, ...reporte.registros_solo_refresco])) {
     const snap = await consultaLectura(db)
       .where('radar.portafolio', 'in', lote).get()
     for (const d of snap.docs) {
@@ -405,10 +412,21 @@ async function corridaDelRadar(): Promise<void> {
     })
   }
 
+  // La identidad de los fuera de familia se resuelve en una llamada APARTE, a
+  // proposito: metidos en la misma lista podrian cambiar el destino elegido
+  // para una fase que SI califico, y la que no califica no manda.
+  const resueltoRefresco = resolverPorPortafolio(
+    reporte.registros_solo_refresco, new Set(existentes.keys()), docIdPorPortafolio)
+
   // ── 5. Guarda de volumen ──
   // El plan es puro y se arma antes de la guarda para que también una corrida
   // detenida deje cuántos excluyó el piso de presupuesto.
-  const plan = planearEscritura(resuelto.registros, existentes)
+  const plan = planearEscritura(
+    resuelto.registros, existentes, resueltoRefresco.registros)
+  if (plan.refresco_sin_familia.refrescados > 0
+      || plan.refresco_sin_familia.no_creados > 0) {
+    logger.info('radar: fuera de familia UNSPSC', plan.refresco_sin_familia)
+  }
 
   // Sobre lo RESUELTO, no sobre lo ingerido: contar las dos fases de una misma
   // licitacion como dos nacimientos inflaria la guarda justo cuando el arreglo
@@ -422,7 +440,8 @@ async function corridaDelRadar(): Promise<void> {
   if (!volumen.procede || !reporte.puede_escribir) {
     const motivo = volumen.motivo ?? reporte.senales.join(' · ')
     const registro = construirRegistroCorrida(resumen, volumen, null,
-      marcaSiguiente(ventana, false, estado.marca), plan.excluidos_por_piso)
+      marcaSiguiente(ventana, false, estado.marca), plan.excluidos_por_piso,
+      plan.refresco_sin_familia)
     await refEscritura(db, RUTA_ESTADO_RADAR).set(avanzarEstadoRadar(estado, registro), { merge: false })
     logger.warn('radar: NO se escribió', { motivo, sugerencia: volumen.sugerencia })
     return
@@ -463,7 +482,8 @@ async function corridaDelRadar(): Promise<void> {
     cambios_materiales: plan.cambios_materiales,
   }
   const registro = construirRegistroCorrida(resumen, volumen, escritura,
-    marcaSiguiente(ventana, true, estado.marca), plan.excluidos_por_piso)
+    marcaSiguiente(ventana, true, estado.marca), plan.excluidos_por_piso,
+    plan.refresco_sin_familia)
   await refEscritura(db, RUTA_ESTADO_RADAR).set(avanzarEstadoRadar(estado, registro), { merge: false })
   logger.info('radar: ' + resumenLegible(registro))
 }

@@ -11,10 +11,14 @@
  * el trabajo que no cabe sigue existiendo.
  */
 import type {
-  EstadoLicitacion, Licitacion, SenalClasificacion, Semaforo, Timestamp,
+  EstadoFuenteSecop, EstadoLicitacion, Licitacion, SenalClasificacion, Semaforo,
+  Timestamp,
 } from '../../types/sigp/licitacion'
-import { esDelRadar, esLicitacionTerminal } from '../../types/sigp/licitacion'
+import {
+  ESTADOS_FUENTE_DETENIDOS, esDelRadar, esLicitacionTerminal,
+} from '../../types/sigp/licitacion'
 import { evaluarVentana, isoLocal } from './ventanaLicitacion'
+import { ETIQUETA_FUERA_DE_ZONA, esZonaPrincipal } from './semaforo'
 
 /** Licitación con su id de documento (lo que consume la UI). */
 export type LicitacionConId = Licitacion & { id: string }
@@ -225,6 +229,131 @@ export function ordenarPorCierre(a: LicitacionConId, b: LicitacionConId): number
   return a.numero_proceso.localeCompare(b.numero_proceso, 'es')
 }
 
+// ── Lo que dice la FUENTE sobre el proceso (4-dic-2026) ─────────────────────
+
+/**
+ * Lectura de `estado_fuente` para la pantalla: qué dice la entidad del
+ * proceso, y qué se puede hacer con eso sin pisarle la decisión a nadie.
+ */
+export interface LecturaDeLaFuente {
+  /** Lo que la fuente reporta, o `null` si no hay dato utilizable. */
+  fuente: EstadoFuenteSecop | null
+  /** La fuente dice que el proceso está detenido (cancelado o suspendido). */
+  detenido: boolean
+  /** Alguien de NEG ya decidió algo sobre este proceso. */
+  decidido_por_persona: boolean
+  /**
+   * Estado al que el panel PROPONE mover el proceso, o `null` si no propone
+   * nada. Nunca se aplica solo: es una propuesta para que una persona la
+   * acepte, y el descarte exige además un motivo que el sistema no elige.
+   */
+  destino_propuesto: EstadoLicitacion | null
+  /** La frase que va en la fila. Vacía si no hay nada que decir. */
+  frase: string
+}
+
+/** Las etiquetas de pantalla, en un solo sitio. */
+export const FRASE_FUENTE: Record<EstadoFuenteSecop, string> = {
+  cancelado: 'la entidad canceló el proceso',
+  suspendido: 'la entidad suspendió el proceso',
+  seleccionado: '',
+  publicado: '',
+  evaluacion: '',
+  borrador: '',
+  abierto: '',
+  aprobado: '',
+  en_aprobacion: '',
+}
+
+/**
+ * ¿Qué dice la fuente, y qué se hace con eso?
+ *
+ * ── LA REGLA QUE NO SE NEGOCIA ──────────────────────────────────────────────
+ * **Nunca se sobrescribe una decisión humana.** El único estado que escribe el
+ * radar es `detectada`, el del nacimiento: cualquier otro lo puso una persona.
+ * Así que la línea es exactamente esa, y es verificable sin adivinar
+ * intenciones — `estado !== 'detectada'` significa que alguien ya decidió.
+ *
+ *  · `detectada` + la fuente dice cancelado → se PROPONE `descartada`, que es
+ *    una transición legal desde `detectada` y no exige consecutivo. La
+ *    propuesta no se aplica sola: `descartada` necesita un `motivo_descarte`
+ *    del vocabulario cerrado, y elegirlo es de la persona. El panel abre el
+ *    modal; no escribe.
+ *  · cualquier otro estado → `destino_propuesto: null`. SOLO SE ANOTA. Si NEG
+ *    ya presentó la oferta, que la entidad cancele es un hecho que hay que
+ *    ver, no una razón para borrar que se presentó.
+ *
+ * ── POR QUÉ NO EXISTE UN ESTADO `cancelada` ─────────────────────────────────
+ * Porque crearlo no es una decisión de implementación: cambia la máquina de
+ * estados, el vocabulario de descarte con el que se cuenta el año, y las
+ * reglas. Quedó como pregunta para Giovanny, y mientras no se responda el
+ * panel refleja el hecho sin inventar un estado para guardarlo.
+ */
+export function lecturaDeLaFuente(
+  l: Pick<Licitacion, 'estado' | 'estado_fuente'>,
+): LecturaDeLaFuente {
+  const fuente = l.estado_fuente ?? null
+  const detenido = fuente !== null && ESTADOS_FUENTE_DETENIDOS.includes(fuente)
+  const decidido_por_persona = l.estado !== 'detectada'
+  if (!detenido) {
+    return {
+      fuente, detenido: false, decidido_por_persona,
+      destino_propuesto: null, frase: '',
+    }
+  }
+  const que_dice = FRASE_FUENTE[fuente as EstadoFuenteSecop]
+  return {
+    fuente,
+    detenido: true,
+    decidido_por_persona,
+    destino_propuesto: decidido_por_persona ? null : 'descartada',
+    frase: decidido_por_persona
+      // Ni «incumplimiento» ni «error»: es un hecho de la fuente puesto al
+      // lado de una decisión de NEG que sigue en pie.
+      ? `${que_dice} — tu decisión se queda como está`
+      : `${que_dice} — conviene descartarlo con motivo`,
+  }
+}
+
+/**
+ * ¿Esta fila llega de fuera de la zona principal? (todo lo que no es Bogotá
+ * ni Cundinamarca dentro de la frontera del radar: hoy Boyacá y Antioquia).
+ *
+ * Un departamento vacío NO se trata como fuera de zona: eso sería acusar al
+ * proceso de algo que el dato no dice. Se queda con los de adentro y la fila
+ * no lleva etiqueta.
+ */
+export function fueraDeZonaPrincipal(l: Pick<Licitacion, 'entidad'>): boolean {
+  const d = l.entidad.departamento
+  if (!d || d.trim() === '') return false
+  return !esZonaPrincipal(d)
+}
+
+/** La etiqueta que llevan esas filas, una sola vez en todo el sistema. */
+export { ETIQUETA_FUERA_DE_ZONA }
+
+/**
+ * Orden de la COLA DEL RADAR: la zona principal primero y, dentro de cada
+ * grupo, lo que vence primero primero.
+ *
+ * ── POR QUÉ ACÁ Y NO EN LA CAPACIDAD (4-dic-2026) ────────────────────────
+ * Esta cola es de TRIAGE: en qué orden mirar lo que acaba de llegar. Ahí sí
+ * tiene sentido que Bogotá y Cundinamarca vayan primero — es donde NEG es la
+ * MiPyme local y donde está el grueso de su historia.
+ *
+ * `repartirPorCapacidad` NO usa este orden, y es deliberado: esa es la cola
+ * de TRABAJO de la semana y se ordena por fecha de cierre. Poner el
+ * territorio por encima del plazo empujaría fuera del cupo un proceso de
+ * Tunja que cierra mañana para dejar entrar uno de Bogotá que cierra en tres
+ * semanas. Un plazo no se negocia con la geografía.
+ */
+export function ordenarZonaPrincipalPrimero(a: LicitacionConId, b: LicitacionConId): number {
+  const fa = fueraDeZonaPrincipal(a) ? 1 : 0
+  const fb = fueraDeZonaPrincipal(b) ? 1 : 0
+  if (fa !== fb) return fa - fb
+  return ordenarPorCierre(a, b)
+}
+
 /**
  * ¿El origen no le dio ninguna fecha a este proceso?
  *
@@ -395,7 +524,9 @@ export interface RepartoRadar {
 
 /**
  * Reparte la cola del radar en tres, y es el ÚNICO criterio de orden de esa
- * sección.
+ * sección. Desde el 4-dic-2026 el orden lleva un primer nivel: la zona
+ * principal va antes que lo de fuera (`ordenarZonaPrincipalPrimero`), y
+ * dentro de cada mitad manda lo de siempre.
  *
  * ── POR QUÉ EL GRUPO DE ABAJO NO ES «VENCIDOS» ───────────────────────
  * Porque «vencido» se queda corto. Medido sobre la cola real con
@@ -429,11 +560,19 @@ export function repartirRadar(
     else vigentes.push(l)
   }
   return {
-    sinFecha: sinFecha.sort(ordenarPorCierre),
-    vigentes: vigentes.sort(ordenarPorCierre),
+    // Zona principal primero en los tres grupos (4-dic-2026): Bogotá y
+    // Cundinamarca arriba, y dentro de cada mitad el orden de siempre.
+    sinFecha: sinFecha.sort(ordenarZonaPrincipalPrimero),
+    vigentes: vigentes.sort(ordenarZonaPrincipalPrimero),
     // La más reciente primero: la que acaba de quedar fuera es la que todavía
-    // puede importarle a alguien.
-    noAlcanza: noAlcanza.sort((a, b) => ordenarPorCierre(b.l, a.l)),
+    // puede importarle a alguien. La zona sigue mandando por encima, pero el
+    // desempate va al revés —`b` contra `a`— como antes.
+    noAlcanza: noAlcanza.sort((x, y) => {
+      const fx = fueraDeZonaPrincipal(x.l) ? 1 : 0
+      const fy = fueraDeZonaPrincipal(y.l) ? 1 : 0
+      if (fx !== fy) return fx - fy
+      return ordenarPorCierre(y.l, x.l)
+    }),
   }
 }
 

@@ -11,6 +11,7 @@
  * decida, no un gate — el sistema no sabe si esa semana está libre.
  */
 import type { ModalidadLicitacion } from '../../types/sigp/licitacion'
+import { festivosSetDe, sumarDias, tipoDia } from './calendarioColombia'
 
 /**
  * Horas de armado estimadas por modalidad. Dato del área comercial
@@ -42,10 +43,10 @@ export const HORAS_ARMADO: Record<ModalidadLicitacion, number> = {
  * permisiva; bajarlo, más alarmista. Ajustar con el área si el chip rojo
  * aparece demasiado o demasiado poco.
  *
- * ⚠ Tampoco contempla los festivos colombianos (ver `diasHabilesEntre`): el
- * conteo es de lunes a viernes, así que una semana con festivo se ve más
- * holgada de lo que es. SESGO PERMISIVO DECLARADO — el chip avisa de menos,
- * nunca de más.
+ * Los festivos SÍ se contemplan desde el 4-dic-2026: `diasHabilesEntre` los
+ * saca de `calendarioColombia.ts`. El sesgo permisivo que estaba declarado
+ * acá —una semana con festivo se veía más holgada de lo que era— quedó
+ * corregido. El supuesto que sigue en pie es este número, no el calendario.
  */
 export const HORAS_UTILES_DIA_DEFAULT = 4
 
@@ -74,9 +75,25 @@ export function diasHabilesNecesarios(
  * Días hábiles ENTRE dos fechas ISO, sin contar el día de inicio y contando
  * el de cierre. `null` si alguna fecha falta o es inválida.
  *
- * No conoce festivos colombianos: cuenta lunes a viernes. Un festivo dentro
- * de la ventana la hace ver más holgada de lo que es — sesgo permisivo
- * declarado (el chip avisa de menos, nunca de más).
+ * ── CONOCE LOS FESTIVOS (corrección del 4-dic-2026) ──────────────────────
+ * Antes contaba lunes a viernes a secas, sin festivos, con el sesgo permisivo
+ * declarado en el encabezado del módulo: una semana con festivo se veía más
+ * holgada de lo que era y el chip avisaba de menos. Ahora el conteo sale de
+ * `calendarioColombia.ts`, que calcula los festivos por la Ley 51 de 1983 en
+ * vez de tabularlos — un festivo hardcodeado se vence solo.
+ *
+ * **El sábado NO es hábil acá.** `JORNADA` de ese módulo le da media jornada
+ * porque modela el cronograma de obra, donde la cuadrilla sí trabaja el
+ * sábado. Un plazo de licitación no funciona así: los términos de SECOP
+ * corren en días hábiles y el sábado no cuenta. Por eso este conteo usa
+ * `tipoDia(...) === 'habil'`, que es exactamente lunes a viernes sin festivo,
+ * y NO `JORNADA` — meter el 0,5 del sábado acá daría medios días hábiles en
+ * un plazo legal que no los tiene.
+ *
+ * Consecuencia esperada y buscada: la ventana se ve MÁS corta que antes, y el
+ * chip rojo aparece más seguido. Eso no es un cambio de criterio del
+ * semáforo —`evaluarVentana` no lo alimenta— es la corrección de un conteo
+ * que estaba mal por omisión.
  */
 export function diasHabilesEntre(desdeIso: string, hastaIso: string): number | null {
   const a = aUtc(desdeIso)
@@ -84,13 +101,14 @@ export function diasHabilesEntre(desdeIso: string, hastaIso: string): number | n
   if (a === null || b === null) return null
   if (b <= a) return 0
 
+  // Días calendario entre las dos fechas. El +1 del set es para que el rango
+  // de festivos cubra también el día de cierre.
+  const calendario = Math.round((b - a) / 86_400_000)
+  const festivos = festivosSetDe(desdeIso, calendario + 1)
+
   let dias = 0
-  const cursor = new Date(a)
-  while (cursor.getTime() < b) {
-    cursor.setUTCDate(cursor.getUTCDate() + 1)
-    if (cursor.getTime() > b) break
-    const d = cursor.getUTCDay()
-    if (d !== 0 && d !== 6) dias++
+  for (let i = 1; i <= calendario; i++) {
+    if (tipoDia(sumarDias(desdeIso, i), festivos) === 'habil') dias++
   }
   return dias
 }
