@@ -139,76 +139,135 @@ Juntando las dos operaciones de NEG con los procesos del SENA del competidor:
 | competidor | `MC-CMC-CBA-0033-2020` | Mosquera (Cundinamarca) | $ 28.957.094 | **✔** | `codigo_en_familia` |
 | **competidor** | `SAM-DC-CDM-002-2025` | Bogotá | **$ 700.974.898** | **✘ familia UNSPSC** | `codigo_fuera_de_familia` · **el texto sí coincidía** |
 | **competidor** | `SAMC-DG-DAF-0001-2025` | Bogotá | **$ 412.911.585** | **✘ familia UNSPSC** | `codigo_fuera_de_familia` · **el texto sí coincidía** |
-| **competidor** | `SAMC-DC-CEET-043-2025` | Bogotá | **$ 418.526.899** | **✘ familia UNSPSC** | `codigo_fuera_de_familia` · **el texto sí coincidía** |
+| competidor | `SAMC-DC-CEET-043-2025` | Bogotá | $ 418.526.899 | **✔ por otra fase** | ver abajo |
 
 **Los dos filtros que fallan en el SENA son distintos y hay que no confundirlos:**
 
-- Lo de NEG que se escapa se escapa por **TERRITORIO** (Tunja).
-- Lo del competidor que se escapa se escapa por **FAMILIA UNSPSC** — y en los
-  tres casos **el texto del objeto SÍ coincidía con el léxico** (`ADECUACION`,
-  `CONTRATAR OBRAS`, `OBRAS`). El código UNSPSC principal del proceso cayó fuera
-  de la familia aceptada y eso manda sobre el texto.
-- **Tres procesos del SENA, en Bogotá, por $1.532.413.382, que el léxico ya
-  había reconocido y la familia de códigos frenó.**
+- Lo de NEG que se escapa se escapa por **TERRITORIO** (Tunja). Verificado por
+  portafolio: su proceso tiene **una sola fila** y no hay otra fase que lo
+  rescate.
+- Lo del competidor que se escapa se escapa por **FAMILIA UNSPSC**, y **el
+  texto del objeto SÍ coincidía** con el léxico (`ADECUACION`, `CONTRATAR
+  OBRAS`, `OBRAS`). El código UNSPSC principal cayó fuera de la familia y eso
+  manda sobre el texto.
+- **Dos procesos del SENA, en Bogotá, por $1.113.886.483**, que el léxico ya
+  había reconocido y la familia de códigos frenó —`SAM-DC-CDM-002-2025` y
+  `SAMC-DG-DAF-0001-2025`—, verificados fase por fase: sus tres filas quedan
+  fuera de la familia, así que no hay fase que los rescate.
+
+> **Corregido el 2026-12-03: eran tres, son dos.** `SAMC-DC-CEET-043-2025`
+> ($418.526.899) **sí lo trae el radar**, por la fase **Pré-Calificación de
+> competidores** del mismo portafolio, donde el código **sí** está en familia
+> (`codigo_en_familia`) mientras en «Presentación de oferta» y «Clarification
+> submission» está fuera.
+>
+> Esto es más que un ajuste de cifra: **el mismo proceso declara códigos
+> distintos en fases distintas**, de modo que la familia UNSPSC no es una
+> propiedad del proceso sino de la fila. Cualquier regla que se construya
+> sobre la familia tiene que mirar **todas** las fases del portafolio, o
+> dirá que algo quedó fuera cuando ya está dentro — que es exactamente el
+> error que esta corrección deshace.
 
 ---
 
 ## 4 · Cruce histórico — los 62 contratos del competidor contra el radar
 
-### Todos los contratos
+> **Esta sección se corrigió dos veces el 2026-12-03, y las dos correcciones
+> van en la misma dirección: el radar cubre MÁS de lo que yo había dicho, y el
+> problema de la familia UNSPSC es MÁS PEQUEÑO.** Las cifras de abajo son las
+> definitivas; lo que decía antes y por qué estaba mal queda en §4.4, porque
+> una cifra corregida sin el rastro de la corrección se vuelve a repetir.
+
+### 4.1 · Un contrato puede estar cubierto sin que su propia fila lo esté
+
+La primera versión preguntaba, por cada contrato: *¿la fila de este contrato
+pasa modalidad, territorio y léxico?* Esa pregunta **no es la que importa**.
+
+El radar no trabaja contrato por contrato: trabaja por **portafolio**, que es
+de donde este proyecto hizo salir la identidad del documento. Un mismo proceso
+publica varias filas —una por fase— y **basta que UNA de ellas pase los filtros
+para que el proceso entre a la cola**. Así que un contrato cuya fila queda
+fuera puede estar perfectamente cubierto por otra fase del mismo portafolio.
+
+La llave es `proceso_de_compra` (conjunto de contratos) = `id_del_portafolio`
+(conjunto de procesos), y **funciona**: los 15 portafolios buscados existen los
+15 en el conjunto de procesos. No es el `proceso_de_compra` → `id_del_proceso`
+que ya se había medido y no junta.
+
+### 4.2 · Todos los contratos
 
 | | n | % | Valor |
 |---|---:|---|---:|
-| **Lo habría traído** | **36** | **58,1 % (36 de 62)** | $ 11.194.640.295 |
-| ✘ familia UNSPSC | 22 | 35,5 % (22 de 62) | $ 5.439.773.672 |
-| ✘ modalidad | 2 | 3,2 % (2 de 62) | $ 3.563.927.475 |
-| ✘ territorio | 2 | 3,2 % (2 de 62) | $ 58.778.860 |
+| Lo trae por **su propia fila** | 36 | 58,1 % | $ 11.194.640.295 |
+| **+** ya entra por **otra fase del mismo portafolio** | **6** | 9,7 % | $ 2.442.144.343 |
+| **= CUBIERTOS** | **42** | **67,7 % (42 de 62)** | **$ 13.636.784.638** |
+| ✘ familia UNSPSC | 16 | 25,8 % | $ 2.997.629.329 |
+| ✘ modalidad | 2 | 3,2 % | $ 3.563.927.475 |
+| ✘ territorio | 2 | 3,2 % | $ 58.778.860 |
 
-**En 12 de los 22 que la familia UNSPSC frenó, el texto del objeto sí coincidía
-con el léxico.**
+De las 20 frenadas netas, **7 se recuperarían** si la familia dejara de
+excluir: **$2.048.648.989**, firmadas en **2018: 1 · 2020: 1 · 2024: 3 ·
+2025: 2**.
 
-### Solo las menores cuantías
+### 4.3 · Solo las menores cuantías
 
 | | n | % | Valor |
 |---|---:|---|---:|
-| **Lo habría traído** | **25** | **62,5 % (25 de 40)** | $ 10.419.280.776 |
-| ✘ **familia UNSPSC** | **15** | **37,5 % (15 de 40)** | **$ 5.162.279.450** |
-| ✘ modalidad | 0 | — | — |
-| ✘ territorio | 0 | — | — |
-| ✘ léxico (texto) | 0 | — | — |
+| Lo trae por **su propia fila** | 25 | 62,5 % | $ 10.419.280.776 |
+| **+** ya entra por **otra fase del mismo portafolio** | **6** | 15,0 % | $ 2.442.144.343 |
+| **= CUBIERTAS** | **31** | **77,5 % (31 de 40)** | **$ 12.861.425.119** |
+| ✘ **familia UNSPSC** | **9** | **22,5 % (9 de 40)** | **$ 2.720.135.107** |
+| ✘ modalidad / territorio / léxico | 0 | — | — |
 
-> **Este es el hallazgo del documento.** Sobre las menores cuantías del
-> competidor —la modalidad donde están los tres contratos más grandes de la
-> historia de NEG— **la familia de códigos UNSPSC es la ÚNICA causa que frena
-> todo lo que el radar no traería**: 15 de 40, por $5.162.279.450. Ni
-> modalidad, ni territorio, ni vocabulario.
-
-### Precisión importante: 15 frenadas, pero solo 11 recuperables
-
-Las dos cifras dicen cosas distintas y conviene no confundirlas, porque la
-decisión cuelga de la segunda:
+Y de esas 9, hay que separar otra vez lo que se frena de lo que se recupera:
 
 | | n | Valor |
 |---|---:|---:|
-| Frenadas con señal `codigo_fuera_de_familia` | **15** | $ 5.162.279.450 |
-| …que **se recuperarían** si la familia dejara de excluir | **11** | **$ 4.161.668.232** |
-| …que **no**, porque el texto tampoco alcanza (`sin_codigo_ni_texto`) | 4 | $ 1.000.611.218 |
+| Frenadas netas, todas con `codigo_fuera_de_familia` | **9** | $ 2.720.135.107 |
+| …que **se recuperarían** si la familia dejara de excluir | **6** | **$ 2.010.648.989** |
+| …que **no**, porque el texto tampoco alcanza (`sin_codigo_ni_texto`) | 3 | $ 709.486.118 |
 
-O sea: **la cifra accionable es 11 de 40 (27,5 %), no 15.** Para las otras 4 la
-familia es la causa que aparece primero en la precedencia, pero quitarla no las
-traería: el léxico las frenaría igual. Medido por separado el 2026-12-03,
-reclasificando cada contrato con y sin el código de categoría.
+> **El hallazgo, ya en su tamaño real.** Sobre las menores cuantías del
+> competidor —la modalidad donde están los tres contratos más grandes de la
+> historia de NEG— la familia de códigos UNSPSC sigue siendo **la única causa
+> que frena algo**: ni modalidad, ni territorio, ni vocabulario. Pero lo
+> **accionable son 6 de 40 (15,0 %), por $2.010.648.989**.
+>
+> **Y ninguna de las 6 es de 2026**: firmadas en 2020 (1), 2024 (3) y 2025 (2).
+> El argumento para soltar la familia se sostiene entero en contratos de 2020 a
+> 2025 y **no recupera nada del año en curso**. No lo invalida —son dos mil
+> millones reales— pero le quita la urgencia: no es una puerta que se esté
+> cerrando hoy.
+>
+> Cinco de los 6 contratos cubiertos por otra fase entran, además, **por la
+> fase de manifestación de interés** — que es exactamente la fase que el
+> bloque 1 de `docs/territorio-y-visibilidad.md` encontró en el 31 % de las
+> menores cuantías vivas. Las dos mediciones se sostienen entre sí.
 
-> **Y el reparo que más pesa, medido también el 2026-12-03: ninguna de las 11
-> es de 2026.** Por año de firma son **2020: 1 · 2023: 2 · 2024: 4 · 2025: 4**.
-> El argumento histórico para soltar la familia UNSPSC se sostiene entero en
-> contratos de 2020 a 2025 y **no recupera nada del año en curso**. Eso no lo
-> invalida —son $4.161.668.232 reales— pero sí quita la urgencia: no es una
-> puerta que se esté cerrando hoy.
+### 4.4 · Lo que decía antes, y por qué estaba mal
 
-Nótese que son **40** menores cuantías y **62** contratos, no las 41 y 66 de la
-medición previa. La diferencia es de **fecha de medición**: el conjunto de
-contratos se actualiza. Por eso cada número de acá lleva su fecha.
+Dos errores, los dos míos, los dos corregidos arriba:
+
+1. **Conté por fila de contrato en vez de por portafolio**, así que di por
+   «no traídos» 6 contratos que el radar sí tiene por otra fase del mismo
+   proceso. Decía **36 de 62 (58,1 %)** cubiertos; son **42 (67,7 %)**. Y
+   decía **25 de 40 (62,5 %)** en menores cuantías; son **31 (77,5 %)**.
+2. **Confundí «frenado por la familia» con «recuperable si se suelta la
+   familia»**. Decía que la familia frenaba **15 de 40 por $5.162.279.450** y
+   titulaba que era «la única causa de todo lo que el radar no traería» — lo
+   que invitaba a leer esos $5.162 millones como el premio de cambiar la regla.
+   El premio real es **$2.010.648.989 en 6 contratos**: las otras las frena el
+   léxico igual, o ya están cubiertas.
+
+El reparo del portafolio no lo encontré yo: lo trajo otra sesión del frente, y
+lo reproduje contrato por contrato antes de aceptarlo. **El criterio de
+reproducir antes de corregir vale en los dos sentidos**: la primera cifra que
+esa sesión reportó —«9 de 40 excluidas»— tampoco la pude reproducir hasta que
+dio su definición, y resultó ser esta.
+
+Sobre el número de contratos: son **62** y **40** menores cuantías, no las 66 y
+41 de una medición previa. La diferencia es **fecha de medición**: el conjunto
+de contratos se actualiza. Por eso cada número de acá lleva la suya.
 
 ---
 
@@ -266,9 +325,13 @@ toda ventana — contadas aparte, no en silencio.
   `documento_proveedor`. Son llaves distintas y la asimetría está declarada.
 - **Queda abierto, y no se decide acá:** la **familia de códigos UNSPSC**. Es
   hoy la única causa que frena menores cuantías de un competidor real, y lo
-  accionable son **11 contratos por $4.161.668.232** —no los 15 de la fila—,
-  **ninguno de 2026**. Va al carril de calibración junto con la muestra de 100
-  procesos no traídos.
+  accionable son **6 contratos por $2.010.648.989** —no los 15 de la primera
+  versión—, **ninguno de 2026**. Va al carril de calibración junto con la
+  muestra de 100 procesos no traídos y con la medición de ruido de la regla.
+- **Salvedad del método, ya cobrada una vez:** contar por fila de contrato en
+  vez de por **portafolio** subestima la cobertura del radar. Cualquier
+  medición futura de «qué se nos escapa» tiene que juntar por
+  `id_del_portafolio`, o volverá a inflar lo perdido.
 - **Queda abierto:** cuál de los dos conjuntos manda para el indicador de
   facturación. La misma pregunta tiene dos respuestas que difieren en más del
   doble.
