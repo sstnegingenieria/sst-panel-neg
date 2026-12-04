@@ -594,6 +594,13 @@ es el solape permanente, y su valor de diseño es 45 porque el dataset completa
 los registros semanas después de publicarlos. Dejar 14 fijo debilitaría eso en
 silencio.
 
+### El caso que validó el radar en producción
+
+`065-00-L-CATAM-GRUAL-2026` (CATAM, menor cuantía, $214.895.000): el radar lo
+creó el 13-nov 06:30, **18 días antes** del cierre del 1-dic, por coincidencia
+de léxico. Registro completo, con lo que la evidencia prueba y lo que no:
+[`caso-065-00-L-CATAM-GRUAL-2026.md`](caso-065-00-L-CATAM-GRUAL-2026.md).
+
 ---
 
 ## 5. Los topes, y cuál aplica
