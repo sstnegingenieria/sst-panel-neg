@@ -26,7 +26,32 @@
 import type { ModalidadLicitacion, MotivoSemaforo, Semaforo } from '../../types/sigp/licitacion'
 
 /** Versión del CRITERIO. Subir al cambiar reglas, no al refactorizar. */
-export const SEMAFORO_VERSION = 'v1.1'
+/**
+ * ── v1.2 (4-dic-2026) · QUÉ CAMBIÓ DE CRITERIO, Y POR QUÉ SUBE LA VERSIÓN ──
+ *
+ * Dos cosas, y las dos son cambios de criterio de verdad — que es la única
+ * razón legítima para mover esto (invariante 5 de `licitacion.ts`):
+ *
+ *  1. **El amarillo MiPyme fuera de la zona principal.** El código ya lo
+ *     hacía desde el PR #310 (la condición quedó fijada a `esZonaPrincipal`
+ *     para no cambiar nada por efecto colateral al ampliar el radar), pero
+ *     entonces NO cambiaba ningún resultado: no existía ni un documento de
+ *     Boyacá o Antioquia. Ahora que el radar los trae, ese amarillo SÍ se
+ *     levanta donde antes no se levantaba. El comportamiento es el mismo; lo
+ *     que cambió es que ya tiene consecuencia, y por eso hay que declararlo.
+ *     Decisión del 4-dic-2026: NEG está domiciliada en Bogotá, así que una
+ *     limitación MiPyme territorial en Tunja o Medellín la deja AFUERA.
+ *
+ *  2. **`MANIFESTACION_SIN_CONFIRMAR`**, motivo nuevo: hubo fase de
+ *     manifestación de interés y nadie anotó su fecha límite.
+ *
+ * NO se recalculan los documentos existentes: eso es un acto aparte, con
+ * `patchRecalcularSemaforo` y la cuenta propietaria (el acto 1c de
+ * `docs/sesion-propietario.md`). Mientras no se corra, en la colección
+ * convivirán v1.0, v1.1 y v1.2 — y eso es visible a propósito: cada
+ * documento dice con qué criterio se calculó.
+ */
+export const SEMAFORO_VERSION = 'v1.2'
 
 /**
  * Departamentos que el RADAR cubre. Nombres tal como los escribe SECOP II.
@@ -94,6 +119,17 @@ export interface EntradaSemaforo {
   departamento: string
   /** El pliego exige lectura antes de decidir. */
   requiere_lectura: boolean
+  /**
+   * v1.2: hubo fase de manifestación de interés y `cronograma.manifestacion`
+   * está vacío. Lo calcula el CALLER —`faltaFechaManifestacion` en
+   * `bandejaLicitaciones.ts` lo hace a partir de `radar.fase` y
+   * `radar.fases_previas`— porque el motor es puro y no conoce el documento.
+   *
+   * Es un campo OBLIGATORIO, no opcional con default, a propósito: así el
+   * compilador señala cada constructor de entradas y nadie hereda un `false`
+   * silencioso que apagaría el amarillo sin que nadie lo decidiera.
+   */
+  manifestacion_sin_confirmar: boolean
 }
 
 export interface ResultadoSemaforo {
@@ -141,8 +177,9 @@ export const ETIQUETA_FUERA_DE_ZONA = 'fuera de zona principal'
 
 /**
  * Calcula el semáforo. Puro: mismas entradas, mismo resultado, sin efectos.
- * Los motivos salen en orden fijo (SORTEO, LIMITACION_MIPYME,
- * REQUIERE_LECTURA) para que dos cálculos iguales den arrays iguales.
+ * Los motivos salen en orden fijo (MENOR_CUANTIA, MANIFESTACION_SIN_CONFIRMAR,
+ * SORTEO, LIMITACION_MIPYME, REQUIERE_LECTURA) para que dos cálculos iguales
+ * den arrays iguales.
  */
 export function calcularSemaforo(input: EntradaSemaforo): ResultadoSemaforo {
   // ── ROJO: corta seco ──
@@ -188,6 +225,23 @@ export function calcularSemaforo(input: EntradaSemaforo): ResultadoSemaforo {
   // puede llenar enseña a ignorar la lista entera.
   if (input.modalidad === 'menor_cuantia') motivos.push('MENOR_CUANTIA')
 
+  // ── v1.2: LA FECHA QUE NO ESTÁ EN LA FUENTE ─────────────────────────
+  //
+  // En menor cuantía la secuencia real es publicación → límite de
+  // MANIFESTACIÓN DE INTERÉS → sorteo → presentación, y sin manifestar antes
+  // del límite no se puede presentar aunque la fecha de oferta siga vigente.
+  // Ese límite NO viene en datos abiertos. La única fecha que el documento
+  // trae es `cierre`, y para una menor cuantía esa no es «hasta cuándo se
+  // puede»: un radar que la muestre como plazo disponible presenta como
+  // alcanzables procesos que ya no lo son. Es el defecto que confirmó el caso
+  // `065-00-L-CATAM-GRUAL-2026` (ver `docs/caso-065-00-L-CATAM-GRUAL-2026.md`).
+  //
+  // Amarillo, no rojo: lo que falta es el DATO, no el proceso. La acción que
+  // corresponde es abrir el portal y anotar la fecha, o descartar con motivo
+  // — y el panel la exige antes de los estados de compromiso, no antes de
+  // mirar (ver `porteroPermite`).
+  if (input.manifestacion_sin_confirmar) motivos.push('MANIFESTACION_SIN_CONFIRMAR')
+
   if (input.tiene_sorteo) motivos.push('SORTEO')
 
   // La limitación MiPyme solo pesa FUERA de la zona principal: en Bogotá y
@@ -200,8 +254,15 @@ export function calcularSemaforo(input: EntradaSemaforo): ResultadoSemaforo {
   // `esTerritorioNeg`, ampliar la frontera del radar a Boyacá y Antioquia
   // habría apagado este amarillo en los dos departamentos nuevos sin que
   // nadie lo decidiera — un cambio de criterio por efecto colateral, que es
-  // exactamente lo que la invariante 5 de `licitacion.ts` prohíbe. Por eso
-  // `SEMAFORO_VERSION` sigue en v1.1: ningún documento calcula distinto.
+  // exactamente lo que la invariante 5 de `licitacion.ts` prohíbe.
+  //
+  // ── Y EL 4-dic-2026 SE DECIDIÓ QUE SÍ LEVANTE (v1.2) ──────────────
+  // La condición no cambió ni una letra: sigue siendo `!esZonaPrincipal`. Lo
+  // que cambió es que ahora TIENE CONSECUENCIA, porque el radar ya trae
+  // Boyacá y Antioquia y antes no existía ni un documento allá. NEG está
+  // domiciliada en Bogotá: una limitación MiPyme territorial en Tunja o
+  // Medellín la deja afuera, así que el amarillo es correcto. Que el código
+  // no cambie no exime de declararlo — por eso `SEMAFORO_VERSION` es v1.2.
   //
   // Y además: `limitacion_mipyme` llega SIEMPRE en `false` desde el radar
   // (`secopMapeo.ts`) y desde la importación — vive en el pliego, no en los

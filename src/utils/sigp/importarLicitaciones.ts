@@ -899,6 +899,12 @@ export function entradaSemaforoDe(r: LicitacionImportada): EntradaSemaforo {
     modalidad: r.modalidad,
     tiene_sorteo: r.cronograma.sorteo !== null,
     limitacion_mipyme: false,      // la columna del origen es inservible
+    // v1.2: el registro histórico no trae fases del proceso —son ~350 filas
+    // de una hoja de cálculo, no del dataset—, así que no hay nada que diga
+    // si hubo manifestación abierta. `false` es la lectura correcta: no se
+    // levanta un amarillo por un dato que la fuente no tiene. Y no afecta a
+    // nadie hacia atrás: estos procesos están cerrados.
+    manifestacion_sin_confirmar: false,
     departamento: '',              // no existe en los archivos (solo CIUDAD libre)
     requiere_lectura: false,       // juicio humano no registrado
   }

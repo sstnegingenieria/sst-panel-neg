@@ -11,6 +11,9 @@ import {
   avisoAlFilo, faltaFechaManifestacion, CITA_FUENTE_RADAR,
   fueraDeZonaPrincipal, ordenarZonaPrincipalPrimero, ETIQUETA_FUERA_DE_ZONA,
   lecturaDeLaFuente, FRASE_FUENTE,
+  clasificarManifestacion, llegoTarde, manifestacionAbiertaAlDetectar,
+  enRevisionDeGerencia, compuertaManifestacion, TEXTO_MANIFESTACION,
+  FASE_MANIFESTACION, FASE_PRESENTACION_OFERTA,
 } from '../bandejaLicitaciones'
 import type { LicitacionConId } from '../bandejaLicitaciones'
 import {
@@ -595,8 +598,14 @@ describe('repartirRadar', () => {
     expect(r.noAlcanza).toHaveLength(0)
   })
 
-  it('con la lista vacía devuelve los tres grupos vacíos, no undefined', () => {
-    expect(repartirRadar([], HOY, HU)).toEqual({ sinFecha: [], vigentes: [], noAlcanza: [] })
+  it('con la lista vacía devuelve TODOS los grupos vacíos, no undefined', () => {
+    // La forma exacta, a propósito: si mañana se agrega un grupo al reparto y
+    // la pantalla no lo pinta, esta prueba es la que avisa. Por eso no se
+    // relaja a `objectContaining`.
+    expect(repartirRadar([], HOY, HU)).toEqual({
+      sinFecha: [], vigentes: [], noAlcanza: [],
+      llegaronTarde: [], revisionGerencia: [],
+    })
   })
 })
 
@@ -997,5 +1006,204 @@ describe('CITA_FUENTE_RADAR', () => {
     // Ni fecha inventada, ni «segun», ni condicionales: es una atribucion.
     expect(CITA_FUENTE_RADAR).not.toMatch(/\d{4}/)
     expect(CITA_FUENTE_RADAR).not.toMatch(/aproximad|posiblemente|seg[uú]n nuestra/i)
+  })
+})
+
+// ── v1.2 · LA MANIFESTACIÓN DE INTERÉS ────────────────────────────────────
+
+const HOY_M = '2026-12-05'
+
+// `conCierreIso` fija `estado: 'detectada'` DESPUÉS de `...extra`, así que el
+// estado no se puede pasar por el helper: se pisa sobre el documento ya hecho.
+// Igual el cronograma. Es deliberado del helper (todo lo del radar nace
+// detectado), y acá se respeta en vez de retocar el helper de 100 pruebas.
+const con = <T extends LicitacionConId>(l: T, patch: Partial<Licitacion>) =>
+  ({ ...l, ...patch }) as LicitacionConId
+
+describe('clasificarManifestacion — las cuatro situaciones', () => {
+  it('1 · SIN FASE de manifestación: no aplica (sale MENOR_CUANTIA y puede quedar verde)', () => {
+    // Una mínima cuantía nunca tuvo puerta. Y una menor cuantía de la
+    // modalidad «Sin Manifestacion Interes» tampoco.
+    expect(clasificarManifestacion(
+      conFase('2026-12-20', 'minima_cuantia', 'Presentación de oferta', []),
+      HOY_M)).toBe('no_aplica')
+    expect(clasificarManifestacion(
+      conFase('2026-12-20', 'menor_cuantia', 'Presentación de oferta', []),
+      HOY_M)).toBe('no_aplica')
+  })
+
+  it('2 · ABIERTA y SIN FECHA: sin_confirmar (amarillo + el panel la exige)', () => {
+    const l = conFase('2026-12-20', 'menor_cuantia', FASE_MANIFESTACION, [])
+    expect(manifestacionAbiertaAlDetectar(l)).toBe(true)
+    expect(clasificarManifestacion(l, HOY_M)).toBe('sin_confirmar')
+  })
+
+  it('3 · YA CERRADA cuando el radar lo encontró: llego_tarde', () => {
+    const l = conFase('2026-12-20', 'menor_cuantia',
+      FASE_PRESENTACION_OFERTA, [FASE_MANIFESTACION])
+    expect(clasificarManifestacion(l, HOY_M)).toBe('llego_tarde')
+  })
+
+  it('4 · ABIERTA, el plazo pasó y nadie registró ni descartó: revision_gerencia', () => {
+    const l = conFase('2026-11-30', 'menor_cuantia', FASE_MANIFESTACION, [])
+    expect(clasificarManifestacion(l, HOY_M)).toBe('revision_gerencia')
+  })
+
+  it('con la FECHA REGISTRADA vuelve a la bandeja normal: el punto 6 se encarga', () => {
+    const base = conFase('2026-12-20', 'menor_cuantia', FASE_MANIFESTACION, [])
+    const l = con(base, {
+      cronograma: { ...base.cronograma, manifestacion: AHORA },
+    })
+    expect(clasificarManifestacion(l, HOY_M)).toBe('no_aplica')
+  })
+
+  it('NUNCA SOBRESCRIBE UNA DECISIÓN HUMANA: cualquier estado movido sale de la cola', () => {
+    // `detectada` es el único estado que escribe el radar, así que cualquier
+    // otro lo puso alguien. Ni se le exige la fecha ni se le reclama nada.
+    for (const e of ESTADOS_LICITACION.filter(x => x !== 'detectada')) {
+      const l = con(conFase('2026-11-30', 'menor_cuantia', FASE_MANIFESTACION, []), { estado: e })
+      expect(clasificarManifestacion(l, HOY_M), e).toBe('no_aplica')
+    }
+  })
+})
+
+describe('llegoTarde — se deriva y SOBREVIVE al triage', () => {
+  it('sigue siendo verdadero después de que alguien lo descarte', () => {
+    // Mismo argumento que `vencioEsperando`: es un hecho sobre la DETECCIÓN,
+    // y `radar` está protegido, así que no cambia nunca. Por eso el contador
+    // de la sección se puede leer hacia atrás en cualquier momento.
+    for (const e of ['detectada', 'descartada', 'presentada'] as EstadoLicitacion[]) {
+      const l = con(conFase('2026-11-20', 'menor_cuantia',
+        FASE_PRESENTACION_OFERTA, [FASE_MANIFESTACION]), { estado: e })
+      expect(llegoTarde(l), e).toBe(true)
+    }
+  })
+
+  it('sin `radar` es false: no vino del radar, nadie llegó tarde a nada', () => {
+    expect(llegoTarde(lic({ radar: null }))).toBe(false)
+  })
+})
+
+describe('repartirRadar — los dos grupos nuevos y su contador', () => {
+  const tarde = (id: string, iso: string) => conFase(iso, 'menor_cuantia',
+    FASE_PRESENTACION_OFERTA, [FASE_MANIFESTACION], { id })
+  const gerencia = (id: string, iso: string) => conFase(iso, 'menor_cuantia',
+    FASE_MANIFESTACION, [], { id })
+
+  it('LLEGARON TARDE salen en su grupo, con contador, y NO en noAlcanza', () => {
+    const r = repartirRadar(
+      [tarde('t1', '2026-12-20'), tarde('t2', '2026-12-18')], HOY_M, 4)
+    expect(r.llegaronTarde.map(l => l.id)).toEqual(['t1', 't2'])
+    expect(r.llegaronTarde).toHaveLength(2)   // el contador es el largo
+    expect(r.noAlcanza).toEqual([])
+    expect(r.vigentes).toEqual([])
+  })
+
+  it('REVISIÓN DE GERENCIA sale en su cola y NO se esconde en los vencidos', () => {
+    const r = repartirRadar([gerencia('g1', '2026-11-30')], HOY_M, 4)
+    expect(r.revisionGerencia.map(l => l.id)).toEqual(['g1'])
+    expect(r.noAlcanza).toEqual([])
+  })
+
+  it('un vencido CUALQUIERA sigue yendo a noAlcanza, no a la cola de gerencia', () => {
+    // La cola es para una omisión nuestra, no para todo lo que venció.
+    const r = repartirRadar([conCierreIso('2026-11-30')], HOY_M, 4)
+    expect(r.revisionGerencia).toEqual([])
+    expect(r.noAlcanza.map(x => x.porque.motivo)).toEqual(['plazo_vencido'])
+  })
+
+  it('cuando gerencia la marca revisada, SALE de la cola', () => {
+    const l = gerencia('g2', '2026-11-30')
+    expect(enRevisionDeGerencia(l, HOY_M)).toBe(true)
+    const revisada = con(l, {
+      revision_gerencia: {
+        justificacion: 'Se detectó el mismo día del cierre.',
+        por: 'uid-karen', en: AHORA,
+        revisada_por: 'uid-gerencia', revisada_en: AHORA,
+      },
+    })
+    expect(enRevisionDeGerencia(revisada, HOY_M)).toBe(false)
+    expect(repartirRadar([revisada], HOY_M, 4).revisionGerencia).toEqual([])
+  })
+
+  it('justificada pero SIN marcar: sigue en la cola', () => {
+    // El valor de la cola es lo que queda escrito, y justificar no es cerrar.
+    const l = con(gerencia('g3', '2026-11-30'), {
+      revision_gerencia: {
+        justificacion: 'Llegó el viernes a las 6 p.m.',
+        por: 'uid-karen', en: AHORA, revisada_por: null, revisada_en: null,
+      },
+    })
+    expect(enRevisionDeGerencia(l, HOY_M)).toBe(true)
+  })
+})
+
+describe('compuertaManifestacion — exige el dato para COMPROMETERSE, no para mirar', () => {
+  const sinFecha = conFase('2026-12-20', 'menor_cuantia', FASE_MANIFESTACION, [])
+
+  it('bloquea los tres estados de compromiso', () => {
+    for (const d of ['en_preparacion', 'manifestada', 'presentada'] as EstadoLicitacion[]) {
+      const c = compuertaManifestacion(sinFecha, d, HOY_M)
+      expect(c.permite, d).toBe(false)
+      expect(c.razon).toBe(TEXTO_MANIFESTACION.compuerta_titulo)
+    }
+  })
+
+  it('NO bloquea evaluar ni descartar: mirar no cuesta y descartar es una salida', () => {
+    // Bloquear el descarte dejaría al proceso sin ninguna salida, que es la
+    // definición de una trampa.
+    for (const d of ['en_evaluacion', 'descartada'] as EstadoLicitacion[]) {
+      expect(compuertaManifestacion(sinFecha, d, HOY_M).permite, d).toBe(true)
+    }
+  })
+
+  it('con la fecha registrada no bloquea nada', () => {
+    const conFecha = con(sinFecha, {
+      cronograma: { ...sinFecha.cronograma, manifestacion: AHORA },
+    })
+    for (const d of ESTADOS_LICITACION) {
+      expect(compuertaManifestacion(conFecha, d, HOY_M).permite, d).toBe(true)
+    }
+  })
+})
+
+describe('TEXTO_MANIFESTACION — ningún texto de pantalla señala a nadie', () => {
+  const textos = Object.entries(TEXTO_MANIFESTACION)
+
+  it('ninguno dice «incumplimiento» ni palabras de reproche', () => {
+    // No es cosmética: el módulo no está en servicio, los avisos del punto 6
+    // acaban de construirse y la fecha que falta no está en datos abiertos.
+    // Escribir «incumplimiento» sería una afirmación falsa.
+    const prohibidas = [
+      'incumplimiento', 'incumpli', 'omisión', 'omision', 'negligen', 'culpa',
+      'responsable', 'error', 'falla', 'nadie lo', 'no lo hizo', 'descuido',
+      'sanción', 'sancion', 'reproche',
+    ]
+    for (const [clave, texto] of textos) {
+      const t = texto.toLowerCase()
+      for (const mala of prohibidas) {
+        expect(t.includes(mala), `${clave} contiene «${mala}»: ${texto}`).toBe(false)
+      }
+    }
+  })
+
+  it('ninguno nombra a una persona ni a un rol como sujeto de la falta', () => {
+    // `gerencia` SÍ aparece —es quien revisa, no quien falló— y por eso la
+    // prueba mira la construcción: nada de «X no …» ni «X dejó …».
+    for (const [clave, texto] of textos) {
+      expect(/\b(Karen|Giovanny)\b/i.test(texto), clave).toBe(false)
+      expect(/\b(nadie|alguien)\s+\w*(ó|o)\b/i.test(texto), `${clave}: ${texto}`).toBe(false)
+    }
+  })
+
+  it('«llegaron tarde» dice explícitamente que no había nada que hacer', () => {
+    // Para que la sección no se lea como un reproche. Es la mitad del punto.
+    expect(TEXTO_MANIFESTACION.subtitulo_llego_tarde)
+      .toContain('No había nada que hacer')
+  })
+
+  it('la cola habla del PROCESO, no de la persona', () => {
+    expect(TEXTO_MANIFESTACION.subtitulo_revision).toContain('venció sin registro')
+    expect(TEXTO_MANIFESTACION.seccion_revision).toBe('Revisión de gerencia')
   })
 })

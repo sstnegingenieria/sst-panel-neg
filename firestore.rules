@@ -248,6 +248,25 @@ service cloud.firestore {
       ];
     }
 
+    // 12.1 CIERRA LA COLA DE REVISIÓN DE GERENCIA (v1.2, 4-dic-2026).
+    //      PREPARADA, NO DESPLEGADA: entra al turno de reglas de la sesión
+    //      con el propietario, no con el merge.
+    //
+    //      El subconjunto más angosto a propósito. La cola existe para que
+    //      una omisión la mire alguien que no fue quien la cometió, así que
+    //      `operacion_comercial` —que es quien trabaja los procesos— puede
+    //      JUSTIFICAR pero no dar por revisado. Si cerrar estuviera en
+    //      `gestionaLicitaciones()`, la cola se podría vaciar sola y no
+    //      mediría nada.
+    //
+    //      LEER la cola no necesita regla nueva: `gerencia_general` y `admin`
+    //      ya están dentro de `gestionaLicitaciones()`, que es el `read` de
+    //      la colección. Espejo en el cliente: ROLES_CIERRA_REVISION_GERENCIA
+    //      en `types/sigp/permisos.ts`.
+    function cierraRevisionGerencia() {
+      return isAuthed() && rolActual() in ['gerencia_general', 'admin'];
+    }
+
     // 13. ECONOMÍA de la licitación (subcolección): oferta de NEG, márgenes,
     //     análisis del precio. SIN `operacion_comercial` — quien arma la
     //     propuesta no ve el techo económico con el que se la evalúa. Mismo
@@ -1971,7 +1990,58 @@ service cloud.firestore {
                     // histórico quedaría denegado para siempre.
                     && (request.resource.data.get('migrado', false) == true
                         || !licExigeConsecutivo(request.resource.data.get('estado', ''))
-                        || request.resource.data.get('consecutivo', '') != '');
+                        || request.resource.data.get('consecutivo', '') != '')
+
+                    // ── v1.2 · LA COLA DE REVISIÓN DE GERENCIA (4-dic-2026) ──
+                    // PREPARADA, NO DESPLEGADA. Hasta que se despliegue, las
+                    // dos condiciones viven SOLO en el patch builder
+                    // (`patchMarcarRevisadaGerencia`), es decir en el cliente,
+                    // que es justamente lo que una regla sirve para dejar de
+                    // suponer.
+                    //
+                    // DAR POR REVISADO exige tres cosas, y ninguna la puede
+                    // falsear un cliente:
+                    //   1. que sea GERENCIA quien lo marca;
+                    //   2. que la marca sea de quien está escribiendo —no se
+                    //      cierra en nombre de otro;
+                    //   3. que YA HUBIERA justificación en el documento, de
+                    //      un update anterior. Esto obliga a que sean DOS
+                    //      actos: justificar y cerrar no caben en el mismo
+                    //      write, así que no pueden ser la misma persona en el
+                    //      mismo clic.
+                    // Y una vez marcada, `revisada_por` es inmutable: la
+                    // primera rama (que no cambie) es la única que pasa.
+                    && (
+                         request.resource.data.get('revision_gerencia', {})
+                             .get('revisada_por', null)
+                           == resource.data.get('revision_gerencia', {})
+                             .get('revisada_por', null)
+                         || (
+                              cierraRevisionGerencia()
+                              && resource.data.get('revision_gerencia', {})
+                                   .get('revisada_por', null) == null
+                              && resource.data.get('revision_gerencia', {})
+                                   .get('justificacion', '') != ''
+                              && request.resource.data.get('revision_gerencia', {})
+                                   .get('revisada_por', '') == request.auth.uid
+                            )
+                       )
+
+                    // La PROCEDENCIA de la fecha de manifestación tampoco se
+                    // suplanta: quien la registra queda escrito, y después ya
+                    // no cambia. Es el campo protegido que distingue una fecha
+                    // leída del portal por una persona de cualquier otra cosa
+                    // —el radar nunca la trae—, así que si se pudiera firmar
+                    // con el uid de otro no distinguiría nada.
+                    && (
+                         request.resource.data.get('manifestacion_registro', null) == null
+                         || request.resource.data.get('manifestacion_registro', {})
+                              .get('por', '')
+                            == resource.data.get('manifestacion_registro', {})
+                              .get('por', '')
+                         || request.resource.data.get('manifestacion_registro', {})
+                              .get('por', '') == request.auth.uid
+                       );
 
       // Sin delete — soft-delete vía `activa` (restricción 5.1). Denegado
       // incluso para admin: un proceso de SECOP no se borra, se descarta.
