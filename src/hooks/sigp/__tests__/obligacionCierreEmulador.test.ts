@@ -26,6 +26,13 @@
 //   npx firebase emulators:exec --project demo-neg --only functions,firestore,auth,storage \
 //     "npx vitest run --config vitest.emulator.config.ts src/hooks/sigp/__tests__/obligacionCierreEmulador.test.ts"
 //
+// ESTE ARCHIVO ESTÁ EXCLUIDO DEL `tsc` DE LA RAÍZ, a propósito: importa el
+// Admin SDK por `functions-radar/src/adminPruebas`, y TypeScript sigue ese
+// import hasta `firebase-admin`, que no está en la instalación de la raíz.
+// Antes de excluirlo, `npm run build` fallaba en CI con nueve TS2307 aunque
+// pasara en un worktree con `functions-radar/` instalado. Su tipado NO se
+// perdió: vive en `tsconfig.emulator.json` → `npm run typecheck:emulator`.
+//
 // El tiempo se congela con fake timers SOLO sobre `Date`: así la corrida real
 // calcula `hoyIso` con su propio `isoEnBogota(new Date())` — el código que se
 // despliega, sin parámetros de prueba.
