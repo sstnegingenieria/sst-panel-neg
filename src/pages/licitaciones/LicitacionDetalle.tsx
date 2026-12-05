@@ -362,6 +362,17 @@ export default function LicitacionDetalle() {
               <Dato k="ID SECOP" v={lic.id_secop ?? '—'} />
               <Dato k="UNSPSC" v={lic.categoria_unspsc ?? '—'} />
               <Dato k="Departamento" v={lic.entidad.departamento || '—'} />
+              {/* Estado de la FUENTE (4-dic-2026). Se muestra al lado del
+                  estado de NEG, no en su lugar: son dos hechos distintos y
+                  los dos pueden ser ciertos a la vez. */}
+              <Dato
+                k="Estado en SECOP"
+                v={lic.estado_fuente === undefined
+                  ? 'no se sabe (documento anterior al 4-dic-2026)'
+                  : lic.estado_fuente === null
+                    ? 'el origen no lo trajo'
+                    : lic.estado_fuente.replace(/_/g, ' ')}
+              />
               <Dato k="NIT entidad" v={lic.entidad.nit || '—'} />
             </dl>
           </section>

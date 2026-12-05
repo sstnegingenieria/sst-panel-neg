@@ -410,6 +410,118 @@ describe('plan de escritura', () => {
     expect(cuantosCrearia(rep, new Set(existentes.keys()))).toBe(0)
   })
 
+  // ── El estado de la FUENTE sí se refresca (4-dic-2026) ────────────────
+
+  it('una CANCELACIÓN de la fuente refresca el documento existente', () => {
+    const rep = reporte()
+    const [r] = rep.registros.filter(x => !bajoElPiso(x.doc.presupuesto_oficial))
+    // El documento está vivo en la colección; la fuente ya dice cancelado.
+    const existentes = new Map<string, Partial<LicitacionDetectada>>([
+      [r.meta.doc_id, { ...r.doc, estado_fuente: 'seleccionado' }],
+    ])
+    const cancelado = { ...r, doc: { ...r.doc, estado_fuente: 'cancelado' as const } }
+    const plan = planearEscritura([cancelado], existentes)
+    expect(plan.refrescar).toHaveLength(1)
+    expect(plan.refrescar[0].cambios).toEqual(['estado_fuente'])
+    expect(plan.refrescar[0].patch.estado_fuente).toBe('cancelado')
+    // Y NO se cuenta como cambio material: no se está pisando nada protegido.
+    expect(plan.cambios_materiales).toEqual([])
+  })
+
+  it('EL ESTADO DE NEG NO SE TOCA, aunque la fuente diga cancelado', () => {
+    // La regla que no se negocia. `estado` está en CAMPOS_PROTEGIDOS, así que
+    // ni aparece en el patch; si alguien lo moviera a refrescables, el radar
+    // podría borrar un «presentada» y este test cae.
+    expect(CAMPOS_PROTEGIDOS).toContain('estado')
+    expect(CAMPOS_REFRESCABLES).not.toContain('estado')
+    expect(CAMPOS_REFRESCABLES).toContain('estado_fuente')
+
+    const rep = reporte()
+    const [r] = rep.registros.filter(x => !bajoElPiso(x.doc.presupuesto_oficial))
+    // El cast es deliberado y vale explicarlo: `LicitacionDetectada['estado']`
+    // es el literal `'detectada'`, así que el tipo del radar NO PUEDE expresar
+    // otro estado. La protección es doble —el tipo y `CAMPOS_PROTEGIDOS`— y
+    // para simular un documento que una persona ya movió hay que salirse del
+    // tipo del radar, que es justamente la señal de que el radar no lo escribe.
+    const yaPresentada = {
+      ...r.doc, estado: 'presentada', estado_fuente: 'publicado',
+    } as unknown as Partial<LicitacionDetectada>
+    const existentes = new Map([[r.meta.doc_id, yaPresentada]])
+    const cancelado = { ...r, doc: { ...r.doc, estado_fuente: 'cancelado' as const } }
+    const plan = planearEscritura([cancelado], existentes)
+    expect(plan.refrescar[0].patch).not.toHaveProperty('estado')
+    expect(plan.refrescar[0].cambios).toEqual(['estado_fuente'])
+  })
+
+  // ── Fuera de familia: refresca, no nace (4-dic-2026) ──────────────────
+
+  it('un fuera de familia con documento SÍ se refresca', () => {
+    const rep = reporte()
+    const [r] = rep.registros.filter(x => !bajoElPiso(x.doc.presupuesto_oficial))
+    // El documento existe y la fuente trae otro presupuesto.
+    const existentes = new Map<string, Partial<LicitacionDetectada>>([
+      [r.meta.doc_id, { ...r.doc, presupuesto_oficial: 1 }],
+    ])
+    const plan = planearEscritura([], existentes, [r])
+    expect(plan.refrescar.map(x => x.doc_id)).toEqual([r.meta.doc_id])
+    expect(plan.refrescar[0].cambios).toEqual(['presupuesto_oficial'])
+    expect(plan.refresco_sin_familia).toEqual({
+      refrescados: 1, sin_cambio: 0, no_creados: 0,
+    })
+    // Y lo que importa de verdad: NO nació nada.
+    expect(plan.crear).toEqual([])
+  })
+
+  it('un fuera de familia SIN documento no se crea, pero queda contado', () => {
+    const rep = reporte()
+    const [r] = rep.registros.filter(x => !bajoElPiso(x.doc.presupuesto_oficial))
+    const plan = planearEscritura([], new Map(), [r])
+    expect(plan.crear).toEqual([])
+    expect(plan.refrescar).toEqual([])
+    expect(plan.refresco_sin_familia.no_creados).toBe(1)
+    // El filtro de familia sigue siendo de nacimiento: ampliar eso es otra
+    // decisión, y mientras no se tome, el número está para tomarla.
+    expect(plan.refresco_sin_familia.refrescados).toBe(0)
+  })
+
+  it('si existe y viene idéntico, el fuera de familia no escribe', () => {
+    const rep = reporte()
+    const [r] = rep.registros.filter(x => !bajoElPiso(x.doc.presupuesto_oficial))
+    const plan = planearEscritura([], new Map([[r.meta.doc_id, r.doc]]), [r])
+    expect(plan.refrescar).toEqual([])
+    expect(plan.sin_cambio).toBe(1)
+    expect(plan.refresco_sin_familia.sin_cambio).toBe(1)
+  })
+
+  it('EL MISMO doc_id en las dos listas lo resuelve la que calificó', () => {
+    // Dos fases del mismo proceso: una en familia y otra fuera. La que no
+    // calificó no puede pisar a la que sí, y el documento se escribe UNA vez.
+    const rep = reporte()
+    const [r] = rep.registros.filter(x => !bajoElPiso(x.doc.presupuesto_oficial))
+    const fuera = { ...r, doc: { ...r.doc, objeto: 'LO QUE NO CALIFICÓ' } }
+    const existentes = new Map<string, Partial<LicitacionDetectada>>([
+      [r.meta.doc_id, { ...r.doc, presupuesto_oficial: 1 }],
+    ])
+    const plan = planearEscritura([r], existentes, [fuera])
+    expect(plan.refrescar).toHaveLength(1)
+    expect(plan.refrescar[0].patch.objeto).toBeUndefined()
+    expect(plan.refresco_sin_familia).toEqual({
+      refrescados: 0, sin_cambio: 0, no_creados: 0,
+    })
+  })
+
+  it('el piso de $20M sigue mandando sobre la lista que SÍ puede nacer', () => {
+    // Control de que las dos guardas no se pisan: el fuera de familia no
+    // puede colar por la puerta de atrás algo que el piso dejó afuera.
+    const rep = reporte()
+    const bajo = rep.registros.filter(x => bajoElPiso(x.doc.presupuesto_oficial))
+    expect(bajo.length).toBeGreaterThan(0)
+    const plan = planearEscritura([], new Map(), bajo)
+    expect(plan.crear).toEqual([])
+    expect(plan.refresco_sin_familia.no_creados).toBe(bajo.length)
+    expect(plan.excluidos_por_piso.procesos).toBe(0)
+  })
+
   it('mezcla: uno nuevo, uno cambiado y uno igual', () => {
     const rep = reporte()
     const sobrePiso = rep.registros.filter(r => !bajoElPiso(r.doc.presupuesto_oficial))

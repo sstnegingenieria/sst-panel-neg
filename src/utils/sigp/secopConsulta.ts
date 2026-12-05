@@ -92,11 +92,18 @@ export const ENDPOINT_SECOP = `https://www.datos.gov.co/resource/${DATASET_SECOP
 /** Familias UNSPC del RUP de NEG (ver `secopMapeo.ts`). */
 export const FAMILIAS_RUP_NEG = ['V1.7210', 'V1.7215', 'V1.8110'] as const
 
-/** Territorio de NEG, con el texto EXACTO de SECOP (tildes incluidas). */
-export const DEPARTAMENTOS_INGESTA = [
-  'Distrito Capital de Bogotá',
-  'Cundinamarca',
-] as const
+/**
+ * Territorio de NEG, con el texto EXACTO de SECOP (tildes incluidas).
+ *
+ * ── UNA SOLA FUENTE DE VERDAD (4-dic-2026) ──────────────────────────────
+ * Esto era una copia literal de `DEPARTAMENTOS_NEG`, y al ampliar el radar a
+ * Boyacá y Antioquia quedó claro el riesgo: dos listas que tienen que decir
+ * lo mismo y que nadie obliga a decirlo. Si la consulta pide menos
+ * departamentos de los que el clasificador acepta, esos procesos no llegan
+ * nunca y el radar se ve «vacío» sin ningún error. Ahora es la misma lista.
+ */
+export { DEPARTAMENTOS_NEG as DEPARTAMENTOS_INGESTA } from './semaforo'
+import { DEPARTAMENTOS_NEG as DEPARTAMENTOS_INGESTA } from './semaforo'
 
 /**
  * Departamentos que se TRAEN para contarlos, no para abrirlos (B.1c).

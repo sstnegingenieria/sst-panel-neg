@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
-  calcularSemaforo, probabilidadSorteo, esTerritorioNeg,
-  SEMAFORO_VERSION, DEPARTAMENTOS_NEG,
+  calcularSemaforo, probabilidadSorteo, esTerritorioNeg, esZonaPrincipal,
+  SEMAFORO_VERSION, DEPARTAMENTOS_NEG, ZONA_PRINCIPAL,
   type EntradaSemaforo,
 } from '../semaforo'
 import { MODALIDADES_LICITACION } from '../../../types/sigp/licitacion'
@@ -153,10 +153,53 @@ describe('esTerritorioNeg — tolerante a cómo escriba SECOP', () => {
     expect(esTerritorioNeg('CUNDINAMARCA')).toBe(true)
   })
 
-  it('no confunde otros departamentos', () => {
-    expect(esTerritorioNeg('Antioquia')).toBe(false)
-    expect(esTerritorioNeg('Boyacá')).toBe(false)
+  it('Boyacá y Antioquia SÍ son territorio del radar desde el 4-dic-2026', () => {
+    expect(esTerritorioNeg('Boyacá')).toBe(true)
+    expect(esTerritorioNeg('Antioquia')).toBe(true)
+    // Y con la tilde perdida, que es como SECOP a veces lo escribe.
+    expect(esTerritorioNeg('BOYACA')).toBe(true)
+  })
+
+  it('no confunde los departamentos que siguen afuera', () => {
+    expect(esTerritorioNeg('Atlántico')).toBe(false)
+    expect(esTerritorioNeg('Valle del Cauca')).toBe(false)
+    expect(esTerritorioNeg('Santander')).toBe(false)
     expect(esTerritorioNeg('')).toBe(false)
+  })
+})
+
+describe('esZonaPrincipal — NEG está domiciliada en Bogotá', () => {
+  it('la zona principal son Bogotá y Cundinamarca, y nada más', () => {
+    expect(esZonaPrincipal('Distrito Capital de Bogotá')).toBe(true)
+    expect(esZonaPrincipal('Cundinamarca')).toBe(true)
+    expect(esZonaPrincipal('Boyacá')).toBe(false)
+    expect(esZonaPrincipal('Antioquia')).toBe(false)
+  })
+
+  it('es un subconjunto estricto de la frontera del radar', () => {
+    // Lo que importa del par: todo lo principal es territorio, pero no todo
+    // el territorio es principal. Si alguien iguala las dos listas, cae acá.
+    for (const d of ZONA_PRINCIPAL) expect(esTerritorioNeg(d)).toBe(true)
+    expect(ZONA_PRINCIPAL.length).toBeLessThan(DEPARTAMENTOS_NEG.length)
+  })
+
+  it('tolera las tildes igual que esTerritorioNeg', () => {
+    expect(esZonaPrincipal('distrito capital de bogota')).toBe(true)
+    expect(esZonaPrincipal('  Cundinamarca  ')).toBe(true)
+  })
+
+  it('AMPLIAR EL RADAR NO APAGÓ EL AMARILLO DE MIPYME — v1.1 intacta', () => {
+    // La razón de que `ZONA_PRINCIPAL` exista. Con la condición cableada a
+    // `esTerritorioNeg`, este caso habría salido VERDE al entrar Boyacá al
+    // radar: una limitación territorial en Tunja deja a NEG afuera, no a
+    // favor. Si alguien vuelve a cablearlo a `esTerritorioNeg`, cae acá.
+    const r = calcularSemaforo({
+      modalidad: 'minima_cuantia', tiene_sorteo: false,
+      limitacion_mipyme: true, departamento: 'Boyacá', requiere_lectura: false,
+    })
+    expect(r.semaforo).toBe('amarillo')
+    expect(r.motivos).toContain('LIMITACION_MIPYME')
+    expect(r.version).toBe('v1.1')
   })
 })
 

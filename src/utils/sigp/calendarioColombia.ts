@@ -20,11 +20,13 @@
 // Todo opera sobre fechas 'YYYY-MM-DD' en UTC — sin objetos Date locales
 // (la zona horaria del navegador no puede mover un día del plan).
 //
-// ⚠ DEUDA CONOCIDA EN OTRO MÓDULO: `diasHabilesEntre` de
-// `utils/sigp/ventanaLicitacion.ts` cuenta L-V sin conocer festivos (sesgo
-// permisivo declarado allá). Cuando se retome ese módulo, debería consumir
-// este calendario en vez de mantener su conteo propio — tarea aparte, no
-// se toca aquí.
+// DEUDA PAGADA (04-dic-2026): `diasHabilesEntre` de
+// `utils/sigp/ventanaLicitacion.ts` ya consume este calendario en vez de
+// contar L-V a secas. OJO con la diferencia de modelo: ese conteo usa
+// `tipoDia(...) === 'habil'` y NO `JORNADA`, porque en un plazo de
+// licitación el sábado no es hábil, mientras que acá vale media jornada (la
+// cuadrilla de obra sí trabaja el sábado). Son dos preguntas distintas sobre
+// el mismo calendario; si alguien unifica las dos, rompe una de las dos.
 
 export interface Festivo {
   fecha: string        // 'YYYY-MM-DD' (ya trasladado si aplica)
