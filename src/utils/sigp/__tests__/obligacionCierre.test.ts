@@ -149,7 +149,7 @@ describe('días hábiles útiles [hoy, cierre)', () => {
     expect(diasHabilesLicitacion('2026-12-10', 'xx')).toBeNull()
   })
 
-  it('EL CASO DEL FESTIVO: el umbral se cruza UN DÍA ANTES que con el conteo L-V pelado', () => {
+  it('EL CASO DEL FESTIVO: el festivo adentro hace que el umbral se cruce', () => {
     // Viernes 2026-12-04, cierre jueves 2026-12-10, con el festivo del
     // 8-dic (Inmaculada Concepción, martes, FIJO — no se traslada) adentro.
     const hoy = '2026-12-04'
@@ -163,16 +163,42 @@ describe('días hábiles útiles [hoy, cierre)', () => {
     expect(conFestivos).toBe(3)
     expect(nivelDeAviso(conFestivos, false)).toBe('T3')
 
-    // `diasHabilesEntre` de ventanaLicitacion (L-V pelado, sesgo permisivo
-    // declarado): 4 días → NO cruza el umbral. El aviso no habría salido hoy.
-    const pelado = diasHabilesEntre(hoy, cierre)
-    expect(pelado).toBe(4)
-    expect(nivelDeAviso(pelado, false)).toBeNull()
-
-    // La diferencia es exactamente un día: la que hace que el aviso llegue.
-    expect((pelado as number) - (conFestivos as number)).toBe(1)
+    // Y el festivo es lo que lo cruza: la MISMA ventana de seis días de
+    // calendario, corrida una semana para dejar el festivo afuera, da cuatro
+    // días y NO avisa. La diferencia es exactamente el 8 de diciembre.
+    const sinFestivo = diasHabilesLicitacion('2026-12-11', '2026-12-17')
+    expect(sinFestivo).toBe(4)
+    expect(nivelDeAviso(sinFestivo, false)).toBeNull()
+    expect((sinFestivo as number) - (conFestivos as number)).toBe(1)
   })
 
+  it('`diasHabilesEntre` ya NO es el conteo pelado: desde #310 también salta festivos', () => {
+    // ESTA PRUEBA CAMBIÓ DE PREMISA, y vale decir por qué.
+    //
+    // Nació afirmando que `diasHabilesEntre` contaba lunes–viernes a secas
+    // —sesgo permisivo que su propio módulo tenía DECLARADO como deuda— y que
+    // por eso difería de la obligación en un día justo en esta ventana. El PR
+    // #310 pagó esa deuda: ahora `diasHabilesEntre` sale de
+    // `calendarioColombia.ts` y el sábado tampoco es hábil. Sobre esta ventana
+    // los dos conteos coinciden, y eso es lo correcto, no una regresión.
+    expect(diasHabilesEntre('2026-12-04', '2026-12-10')).toBe(3)
+  })
+
+  it('lo que SIGUE separando los dos conteos es el borde, no el calendario', () => {
+    // Y por eso siguen siendo dos funciones. `diasHabilesLicitacion` cuenta
+    // [hoy, cierre): incluye hoy porque el aviso sale en la mañana, y excluye
+    // el día de cierre porque la hora no está en la fuente.
+    // `diasHabilesEntre` cuenta (desde, hasta]: mide el plazo que queda.
+    //
+    // El caso que lo muestra: un cierre EN FESTIVO. Lunes 7-dic, cierre
+    // martes 8-dic (festivo).
+    //  · la obligación ve un día útil —hoy, el lunes— y avisa;
+    //  · el plazo que queda es cero días hábiles.
+    // Las dos cifras son verdaderas; responden preguntas distintas. Unificarlas
+    // rompería una de las dos.
+    expect(diasHabilesLicitacion('2026-12-07', '2026-12-08')).toBe(1)
+    expect(diasHabilesEntre('2026-12-07', '2026-12-08')).toBe(0)
+  })
   it('el siguiente día hábil salta sábado, domingo y festivo', () => {
     expect(siguienteDiaHabil('2026-12-04')).toBe('2026-12-07')  // vie → lun
     expect(siguienteDiaHabil('2026-12-07')).toBe('2026-12-09')  // lun → mié (8 festivo)
