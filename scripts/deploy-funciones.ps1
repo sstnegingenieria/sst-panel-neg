@@ -663,8 +663,19 @@ const [, , ...cuentas] = process.argv
     if ($tieneError) {
       $pista = ''
       if ($c.error -eq 'NOT_FOUND') {
-        $pista = "`nLa cuenta NO EXISTE todavia en el proyecto. Creala ANTES de desplegar este codebase:`n" +
-          ("    gcloud iam service-accounts create {0} --project=neg-sst-app" -f ($c.sa -split '@')[0])
+        # LA CUENTA NO EXISTE, Y SON TRES ACTOS, NO UNO. Crearla y nada mas deja
+        # desplegar: la funcion queda viva y falla en su PRIMERA corrida, con
+        # PERMISSION_DENIED en cada escritura y nadie mirando a esa hora. El rol
+        # va en el mismo mensaje para que no se quede a medias.
+        $corto = ($c.sa -split '@')[0]
+        $pista = "`nLa cuenta NO EXISTE todavia en el proyecto. Son TRES actos, en orden, y los`n" +
+          "ejecuta la cuenta PROPIETARIA (crear cuentas y asignar roles es IAM, no despliegue):`n`n" +
+          "    gcloud iam service-accounts create $corto --display-name=`"<para que es>`" --project=neg-sst-app`n" +
+          "    gcloud projects add-iam-policy-binding neg-sst-app --member=serviceAccount:$($c.sa) --role=roles/datastore.user`n" +
+          "    gcloud iam service-accounts add-iam-policy-binding $($c.sa) --member=user:$quien --role=roles/iam.serviceAccountUser --project=neg-sst-app`n`n" +
+          "(El rol depende de lo que la funcion haga; las cuentas de runtime de este`n" +
+          " proyecto hoy llevan SOLO roles/datastore.user. Sin rol, el deploy SALE BIEN`n" +
+          " y la funcion muere en su primera corrida.)"
       }
       Remove-Item $tmp -Recurse -Force
       Abortar ("no pude leer los permisos sobre la cuenta de runtime $($c.sa): $($c.error).$pista")
@@ -678,6 +689,12 @@ const [, , ...cuentas] = process.argv
         'Sin eso el deploy fallaria DESPUES de pedirte el PR y la confirmacion, a mitad de camino.')
     }
     Write-Host ("OK: puedes desplegar con la cuenta de runtime $($c.sa).") -ForegroundColor Green
+    # LIMITE DECLARADO (mismo criterio que el paso 1-bis): este chequeo dice que
+    # la cuenta EXISTE y que puedes adjuntarla. NO dice que tenga su rol.
+    Write-Host '   LIMITE: esto NO verifica que esa cuenta TENGA su rol de Firestore.' -ForegroundColor DarkGray
+    Write-Host '   Leer la politica IAM del proyecto pide resourcemanager.projects.getIamPolicy,' -ForegroundColor DarkGray
+    Write-Host '   que cloudfunctions.developer no trae. Una cuenta sin rol DESPLIEGA BIEN y' -ForegroundColor DarkGray
+    Write-Host '   falla en su primera corrida, con PERMISSION_DENIED en cada escritura.' -ForegroundColor DarkGray
   }
 }
 

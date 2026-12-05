@@ -17,5 +17,22 @@
     "noFallthroughCasesInSwitch": true
   },
   "include": ["src"],
+  // La batería de emulador `obligacionCierreEmulador.test.ts` importa el Admin
+  // SDK a través de `functions-radar/src/adminPruebas`. TypeScript SIGUE los
+  // imports fuera de `include`, así que ese único archivo arrastraba
+  // `functions-radar/src/*.ts` —y con ellos `firebase-admin` y
+  // `firebase-functions`, que viven en `functions-radar/node_modules` y NO en
+  // la instalación de la raíz— al programa de este `tsc`. Resultado:
+  // `npm run build` fallaba en CI (Vercel) aunque pasara en un worktree donde
+  // alguien había corrido `npm install` dentro de `functions-radar/`.
+  //
+  // `vitest.config.ts` ya excluye toda `hooks/sigp/__tests__/` del `npm test`
+  // por depender de la Emulator Suite; acá se excluye SOLO el archivo que
+  // arrastra dependencias, para que las otras 17 baterías de reglas sigan
+  // tipándose en CI. La batería NO se debilita: sigue importando el Admin SDK
+  // real y corriendo la función real. Su tipado vive en
+  // `tsconfig.emulator.json` (`npm run typecheck:emulator`), que se corre
+  // donde `functions-radar/node_modules` existe — igual que la propia prueba.
+  "exclude": ["src/hooks/sigp/__tests__/obligacionCierreEmulador.test.ts"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

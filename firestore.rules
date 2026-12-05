@@ -2054,6 +2054,41 @@ service cloud.firestore {
     }
 
     // ────────────────────────────────────────────────────────────────
+    // COLECCIÓN: avisos_licitacion — OBLIGACIÓN DE CIERRE (punto 6)
+    // ────────────────────────────────────────────────────────────────
+    // Proyección del estado de la obligación de cierre cercano, UN documento
+    // por licitación. La escribe SOLO la Cloud Function programada
+    // `avisarCierreLicitaciones` (Admin SDK, cuenta de servicio
+    // `avisos-licitacion@`) — sin NINGÚN write de cliente: a prueba de
+    // manipulación por construcción, patrón `verificaciones_sst` /
+    // `compras_proyecto`.
+    //
+    // POR QUÉ UNA PROYECCIÓN Y NO UN CAMPO DE LA LICITACIÓN: escribir en el
+    // documento de la licitación movería `fecha_actualizacion` y
+    // `actualizado_por` en cada corrida — el proceso parecería «movido» todos
+    // los días sin que nadie lo moviera, ruido justo en el campo que dice si
+    // alguien lo atendió. Y toca un documento con invariantes duras (6 y 7).
+    //
+    // QUÉ GUARDA: identidad del proceso, fecha de cierre, días hábiles útiles,
+    // qué nivel se avisó y a qué roles, los roles sin usuario activo y
+    // `cerrado_sin_movimiento` — la cifra que hoy no existe. SIN DATOS
+    // ECONÓMICOS: misma línea dura que `verificaciones_sst` (el tipo
+    // `ProyeccionAviso` no tiene campos de dinero y su test lo fija).
+    //
+    // READ: `gestionaLicitaciones()` ya CONTIENE a los tres roles
+    // destinatarios (`gerencia_general`, `admin`, `gerencia_administrativa`),
+    // así que el helper del módulo alcanza tal cual — no hace falta ampliarlo
+    // ni sumarle roles. Queda dicho para que nadie lo lea como un olvido.
+    match /avisos_licitacion/{licitacionId} {
+      allow read: if gestionaLicitaciones();
+
+      // Un solo escritor, y es server-side. Ni el dueño del aviso puede
+      // tocar esto: marcar «visto» NO apaga la obligación (eso vive en
+      // `notificaciones`, que es otra cosa y otra regla).
+      allow create, update, delete: if false;
+    }
+
+    // ────────────────────────────────────────────────────────────────
     // MÓDULO AC/AP · F1 — acciones_mejora (ISO 10.2: acciones
     // correctivas / preventivas / de mejora)
     // ────────────────────────────────────────────────────────────────
