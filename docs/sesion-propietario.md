@@ -65,39 +65,47 @@ cd "C:\apps\APLICACION SST\sst-panel-web"
 git checkout main && git pull --ff-only
 ```
 
-| para el paso | hace falta | qué trae |
+**Estado al 5-dic-2026: los pasos 1, 2 y 3 ya tienen su código en `main`.**
+Lo verificado contra `origin/main` (`0a861db`), no supuesto:
+
+| para el paso | qué hace falta | estado |
 |---|---|---|
-| 1 y 2 | **#304** `radar/obligacion-cierre` | la cuenta `avisos-licitacion@` declarada en el código, la función `avisarCierreLicitaciones`, el bloque de `firestore.rules` de `avisos_licitacion` y el paso 2-bis de `deploy-funciones.ps1` |
-| 2 | **este PR** (correcciones del radar) | piso + cancelaciones + refresco + territorio + festivos |
-| 4 | **`sentada-actos`** (#279) | `functions-radar/acto.mjs` y los cuatro actos `1a/1b/1c/3b` |
+| 1 y 2 | **#304** `radar/obligacion-cierre` — la cuenta `avisos-licitacion@` en el código, `avisarCierreLicitaciones`, el bloque de `avisos_licitacion` en las reglas y el paso 2-bis de `deploy-funciones.ps1` | ✅ **en `main`** (`3997de3`) |
+| 2 y 3 | **#310** correcciones del radar — piso + cancelaciones + refresco + territorio + festivos | ✅ **en `main`** (`c6612a3`) |
+| 3.0 | el censo `scripts/sigp/censo-ventana-radar.mjs` | ✅ **en `main`** desde #283 (3-dic) |
+| 2 | **el PR del semáforo v1.2** — la regla de la cola de gerencia y `SEMAFORO_VERSION = 'v1.2'` | ⬜ **pendiente de merge** |
+| 4.d | **el PR del semáforo v1.2**, otra vez: 1c recalcula a la versión que traiga el bundle | ⬜ **pendiente de merge** |
+| 4 | **`sentada-actos`** (#279) — `functions-radar/acto.mjs` y los cuatro actos `1a/1b/1c/3b` | ⬜ **pendiente de merge** |
 
-El censo del paso 3.0 **ya está en `main`** (`scripts/sigp/censo-ventana-radar.mjs`,
-entró con #283 el 3-dic): no necesita ningún merge. Verificado en el árbol, no
-supuesto — la primera versión de esta tabla lo listaba como pendiente y era
-falso.
-
-> **#304 hoy NO se puede mergear.** Su despliegue de Vercel está en `failure` y
-> la causa está diagnosticada: `src/hooks/sigp/__tests__/obligacionCierreEmulador.test.ts`
-> importa `../../../../functions-radar/src/adminPruebas`, y eso arrastra
-> `functions-radar/src/*.ts` al programa de `tsc` de la raíz, donde
-> `firebase-admin` y `firebase-functions` no están instalados. Reproducido en
-> un clon limpio: `npm ci` en verde y `npm run build` en **exit 2** con nueve
-> `TS2307` y cuatro `TS7006`. Mientras eso no se arregle, **el paso 1 y el
-> paso 2 de este guion no tienen código que desplegar.**
+> **Qué pasó con #304**, porque la lección es de método y no de ese PR: su
+> Vercel estuvo en `failure` tres días porque
+> `src/hooks/sigp/__tests__/obligacionCierreEmulador.test.ts` importa
+> `functions-radar/src/adminPruebas`, y TypeScript **sigue los imports fuera
+> de `include`**, así que arrastraba `functions-radar/src/*.ts` al programa de
+> `tsc` de la raíz, donde sus dependencias no están instaladas. En el worktree
+> compilaba —ahí sí estaban—, y eso es lo que escondió el error. Se arregló
+> excluyendo **ese único archivo** del `tsc` de la raíz y moviendo su tipado a
+> `tsconfig.emulator.json` (`npm run typecheck:emulator`), de modo que la
+> batería de emulador no se debilitó: sigue corriendo la Cloud Function de
+> verdad, 18 pruebas en verde. **Un build verde en un worktree no es
+> evidencia; el clon limpio sí.**
 
 Verificación de que el paso 0 quedó completo:
 
 ```bash
 git log --oneline -1
 ls functions-radar/actos functions-radar/acto.mjs
-ls scripts/sigp/censo-ventana-radar.mjs      # este ya está en main
+ls scripts/sigp/censo-ventana-radar.mjs
 grep -n "avisos-licitacion@" functions-radar/src/obligacion.ts
 grep -n "avisos_licitacion" firestore.rules
+grep -n "cierraRevisionGerencia" firestore.rules
+grep -n "SEMAFORO_VERSION" src/utils/sigp/semaforo.ts
 ```
 
-Tiene que listar los cuatro actos, el runner, el censo, la cuenta en el código
-y el bloque en las reglas. Si falta alguno, ese merge no entró y su paso no se
-puede correr.
+Tiene que listar los cuatro actos, el runner, el censo, la cuenta en el código,
+el bloque de `avisos_licitacion`, el helper `cierraRevisionGerencia()` y la
+versión `v1.2`. Si falta alguno, ese merge no entró y su paso no se puede
+correr.
 
 ---
 
@@ -188,6 +196,24 @@ se despliegue la cubre el CATCH-ALL, que deniega todo — o sea que el estado
 previo es *más* restrictivo, no menos. La función escribe con Admin SDK, así que
 la obligación **funciona sin la regla**.
 
+**El turno lleva DOS bloques nuestros, no uno** (5-dic-2026):
+
+1. `avisos_licitacion` — la colección nueva de la obligación de cierre (#304).
+   Solo **concede** lectura. El estado previo es más restrictivo.
+2. **La cola de revisión de gerencia** (v1.2) — el helper
+   `cierraRevisionGerencia()` y dos condiciones en el `allow update` de
+   `licitaciones`. Este **RESTRINGE**: hoy cualquier rol del módulo puede
+   escribir `revision_gerencia.revisada_por` y vaciar la cola, porque las dos
+   condiciones viven solo en el patch builder, o sea en el cliente. La regla es
+   lo que hace que dejen de ser una suposición. Probada contra el emulador:
+   `src/hooks/sigp/__tests__/licitacionesFirestoreRules.test.ts`, 73 pruebas,
+   10 de ellas de este bloque.
+
+   **Leer la cola no necesita regla nueva**: `gerencia_general` y `admin` ya
+   están dentro de `gestionaLicitaciones()`, que es el `read` de la colección.
+   Verificado en el archivo, no supuesto — la instrucción 07 pedía preparar esa
+   lectura y resultó que ya existía.
+
 Va antes por una razón de agenda, no técnica: **el turno de reglas es el único
 paso que depende de otra persona.** Si SST no está disponible ese día, mejor
 saberlo con la sesión apenas abierta que después de haber desplegado.
@@ -199,17 +225,30 @@ saberlo con la sesión apenas abierta que después de haber desplegado.
 
 ### 2.a · El diff, antes de pedirle el turno a nadie
 
+**El diff NO es contra `origin/main`.** Los dos bloques ya están (o van a
+estar) en `main` y siguen **sin desplegar**: las reglas vivas son las del último
+deploy, y eso lo dice `docs/bitacora-deploys.md`, no git. Comparar contra `main`
+mostraría cero y daría la sensación falsa de que no hay nada que publicar.
+
 ```powershell
 npx firebase login
-git --no-pager diff origin/main...HEAD -- firestore.rules
+# el commit del ÚLTIMO deploy de reglas, leído de la bitácora
+Get-Content docs/bitacora-deploys.md -Tail 5
 ```
 
-Lo que tiene que mostrar: **solo** el bloque de `avisos_licitacion`. Si aparece
-cualquier otra `match`, **parar** — ese es el momento de verlo, no después.
-Y confirmar que lo de SST no se movió:
+Con ese commit en la mano, el diff real de lo que se va a publicar:
 
 ```powershell
-git --no-pager diff origin/main...HEAD --stat -- firestore.rules
+git --no-pager diff <commit-del-ultimo-deploy>..HEAD -- firestore.rules
+```
+
+Lo que tiene que mostrar: **solo** el bloque de `avisos_licitacion` y el de la
+cola de gerencia (helper `cierraRevisionGerencia()` + las dos condiciones del
+`allow update` de `licitaciones`). Si aparece cualquier otra `match`, **parar** —
+ese es el momento de verlo, no después.
+
+```powershell
+git --no-pager diff <commit-del-ultimo-deploy>..HEAD --stat -- firestore.rules
 ```
 
 ### 2.b · Acordar el turno con SST y publicar
@@ -315,6 +354,40 @@ gcloud scheduler jobs list --project=neg-sst-app --location=us-central1 \
 # el job de avisarCierreLicitaciones: '0 7 * * 1-5', America/Bogota
 ```
 
+### Que el horario PUEDA invocar la función — el binding `run.invoker`
+
+Una función v2 es un servicio de Cloud Run, y el job de Cloud Scheduler la
+llama por HTTP con un token OIDC. Si la cuenta de ese token no tiene
+`roles/run.invoker` sobre el servicio, **el deploy queda en verde y la corrida
+falla con 403**: el síntoma es «la función existe, el job existe, y no pasa
+nada». Vale verificarlo en la misma sesión, y es **solo lectura**.
+
+```bash
+# 1 · quién puede invocar el servicio
+gcloud run services get-iam-policy lic-ingerirRadarSecopTarde   --region=us-central1 --project=neg-sst-app   --flatten="bindings[].members"   --filter="bindings.role:roles/run.invoker"   --format="table(bindings.role,bindings.members)"
+
+# 2 · con qué cuenta llama el horario
+gcloud scheduler jobs describe firebase-schedule-ingerirRadarSecopTarde-us-central1   --location=us-central1 --project=neg-sst-app   --format="value(httpTarget.oidcToken.serviceAccountEmail)"
+```
+
+**Resultado esperado:** la cuenta que imprime (2) tiene que aparecer entre los
+miembros de (1), y los miembros de (1) tienen que ser **solo cuentas de
+servicio del proyecto**. Si sale `allUsers` o `allAuthenticatedUsers`, **parar**:
+el radar quedaría invocable desde internet.
+
+Dos cosas que pueden salir distintas y no son un error:
+
+- **El nombre del servicio.** Lo deriva Firebase del id de la función y puede
+  no llevar el prefijo `lic-`. Si (1) responde `NOT_FOUND`, buscar el real y
+  repetir con ese nombre:
+  `gcloud run services list --project=neg-sst-app --region=us-central1 --format="value(metadata.name)"`.
+- **El nombre del job.** Mismo caso; sale de
+  `gcloud scheduler jobs list --project=neg-sst-app --location=us-central1`,
+  que ya se corre unas líneas más arriba.
+
+Esto **no se arregla acá**. Si el binding falta, es un acto de IAM: anotarlo y
+decidirlo aparte, no improvisarlo en medio del guion.
+
 ### La prueba real es la corrida de mañana
 
 En el log de la corrida de las 06:30 tienen que aparecer:
@@ -322,8 +395,10 @@ En el log de la corrida de las 06:30 tienen que aparecer:
 - los **cuatro** departamentos consultados (Bogotá, Cundinamarca, Boyacá,
   Antioquia) — la corrección del territorio;
 - la línea `bajo el piso de $20.000.000: N (…)` si excluyó alguno — el piso;
-- la línea `fuera de familia: refrescados N · sin documento, no creados N` si
-  la hubo — la corrección del refresco.
+- la línea `fuera de filtro: refrescados N (senal n, …) · sin documento, no
+  creados N` si la hubo — la corrección del refresco. Desde la v1.2 **desglosa
+  por señal**: si un día esa cifra se pareciera al total de descartes, algo
+  estaría creando lo que no debe.
 
 No hace falta esperarla para seguir con el paso 4.
 
@@ -379,30 +454,56 @@ AUTOR_UID=<UID-DE-GIOVANNY> node functions-radar/acto.mjs 3b-duplicados --apply
 **Qué mirar en el plan de 1a:** `quedan con PORTAFOLIO` — es lo que 3b va a
 poder agrupar. Si sale 0, **parar**: sin eso el 3b no tiene nada que hacer.
 
-### 4.d · El recálculo del semáforo (1c) — ⏸ HOY NO SE PUEDE CORRER
+### 4.d · El recálculo del semáforo (1c) — ✅ YA SE PUEDE CORRER, con una compuerta
+
+Estuvo comentado hasta el 4-dic porque la instrucción 05 pedía recalcular a
+**v1.2** y la v1.2 no existía: correrlo habría recalculado a v1.1, que no es lo
+pedido, gastando el acto. **La v1.2 ya está construida** (Giovanny aprobó el
+diseño del punto 3 el 4-dic) y entra a `main` en el mismo PR que esta línea.
+
+**ANTES de correrlo, dos cosas que hay que verificar, no suponer:**
 
 ```bash
-# AUTOR_UID=<UID> node functions-radar/acto.mjs 1c-semaforo
-# AUTOR_UID=<UID> node functions-radar/acto.mjs 1c-semaforo --apply
+# 1 · que el código local sea v1.2
+grep -n "SEMAFORO_VERSION" src/utils/sigp/semaforo.ts
+# -> export const SEMAFORO_VERSION = 'v1.2'
+
+# 2 · que el PASO 3 ya haya desplegado ese bundle
+Get-Content docs/bitacora-deploys.md -Tail 3
 ```
 
-**Está comentado a propósito.** La instrucción 05 pide que 1c recalcule a
-**v1.2**, y la v1.2 es el punto 3 de esa misma instrucción — el semáforo de la
-manifestación de interés—, que quedó **pausado esperando el OK de Giovanny
-sobre su diseño**. Hoy el código está en `SEMAFORO_VERSION = 'v1.1'`, así que
-correr 1c recalcularía a v1.1: no es lo que la instrucción pide y gastaría el
-acto.
+La segunda es la que importa y es fácil de saltar: **el semáforo lo calcula
+código que vive en el bundle del radar**. Si 1c recalcula a v1.2 y el bundle
+desplegado sigue en v1.1, la corrida de mañana vuelve a clasificar con el
+criterio viejo y queda media colección en cada versión. Si el paso 3 de esta
+sesión no se hizo, **1c espera**.
 
-Dos cosas tienen que pasar antes de descomentar esto:
-
-1. Giovanny aprueba el diseño del punto 3 (está en
-   `BUZON/resumenes/05_resumen.md`).
-2. Se construye la v1.2 y se despliega — o sea, **otra vuelta por el paso 3**,
-   porque el semáforo lo calcula código que vive en el bundle del radar.
+```bash
+AUTOR_UID=<UID> node functions-radar/acto.mjs 1c-semaforo
+AUTOR_UID=<UID> node functions-radar/acto.mjs 1c-semaforo --apply
+```
 
 Y cuando se corra, con los ojos abiertos: **1c cambia lo que Karen ve**. Las
 menores cuantías pasan de rojo a amarillo y las que compiten por un cupo
 semanal pasan de 56 a ~111. Eso no es un efecto colateral: **es** el acto.
+
+Lo que agrega la v1.2 encima de eso, y conviene anticiparlo porque se ve en
+pantalla el mismo día:
+
+- las menores cuantías **fuera de Bogotá y Cundinamarca** suman el amarillo de
+  MiPyme — la condición no cambió una letra en #310, pero ahora **hay**
+  documentos de Boyacá y Antioquia sobre los que produce veredicto;
+- las que tuvieron fase de manifestación y no tienen la fecha anotada suman
+  `MANIFESTACION_SIN_CONFIRMAR` — amarillo, porque lo que falta es el **dato**,
+  no el proceso;
+- aparecen las dos secciones nuevas de la bandeja del radar: **«Llegaron
+  tarde»** y **«Revisión de gerencia»**, las dos con contador a la vista.
+
+> ⚠ **1c es el ÚNICO acto que mueve el bloque del semáforo.** Está en
+> `CAMPOS_PROTEGIDOS`, así que ninguna corrida del radar lo recalcula sola:
+> cambiar de versión es un acto explícito, nunca un efecto colateral
+> (invariante 5). Es la razón por la que subir `SEMAFORO_VERSION` en el código
+> **no tocó ni un documento** de los que ya están en producción.
 
 ### 🔒 CIERRE DEL PASO 4 — obligatorio
 
@@ -435,6 +536,15 @@ cierra antes del 4.
   producción.** Se quedan como están (decisión de Giovanny, 4-dic-2026). El
   piso es de nacimiento: no crea documentos nuevos bajo el piso y no borra los
   que ya existen.
-- **No recalcula documentos existentes a v1.2.** Ver 4.d.
+- **No recalcula documentos existentes a v1.2 por sí solo.** Lo hace 4.d, a
+  mano y a propósito. Subir `SEMAFORO_VERSION` en el código no movió ningún
+  documento, y eso es la invariante 5 funcionando, no un olvido.
+- **No arregla el binding `run.invoker` si falta.** Lo verifica (paso 3) y lo
+  deja anotado. Tocar IAM en medio de un guion de despliegue es cómo se rompen
+  las cosas que ya funcionaban.
+- **No despliega la regla de la cola de gerencia por el merge.** Entra a `main`
+  con el PR de la v1.2 y se publica en el paso 2, con el turno de SST. Este
+  repositorio no tiene `.github/workflows`: el único CI es Vercel corriendo
+  `npm run build`, así que mergear no puede publicar reglas ni funciones.
 - **No crea ninguna tarea programada en el equipo de Giovanny** ni deja
   sesiones abiertas.

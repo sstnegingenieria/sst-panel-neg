@@ -16,6 +16,7 @@ import type {
 } from '../../types/sigp/licitacion'
 import {
   ESTADOS_FUENTE_DETENIDOS, esDelRadar, esLicitacionTerminal,
+  ESTADOS_TRAS_PORTERO,
 } from '../../types/sigp/licitacion'
 import { evaluarVentana, isoLocal } from './ventanaLicitacion'
 import { ETIQUETA_FUERA_DE_ZONA, esZonaPrincipal } from './semaforo'
@@ -507,6 +508,201 @@ export function faltaFechaManifestacion(
   return hubo && l.cronograma.manifestacion == null
 }
 
+// ── v1.2 · LA MANIFESTACIÓN DE INTERÉS: CUATRO SITUACIONES ────────────────
+//
+// Todo este bloque se DERIVA, no se acumula. Es el mismo argumento que ya
+// hace `vencioEsperando` más abajo: `creado_en`, `cronograma` y `radar` están
+// en el documento, así que estas cifras se calculan hacia atrás en cualquier
+// momento y no hace falta ningún contador que alguien tenga que acordarse de
+// incrementar — y un contador incrementado no se puede auditar contra nada.
+//
+// ── POR QUÉ `radar` ALCANZA PARA SABER CÓMO ESTABA AL DETECTARLO ─────────
+// `radar` está en `CAMPOS_PROTEGIDOS` (`radarCorrida.ts`): se escribe una vez
+// al nacer el documento y ninguna corrida lo refresca nunca, porque es
+// procedencia del nacimiento, o sea historia. Así que `radar.fase` y
+// `radar.fases_previas` son una FOTO DEL MOMENTO DE LA DETECCIÓN, y leerlas
+// hoy responde «cómo estaba cuando lo encontramos» sin guardar ninguna
+// instantánea nueva. La fecha de detección es `creado_en`, que ya está ahí.
+
+/**
+ * ¿La manifestación estaba ABIERTA cuando el radar lo encontró?
+ *
+ * La fase corriente del proceso en ese momento ERA la manifestación. Es la
+ * condición que separa «no había nada que hacer» de «se pudo y no se hizo»,
+ * y la única que puede poner un proceso en la cola de gerencia.
+ */
+export function manifestacionAbiertaAlDetectar(l: Pick<Licitacion, 'radar'>): boolean {
+  return l.radar?.fase === FASE_MANIFESTACION
+}
+
+/**
+ * ¿LLEGÓ TARDE? La manifestación ya había pasado cuando el radar lo trajo.
+ *
+ * Sobrevive al triage, igual que `vencioEsperando`: es un hecho sobre la
+ * detección, y sigue siendo verdadero después de que alguien lo descarte. Por
+ * eso el contador de la sección se puede leer en cualquier momento.
+ *
+ * ⚠ HASTA DÓNDE LLEGA LA AFIRMACIÓN. Esto se apoya en `manifestacionCerrada`,
+ * cuyo docblock explica que el ORIGEN dice la fase —hecho— y que «entonces la
+ * puerta se cerró» es una inferencia del flujo normativo de la menor cuantía,
+ * no un dato de la tabla. La sección se llama «llegaron tarde» porque es la
+ * lectura honesta de ese hecho, pero NO es terminal y NO audita a nadie: la
+ * fila sigue visible, sigue invitando a confirmar en el portal, y nadie queda
+ * señalado. Si fuéramos a usar esto para juzgar a alguien, la inferencia no
+ * alcanzaría; para contar lo que el radar trajo demasiado tarde, sí.
+ */
+export function llegoTarde(l: Pick<Licitacion, 'radar'>): boolean {
+  return manifestacionCerrada(l)
+}
+
+/**
+ * ¿Una persona ya decidió sobre este proceso?
+ *
+ * `detectada` es el único estado que escribe el radar, así que cualquier otro
+ * lo puso alguien. Se consulta ANTES que todo lo demás en
+ * `clasificarManifestacion`, por la regla que no se negocia: nunca se
+ * sobrescribe ni se cuestiona una decisión humana.
+ */
+function decidioUnaPersona(l: Pick<Licitacion, 'estado'>): boolean {
+  return l.estado !== 'detectada'
+}
+
+export type SituacionManifestacion =
+  /** No hay nada pendiente acá: no hubo fase, o ya se registró, o alguien decidió. */
+  | 'no_aplica'
+  /** Abierta al detectarlo y sin fecha anotada. Amarillo + el panel la exige. */
+  | 'sin_confirmar'
+  /** Ya estaba cerrada cuando el radar lo encontró. Sección propia, sin auditoría. */
+  | 'llego_tarde'
+  /** Estaba abierta, el plazo pasó, y no hay fecha registrada ni descarte. */
+  | 'revision_gerencia'
+
+/**
+ * LAS CUATRO SITUACIONES, en el orden en que se evalúan — y el orden ES el
+ * criterio, no una casualidad de implementación:
+ *
+ *  1. **¿decidió una persona?** → `no_aplica`. Primero que todo. Si alguien
+ *     ya presentó, manifestó o descartó con motivo, el sistema no tiene nada
+ *     que exigirle ni que reclamarle.
+ *  2. **¿hubo fase de manifestación?** → si no, `no_aplica`: sale
+ *     `MENOR_CUANTIA` y puede quedar verde. Una mínima cuantía nunca tuvo
+ *     puerta.
+ *  3. **¿ya estaba cerrada al detectarlo?** → `llego_tarde`. Antes de pedir
+ *     la fecha, porque pedirle a alguien un dato de un proceso que nadie pudo
+ *     alcanzar es trabajo inútil con forma de obligación.
+ *  4. **¿está registrada la fecha?** → `no_aplica`: bandeja normal, y el
+ *     punto 6 se encarga de avisar a 3 y 1 días hábiles.
+ *  5. **¿ya pasó el cierre?** → `revision_gerencia`.
+ *  6. si no, `sin_confirmar`.
+ *
+ * ── EL HUECO, DECLARADO ────────────────────────────────────────────
+ * Sin fecha registrada NO se puede saber cuándo venció la manifestación: ese
+ * límite no está en datos abiertos y `radar.fase` quedó congelada al nacer.
+ * Así que el paso 5 usa el CIERRE como prueba suficiente —la manifestación
+ * precede siempre al cierre, así que si el cierre pasó, la puerta también—, y
+ * la consecuencia es deliberada: un proceso que nadie registró y nadie
+ * descartó, y cuyo cierre pasó, cae en la cola de gerencia. **Porque esa
+ * omisión sí es nuestra.** Lo que el diseño NO hace es adivinar la fecha para
+ * poder clasificarlo.
+ */
+export function clasificarManifestacion(
+  l: Pick<Licitacion, 'estado' | 'radar' | 'cronograma'>, hoy: string,
+): SituacionManifestacion {
+  if (decidioUnaPersona(l)) return 'no_aplica'
+  const r = l.radar
+  if (!r) return 'no_aplica'
+  const hubo = r.fase === FASE_MANIFESTACION
+    || (r.fases_previas ?? []).some(f => f === FASE_MANIFESTACION)
+  if (!hubo) return 'no_aplica'
+  if (llegoTarde(l)) return 'llego_tarde'
+  if (l.cronograma.manifestacion != null) return 'no_aplica'
+  const cierre = cierreIsoDe(l)
+  if (cierre !== null && cierre < hoy) return 'revision_gerencia'
+  return 'sin_confirmar'
+}
+
+/**
+ * ¿Sigue ABIERTA en la cola de gerencia? Dos condiciones, y la segunda es la
+ * que hace que la cola signifique algo: gerencia todavía no la marcó revisada.
+ *
+ * Una vez marcada, el proceso deja la cola y la traza se queda en el
+ * documento. La cola mide lo que falta mirar, no lo que pasó.
+ */
+export function enRevisionDeGerencia(
+  l: Pick<Licitacion, 'estado' | 'radar' | 'cronograma' | 'revision_gerencia'>,
+  hoy: string,
+): boolean {
+  if (clasificarManifestacion(l, hoy) !== 'revision_gerencia') return false
+  return l.revision_gerencia?.revisada_por == null
+}
+
+/**
+ * LOS TEXTOS DE PANTALLA de todo este bloque, en un solo lugar.
+ *
+ * Están juntos para que se puedan LEER JUNTOS y para que un test los recorra
+ * entero: ninguno nombra a una persona, ninguno dice «incumplimiento», y
+ * ninguno atribuye una omisión a nadie. Eso no es cosmética. El módulo no
+ * está en servicio, los avisos del punto 6 acaban de construirse, y la fecha
+ * que falta no está en datos abiertos: escribir «incumplimiento» en la
+ * pantalla de alguien sería una afirmación falsa.
+ *
+ * La redacción tiene dos decisiones que conviene no deshacer sin pensarlas:
+ *  · «llegaron tarde» dice explícitamente que NO HABÍA NADA QUE HACER, para
+ *    que la sección no se lea como un reproche;
+ *  · la cola de gerencia habla del PROCESO, no de la persona: «venció sin
+ *    registro», nunca «nadie lo registró».
+ */
+/**
+ * LA COMPUERTA DE LA FECHA DE MANIFESTACIÓN (v1.2).
+ *
+ * Es una compuerta APARTE del portero del semáforo (invariante 3), no una
+ * ampliación suya: el portero mira el semáforo y nada más, y meterle una
+ * segunda condición mezclaría dos invariantes en una función. Acá viven las
+ * dos juntas solo en el momento de usarlas.
+ *
+ * ── QUÉ BLOQUEA, Y QUÉ NO ───────────────────────────────────────────
+ * Bloquea los TRES ESTADOS DE COMPROMISO (`ESTADOS_TRAS_PORTERO`:
+ * `en_preparacion`, `manifestada`, `presentada`) cuando falta la fecha límite
+ * de manifestación. NO bloquea `en_evaluacion` y NO bloquea `descartada`:
+ *
+ *  · mirar y evaluar no cuesta nada y no debe costar un formulario. La
+ *    compuerta existe para que nadie se comprometa con un proceso cuyo plazo
+ *    real no se conoce, no para que nadie pueda leerlo.
+ *  · descartar con motivo es una de las DOS SALIDAS que la obligación ofrece.
+ *    Bloquearla dejaría al proceso sin ninguna salida, que es la definición
+ *    de una trampa.
+ */
+export function compuertaManifestacion(
+  l: Pick<Licitacion, 'estado' | 'radar' | 'cronograma'>,
+  destino: EstadoLicitacion, hoy: string,
+): { permite: boolean; razon: string } {
+  if (!ESTADOS_TRAS_PORTERO.includes(destino)) return { permite: true, razon: '' }
+  if (clasificarManifestacion(l, hoy) !== 'sin_confirmar') {
+    return { permite: true, razon: '' }
+  }
+  return { permite: false, razon: TEXTO_MANIFESTACION.compuerta_titulo }
+}
+export const TEXTO_MANIFESTACION = {
+  chip_sin_confirmar: 'manifestación abierta · falta la fecha límite',
+  tooltip_sin_confirmar:
+    'El límite de manifestación no está en los datos abiertos. Hay que tomarlo '
+    + 'del portal y registrarlo, o descartar el proceso con motivo.',
+  compuerta_titulo:
+    'Para trabajar este proceso falta un dato que solo está en el portal: la '
+    + 'fecha límite de manifestación de interés.',
+  compuerta_registrar: 'Registrar la fecha del portal',
+  compuerta_descartar: 'Descartar con motivo',
+  seccion_llego_tarde: 'Llegaron tarde',
+  subtitulo_llego_tarde:
+    'La manifestación de interés ya estaba cerrada cuando el radar los '
+    + 'encontró. No había nada que hacer.',
+  seccion_revision: 'Revisión de gerencia',
+  subtitulo_revision:
+    'La manifestación venció sin registro ni descarte. Gerencia revisa y deja '
+    + 'la justificación.',
+  accion_revisada: 'Marcar revisada',
+} as const
+
 /** Una fila de la cola que ya no se puede trabajar, con su razón. */
 export interface FilaSinSalida {
   l: LicitacionConId
@@ -520,6 +716,20 @@ export interface RepartoRadar {
   vigentes: LicitacionConId[]
   /** Ya no alcanza. NO se esconden: se muestran al final, con el porqué. */
   noAlcanza: FilaSinSalida[]
+  /**
+   * v1.2 · LLEGARON TARDE: la manifestación ya estaba cerrada cuando el radar
+   * los encontró. Grupo propio y con contador porque la cifra importa —es la
+   * medida de cuánto llega el radar demasiado tarde— y porque mezclarlos con
+   * «ya no alcanza» pierde la distinción entre «no se pudo» y «no se hizo».
+   * SIN AUDITORÍA: nadie pudo actuar.
+   */
+  llegaronTarde: LicitacionConId[]
+  /**
+   * v1.2 · REVISIÓN DE GERENCIA: estaban abiertos al detectarlos y su plazo
+   * pasó sin fecha registrada ni descarte con motivo. **No salen de la
+   * vista**: es lo que distingue esta cola de un vencido cualquiera.
+   */
+  revisionGerencia: LicitacionConId[]
 }
 
 /**
@@ -553,8 +763,18 @@ export function repartirRadar(
   const sinFecha: LicitacionConId[] = []
   const vigentes: LicitacionConId[] = []
   const noAlcanza: FilaSinSalida[] = []
+  const llegaronTarde: LicitacionConId[] = []
+  const revisionGerencia: LicitacionConId[] = []
   for (const l of ls) {
     if (sinFechaEnElOrigen(l)) { sinFecha.push(l); continue }
+    // v1.2 · los dos grupos de la manifestación se evalúan ANTES de
+    // `porQueNoAlcanza`, porque los dos caían en «ya no alcanza» y ahí la
+    // distinción que importa se perdía: uno es «no se pudo» y el otro es «se
+    // pudo y no se hizo». Un vencido cualquiera sigue yendo a `noAlcanza`.
+    if (enRevisionDeGerencia(l, hoy)) { revisionGerencia.push(l); continue }
+    if (clasificarManifestacion(l, hoy) === 'llego_tarde') {
+      llegaronTarde.push(l); continue
+    }
     const porque = porQueNoAlcanza(l, hoy, horasUtilesDia)
     if (porque) noAlcanza.push({ l, porque })
     else vigentes.push(l)
@@ -572,6 +792,21 @@ export function repartirRadar(
       const fy = fueraDeZonaPrincipal(y.l) ? 1 : 0
       if (fx !== fy) return fx - fy
       return ordenarPorCierre(y.l, x.l)
+    }),
+    // Los dos grupos nuevos: zona principal primero, y dentro de cada mitad
+    // la más reciente arriba — la que acaba de caer es la que todavía puede
+    // importarle a alguien, mismo criterio que `noAlcanza`.
+    llegaronTarde: llegaronTarde.sort((x, y) => {
+      const fx = fueraDeZonaPrincipal(x) ? 1 : 0
+      const fy = fueraDeZonaPrincipal(y) ? 1 : 0
+      if (fx !== fy) return fx - fy
+      return ordenarPorCierre(y, x)
+    }),
+    revisionGerencia: revisionGerencia.sort((x, y) => {
+      const fx = fueraDeZonaPrincipal(x) ? 1 : 0
+      const fy = fueraDeZonaPrincipal(y) ? 1 : 0
+      if (fx !== fy) return fx - fy
+      return ordenarPorCierre(y, x)
     }),
   }
 }

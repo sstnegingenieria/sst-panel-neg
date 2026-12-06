@@ -34,7 +34,8 @@ import type { FechasFormulario } from '../../components/sigp/licitaciones/ModalA
 import {
   SECCIONES_BANDEJA, SECCION_LABEL, SEMAFORO_CHIP, SENAL_CHIP,
   seccionDe, ordenarPorCierre, repartirRadar, capacidadSemanal,
-  avisoAlFilo, faltaFechaManifestacion, FASE_MANIFESTACION, avisoDeCobertura,
+  avisoAlFilo, FASE_MANIFESTACION, avisoDeCobertura,
+  clasificarManifestacion, TEXTO_MANIFESTACION,
   CITA_FUENTE_RADAR,
   repartirPorCapacidad, coincideBusqueda,
   fueraDeZonaPrincipal, ETIQUETA_FUERA_DE_ZONA, lecturaDeLaFuente,
@@ -112,6 +113,7 @@ export default function Licitaciones() {
     [filtradas, seccion, hoy, horasUtilesDia],
   )
   const hayEnRadar = radar.sinFecha.length + radar.vigentes.length + radar.noAlcanza.length
+    + radar.llegaronTarde.length + radar.revisionGerencia.length
   // La medición de capacidad se cuenta sobre TODA la colección, no sobre la
   // cola: una que se venció esperando y después se descartó sigue contando.
   const perdidas = useMemo(() => capacidadSemanal(licitaciones, hoy), [licitaciones, hoy])
@@ -480,6 +482,64 @@ export default function Licitaciones() {
             </section>
           )}
 
+          {/* ── v1.2 · Llegaron tarde ──
+              Grupo propio y con contador: la cifra es la medida de cuánto llega
+              el radar después de que la puerta se cerró, y mezclarlos con «ya no
+              alcanza» borraría la diferencia entre «no se pudo» y «no se hizo».
+              Sin acción de auditoría: no hay nada que justificar. */}
+          {radar.llegaronTarde.length > 0 && (
+            <section className="space-y-2 pt-4">
+              <h2 className="text-sm font-semibold text-gray-500">
+                {TEXTO_MANIFESTACION.seccion_llego_tarde}
+                <span className="ml-2 font-normal text-gray-400">
+                  {radar.llegaronTarde.length}
+                </span>
+              </h2>
+              <p className="text-xs text-gray-500">
+                {TEXTO_MANIFESTACION.subtitulo_llego_tarde}{' '}
+                Conviene confirmarlo en el portal antes de descartarlos: lo que
+                dice la fuente es la FASE, y que la puerta ya cerrara se sigue de
+                ella, no está escrito en el dato.
+              </p>
+              {radar.llegaronTarde.map(l => (
+                <Fila
+                  key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia}
+                  puedeGestionar={puedeGestionar} enRadar atenuada
+                  onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
+                  ocupado={guardando}
+                />
+              ))}
+            </section>
+          )}
+
+          {/* ── v1.2 · Revisión de gerencia ──
+              La única sección de este bloque que señala una omisión nuestra, y
+              por eso es la única donde el texto se cuidó frase por frase: habla
+              del PROCESO («venció sin registro»), no de quién lo tenía. */}
+          {radar.revisionGerencia.length > 0 && (
+            <section className="space-y-2 pt-4">
+              <h2 className="text-sm font-semibold text-gray-500">
+                {TEXTO_MANIFESTACION.seccion_revision}
+                <span className="ml-2 font-normal text-gray-400">
+                  {radar.revisionGerencia.length}
+                </span>
+              </h2>
+              <p className="text-xs text-gray-500">
+                {TEXTO_MANIFESTACION.subtitulo_revision}{' '}
+                Cada fila se abre para dejar la justificación; marcarla revisada
+                es un acto aparte, de gerencia.
+              </p>
+              {radar.revisionGerencia.map(l => (
+                <Fila
+                  key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia}
+                  puedeGestionar={puedeGestionar} enRadar atenuada
+                  onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
+                  ocupado={guardando}
+                />
+              ))}
+            </section>
+          )}
+
           {/* ── La medición de capacidad ── */}
           <p className="text-xs text-gray-500 pt-3 border-t border-gray-200">
             {/* Se DERIVA de `creado_en` y la fecha de cierre, no de un contador: se
@@ -673,7 +733,12 @@ function Fila({
   // Informar, no decidir: la fila se queda donde está y dice en qué se mete
   // quien la tome. Mismo criterio que el rojo informado.
   const alFilo = noAlcanza ? null : avisoAlFilo(l, hoy, horasUtilesDia)
-  const faltaManifestacion = !noAlcanza && faltaFechaManifestacion(l)
+  // v1.2 · El chip solo sale en `sin_confirmar`. En «llegaron tarde» y en la
+  // cola de gerencia el encabezado de la sección ya lo dice, y repetir ahí
+  // «falta la fecha» convertiría en reclamo lo que no lo es: en el primero
+  // nadie pudo registrarla, y en el segundo el dato ya no sirve de nada.
+  const faltaManifestacion = !noAlcanza
+    && clasificarManifestacion(l, hoy) === 'sin_confirmar'
   const fuente = lecturaDeLaFuente(l)
   const haySorteo = l.cronograma.sorteo !== null
   const sorteo = haySorteo ? frasesSorteo(l.manifestaciones, probabilidadSorteo(l.manifestaciones)) : null
@@ -795,8 +860,8 @@ function Fila({
         )}
         {faltaManifestacion && (
           <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200"
-            title="El límite de manifestación no viene en los datos del SECOP: está en el pliego.">
-            Falta la fecha de manifestación
+            title={TEXTO_MANIFESTACION.tooltip_sin_confirmar}>
+            {TEXTO_MANIFESTACION.chip_sin_confirmar}
           </span>
         )}
         {noAlcanza ? (

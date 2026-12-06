@@ -617,7 +617,11 @@ describe('estamparSemaforo', () => {
   it('mínima cuantía sin sorteo → verde', () => {
     const [r] = estamparSemaforo([reg({ numero: 'X-1', tipo: 'MINIMA' })])
     expect(r.semaforo).toBe('verde')
-    expect(r.semaforo_version).toBe('v1.1')
+    // El literal se escribe a mano a propósito: si el motor sube de versión,
+    // esta línea es la que obliga a mirar si el histórico importado tenía que
+    // subir con él. Acá sí: el registro no trae fases, así que el motivo nuevo
+    // de la v1.2 nunca se levanta y el veredicto no cambia.
+    expect(r.semaforo_version).toBe('v1.2')
   })
 
   it('mínima cuantía con sorteo → amarillo', () => {

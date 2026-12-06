@@ -32,6 +32,8 @@
  *     UI para deshabilitar el botón, con test de que no divergen.
  */
 import type { Timestamp } from 'firebase/firestore'
+import type { Rol } from './roles'
+import { ROLES_CIERRA_REVISION_GERENCIA } from './permisos'
 // Función PURA de la capa de utils. Precedente de la casa: `proyecto.ts` y
 // `preventivos.ts` importan `esCoordenadaValida` de `utils/geo`.
 import { puedePresentar } from '../../utils/sigp/cumplimiento'
@@ -111,6 +113,19 @@ export const MOTIVOS_DESCARTE = [
   'BAJO_PRESUPUESTO', 'UBICACION', 'CAPACIDAD',
   // ── Del radar (B.3) ──
   'RUIDO_LEXICO', 'FUERA_DE_ALCANCE', 'PLAZO_IMPOSIBLE', 'DUPLICADO',
+  // ── Del radar (v1.2, 4-dic-2026) ──
+  // La ENTIDAD paró el proceso: no es un «no» de NEG ni un defecto del
+  // léxico. Existe como motivo propio porque, sin él, una cancelación se
+  // descartaba con `OTRO`, y al final del año «otro» no se puede leer: la
+  // razón más frecuente quedaría escondida en el balde de lo inclasificable.
+  // Medido el 4-dic-2026 sobre el filtro del radar: 4.022 de 40.403
+  // portafolios en `Cancelado`, uno de cada diez.
+  //
+  // NO lo escribe el radar. El panel lo PROPONE cuando la fuente dice
+  // cancelado y nadie ha decidido todavía; confirmarlo es de una persona.
+  // Sobre un estado que ya movió una persona no se propone nada: ahí solo se
+  // anota (ver `lecturaDeLaFuente`).
+  'CANCELADO_EN_LA_FUENTE',
   'OTRO',
 ] as const
 export type MotivoDescarte = typeof MOTIVOS_DESCARTE[number]
@@ -140,6 +155,17 @@ export const MOTIVOS_DESCARTE_DEL_LEXICO: MotivoDescarte[] = ['RUIDO_LEXICO', 'F
 
 export const MOTIVOS_SEMAFORO = [
   'MODALIDAD_SIN_HISTORIAL', 'MENOR_CUANTIA', 'SORTEO', 'LIMITACION_MIPYME', 'REQUIERE_LECTURA',
+  // ── v1.2 (4-dic-2026) ──
+  // Hubo fase de manifestación de interés y NADIE anotó su fecha límite. No
+  // es un reproche: esa fecha no está en datos abiertos (medido: en el 85,8 %
+  // de 10.421 procesos de 2026 la columna de recepción vale lo mismo en la
+  // fila de manifestación y en la de oferta — o sea es el límite de la
+  // OFERTA, estampado también sobre la otra). La única forma de tenerla es
+  // que alguien la lea del portal.
+  //
+  // Es amarillo y no rojo porque lo que falta es el dato, no el proceso: lo
+  // que hay que hacer es mirar el portal, no descartar.
+  'MANIFESTACION_SIN_CONFIRMAR',
 ] as const
 export type MotivoSemaforo = typeof MOTIVOS_SEMAFORO[number]
 
@@ -163,6 +189,61 @@ export interface CronogramaLicitacion {
   sorteo: Timestamp | null
   cierre: Timestamp | null
   adjudicacion: Timestamp | null
+}
+
+/**
+ * EL REGISTRO DE LA FECHA LÍMITE DE MANIFESTACIÓN (v1.2).
+ *
+ * `cronograma.manifestacion` guarda la FECHA; esto guarda su PROCEDENCIA.
+ * Son dos cosas y hacen falta las dos: una fecha sin autor no se puede
+ * contrastar con nada, y «¿de dónde salió esto?» es exactamente la pregunta
+ * que alguien va a hacer cuando una fecha no cuadre con el portal.
+ *
+ * `fuente` es un literal con un solo valor a propósito. Hoy la única
+ * procedencia legítima es el portal de SECOP —el dato no existe en datos
+ * abiertos—, y dejarlo como `string` invitaría a escribir «correo» o «me
+ * dijeron», que es justo lo que no debe sostener un dato que decide si un
+ * proceso se puede presentar. Si algún día hay otra fuente legítima se
+ * agrega al literal, y el compilador obliga a revisar cada lugar que lo lee.
+ *
+ * ES CAMPO PROTEGIDO: lo escribe una persona y el radar no lo toca nunca
+ * (`CAMPOS_PROTEGIDOS` de `radarCorrida.ts`).
+ */
+export interface RegistroManifestacion {
+  /** uid de quien lo registró. */
+  por: string
+  /** Cuándo se registró. NO es la fecha límite: esa va en el cronograma. */
+  en: Timestamp
+  fuente: 'portal'
+}
+
+/**
+ * LA COLA DE REVISIÓN DE GERENCIA (v1.2).
+ *
+ * Un proceso cuya manifestación estaba ABIERTA cuando el radar lo encontró y
+ * cuyo plazo pasó sin que nadie registrara la fecha límite ni lo descartara
+ * con motivo. No sale de la vista: queda en una cola que cierra gerencia.
+ *
+ * ── EL TEXTO ES NEUTRO, Y NO ES COSMÉTICA ───────────────────────────────
+ * Se llama «revisión de gerencia», nunca «incumplimiento». La diferencia es
+ * de verdad, no de tono: el módulo no está en servicio todavía, los avisos
+ * del punto 6 acaban de construirse, y la fecha que falta no está en datos
+ * abiertos. Llamar «incumplimiento» a una omisión que el sistema no podía
+ * evitar sería escribir una afirmación falsa en la pantalla de alguien.
+ *
+ * ── POR QUÉ EXIGE JUSTIFICACIÓN Y NO SE CIERRA SOLA ─────────────────────
+ * Porque el valor de la cola es lo que queda escrito, no el cero. Una cola
+ * que se vacía con un clic produce el mismo silencio que había antes.
+ */
+export interface RevisionGerencia {
+  /** Qué pasó, en palabras de quien justifica. Obligatoria y no vacía. */
+  justificacion: string
+  /** uid de quien justificó. */
+  por: string
+  en: Timestamp
+  /** uid de gerencia que la dio por revisada. `null` = sigue abierta. */
+  revisada_por: string | null
+  revisada_en: Timestamp | null
 }
 
 /** Anulación manual del semáforo (invariante 4). Registra QUIÉN, CUÁNDO,
@@ -394,6 +475,21 @@ export interface Licitacion {
   semaforo_calculado_en: Timestamp
   override_manual: OverrideSemaforo | null
 
+  // ── Manifestación de interés: la fecha que no está en la fuente (v1.2) ──
+  /**
+   * Procedencia de `cronograma.manifestacion`. `null` = la fecha no se ha
+   * registrado (o se registró antes de que este campo existiera, que para
+   * efectos prácticos es lo mismo: no se sabe de dónde salió).
+   *
+   * Opcional porque los documentos que ya están en producción no lo tienen.
+   */
+  manifestacion_registro?: RegistroManifestacion | null
+  /**
+   * Cola de revisión de gerencia. `null` o ausente = este proceso no está en
+   * ella. Ver `RevisionGerencia` y `requiereRevisionGerencia`.
+   */
+  revision_gerencia?: RevisionGerencia | null
+
   // ── Estado del proceso ──
   estado: EstadoLicitacion
   motivo_descarte: MotivoDescarte | null
@@ -509,6 +605,8 @@ export const MOTIVO_DESCARTE_LABEL: Record<MotivoDescarte, string> = {
 
   DUPLICADO: 'Ya estaba por otra vía',
 
+  CANCELADO_EN_LA_FUENTE: 'La entidad canceló el proceso',
+
   OTRO: 'Otro',
 }
 
@@ -550,6 +648,7 @@ export const MOTIVO_SEMAFORO_LABEL: Record<MotivoSemaforo, string> = {
   SORTEO: 'Hay sorteo: presentarse no garantiza que te evalúen',
   LIMITACION_MIPYME: 'Reservado a MiPymes de otra región',
   REQUIERE_LECTURA: 'Hay que leer el pliego para saber',
+  MANIFESTACION_SIN_CONFIRMAR: 'Falta la fecha límite de manifestación (está en el portal)',
 }
 
 // ── Máquina de estados ───────────────────────────────────────────────────────
@@ -1140,5 +1239,93 @@ export function patchRecalcularSemaforo(
     semaforo_motivos: r.motivos,
     semaforo_calculado_en: ahora,
     semaforo_version: r.version,                     // acto explícito
+  }
+}
+
+// ── v1.2 · LA MANIFESTACIÓN DE INTERÉS Y LA COLA DE GERENCIA ──────────────
+
+/**
+ * REGISTRA LA FECHA LÍMITE DE MANIFESTACIÓN, leída del portal.
+ *
+ * Escribe DOS cosas y por eso es un solo acto: la fecha en el cronograma y su
+ * procedencia en `manifestacion_registro`. Separarlos permitiría una fecha sin
+ * autor, que es el estado que este campo existe para evitar.
+ *
+ * NO valida que la fecha sea futura, y es deliberado: una fecha límite ya
+ * pasada es justamente lo que hay que poder registrar para que el proceso
+ * quede clasificado como lo que es. Rechazarla obligaría a mentir o a
+ * descartar sin saber.
+ *
+ * Re-registrar SE PERMITE (el portal corrige fechas): sobrescribe autor y
+ * fecha del registro, que es la traza de que alguien la volvió a mirar.
+ */
+export function patchRegistrarManifestacion(
+  l: Pick<Licitacion, 'cronograma'>,
+  actor: ActorLicitacion, ahora: Timestamp, limite: Timestamp,
+) {
+  if (!actor.uid.trim()) return null
+  if (limite == null) return null
+  const registro: RegistroManifestacion = {
+    por: actor.uid,
+    en: ahora,
+    fuente: 'portal',
+  }
+  return {
+    cronograma: { ...l.cronograma, manifestacion: limite },
+    manifestacion_registro: registro,
+    ...sello(actor, ahora),
+  }
+}
+
+/**
+ * JUSTIFICA un proceso que cayó en la cola de revisión de gerencia.
+ *
+ * Cualquiera del módulo puede justificar —quien sabe qué pasó suele ser quien
+ * lo trabajó—, pero justificar NO cierra: `revisada_por` nace en `null` y solo
+ * gerencia lo llena (`patchMarcarRevisadaGerencia`). Que sean dos actos de dos
+ * personas es el punto de la cola.
+ *
+ * Justificación vacía o en blanco → `null`. Una cola que se puede vaciar con
+ * un texto vacío no mide nada.
+ */
+export function patchJustificarRevisionGerencia(
+  actor: ActorLicitacion, ahora: Timestamp, justificacion: string,
+) {
+  if (!actor.uid.trim()) return null
+  const texto = justificacion.trim()
+  if (!texto) return null
+  const revision: RevisionGerencia = {
+    justificacion: texto,
+    por: actor.uid,
+    en: ahora,
+    revisada_por: null,
+    revisada_en: null,
+  }
+  return { revision_gerencia: revision, ...sello(actor, ahora) }
+}
+
+/**
+ * GERENCIA DA POR REVISADO. Las dos condiciones son duras y están acá, en
+ * código puro, no solo en la UI:
+ *
+ *  1. tiene que haber JUSTIFICACIÓN previa — sin eso no hay nada que revisar
+ *     y cerrar sería producir el mismo silencio que la cola vino a romper;
+ *  2. tiene que marcarla GERENCIA (`ROLES_CIERRA_REVISION_GERENCIA`).
+ *
+ * Idempotente al revés: si ya está revisada, devuelve `null` en vez de pisar
+ * la marca de quien la revisó primero.
+ */
+export function patchMarcarRevisadaGerencia(
+  l: Pick<Licitacion, 'revision_gerencia'>,
+  actor: ActorLicitacion & { rol: string }, ahora: Timestamp,
+) {
+  if (!actor.uid.trim()) return null
+  if (!ROLES_CIERRA_REVISION_GERENCIA.includes(actor.rol as Rol)) return null
+  const r = l.revision_gerencia
+  if (!r || !r.justificacion.trim()) return null
+  if (r.revisada_por != null) return null
+  return {
+    revision_gerencia: { ...r, revisada_por: actor.uid, revisada_en: ahora },
+    ...sello(actor, ahora),
   }
 }

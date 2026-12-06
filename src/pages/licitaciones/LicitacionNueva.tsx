@@ -64,7 +64,16 @@ export default function LicitacionNueva() {
     limitacion_mipyme: f.limitacion_mipyme,
     departamento: f.entidad_departamento,
     requiere_lectura: f.requiere_lectura,
-  }), [f.modalidad, f.sorteo, f.limitacion_mipyme, f.entidad_departamento, f.requiere_lectura])
+    // v1.2: una menor cuantía SIN la fecha límite de manifestación levanta el
+    // amarillo mientras se escribe. Acá sí se puede exigir el dato —quien
+    // teclea el proceso es quien tiene el pliego abierto—, y verlo apagarse al
+    // llenar el campo enseña para qué sirve el campo.
+    manifestacion_sin_confirmar:
+      f.modalidad === 'menor_cuantia' && f.manifestacion === '',
+  }), [
+    f.modalidad, f.sorteo, f.limitacion_mipyme, f.entidad_departamento,
+    f.requiere_lectura, f.manifestacion,
+  ])
 
   const ventana = useMemo(
     () => evaluarVentana(f.cierre || null, f.modalidad, isoLocal(new Date()), horasUtilesDia),
@@ -84,6 +93,8 @@ export default function LicitacionNueva() {
         limitacion_mipyme: f.limitacion_mipyme,
         departamento: f.entidad_departamento,
         requiere_lectura: f.requiere_lectura,
+        manifestacion_sin_confirmar:
+          f.modalidad === 'menor_cuantia' && f.manifestacion === '',
       })
       // TIPADO CONTRA EL DOCUMENTO a proposito: `addDoc` acepta cualquier
       // objeto, asi que sin esta anotacion el compilador no compara lo que este
@@ -128,6 +139,16 @@ export default function LicitacionNueva() {
         semaforo_version: s.version,
         semaforo_calculado_en: ahora,
         override_manual: null,
+        // v1.2 · UNA FECHA NUNCA EXISTE SIN PROCEDENCIA. Si este formulario
+        // escribió la fecha límite de manifestación, la escribió una persona
+        // que la leyó del portal, y eso se registra acá mismo. Dejarla sin
+        // registro crearía justo el estado que `RegistroManifestacion` existe
+        // para evitar: una fecha que decide si un proceso se puede presentar y
+        // de la que nadie sabe de dónde salió.
+        manifestacion_registro: f.manifestacion === ''
+          ? null
+          : { por: user.uid, en: ahora, fuente: 'portal' as const },
+        revision_gerencia: null,
         estado: 'detectada',
         motivo_descarte: null,
         oferta_neg: null,

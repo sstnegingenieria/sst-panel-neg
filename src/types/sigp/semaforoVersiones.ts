@@ -195,9 +195,95 @@ export const LIMITACIONES_V1_1 =
   + 'está en cero en las 29.354 filas del filtro de ingesta. Una lista con un '
   + 'ítem que nunca se puede llenar enseña a ignorar la lista entera.'
 
+// ── v1.2: la manifestación de interés, y el MiPyme con consecuencia ──
+//
+// LO QUE HAY QUE SABER DE ESTA VERSIÓN: una de sus dos reglas **no cambió una
+// letra de código**. La condición del amarillo MiPyme («limitada a MiPymes y
+// fuera de Bogotá/Cundinamarca») ya estaba escrita en v1.1, pero el radar solo
+// miraba Bogotá y Cundinamarca, así que nunca podía cumplirse: era una regla
+// sin sujetos. Desde #310 el radar también barre Boyacá y Antioquia, y la misma
+// condición empieza a producir veredictos.
+//
+// Por eso la versión sube igual. Un criterio no es el texto de su condición: es
+// el conjunto de veredictos que produce. Que el código no cambie no exime de
+// declararlo, porque los documentos sellados con v1.1 y los sellados con v1.2
+// se clasificaron con reglas distintas en la práctica.
+
+export const DEFINICION_V1_2 =
+  'ROJO si la modalidad no es mínima ni menor cuantía. AMARILLO en menor '
+  + 'cuantía; en mínima cuando hay sorteo; cuando está limitada a MiPymes y la '
+  + 'entidad está fuera de Bogotá/Cundinamarca; cuando requiere lectura; y '
+  + '—nuevo en v1.2— cuando el proceso está en fase de manifestación de '
+  + 'interés y no se ha registrado su fecha límite. VERDE en el resto. Sin '
+  + 'banda de presupuesto.'
+
+export const RESUMEN_V1_2 =
+  'Lo mismo que antes, con una cosa más: si el proceso está en manifestación de '
+  + 'interés y nadie anotó la fecha límite, sale en amarillo. Esa fecha no '
+  + 'viene en los datos del SECOP —hay que leerla en el portal— y sin ella el '
+  + 'panel mide el tiempo contra la fecha de cierre, que da más plazo del que '
+  + 'realmente hay. El amarillo dice «falta un dato», no «este proceso es '
+  + 'malo». Y las que están reservadas a MiPymes de otra región ahora sí '
+  + 'aparecen: el radar empezó a traer Boyacá y Antioquia.'
+
+export const ANTES_DE_DESCARTAR_V1_2 =
+  'El amarillo nuevo se quita anotando una fecha, no descartando el proceso. '
+  + 'Está en el portal del SECOP, en el pliego: «manifestación de interés», '
+  + 'fecha límite.\n\n'
+  + 'Y si el proceso ya pasó de esa fase cuando el radar lo encontró, no hay '
+  + 'nada que anotar ni nada que reprocharse: aparece en «Llegaron tarde», que '
+  + 'es una sección aparte justamente para que no se confunda con lo que sí se '
+  + 'pudo trabajar.'
+
+export const MOTIVO_V1_2 =
+  'Dos cambios de criterio, aprobados el 4-dic-2026. (1) LA MANIFESTACIÓN: en '
+  + 'una menor cuantía, quien no manifestó interés antes del límite no puede '
+  + 'presentar oferta aunque el cierre siga vigente. Ese límite no está en '
+  + 'datos abiertos, así que el panel no puede calcularlo ni suponerlo: lo '
+  + 'tiene que pedir. Amarillo y no rojo porque lo que falta es el DATO, no el '
+  + 'proceso. (2) EL MIPYME: la condición de v1.1 no cambió, pero desde #310 el '
+  + 'radar barre Boyacá y Antioquia, así que por primera vez hay documentos '
+  + 'sobre los que produce veredicto. Un criterio que empieza a decidir donde '
+  + 'antes callaba es un criterio nuevo, aunque su código sea idéntico.'
+
+export const CALIBRACION_V1_2 =
+  'Medido el 4-dic-2026 sobre datos abiertos SECOP II (dataset p6dx-8zbt). LA '
+  + 'FECHA DE MANIFESTACIÓN NO EXISTE EN LA FUENTE: en el 85,8 % de 10.421 '
+  + 'procesos de 2026 la columna `fecha_de_recepcion_de` vale lo mismo en la '
+  + 'fila de manifestación y en la de oferta — o sea es el límite de la OFERTA, '
+  + 'estampado también sobre la otra. Lo que sí dice la fuente es la FASE, y es '
+  + 'de ahí que sale la clasificación. Las fases de un mismo proceso se unen '
+  + 'por `id_del_portafolio` (cruzan 10.421, el 90,9 %) y no por '
+  + '`id_del_proceso` (cruzan 0 de 11.463). El motivo de descarte '
+  + '`CANCELADO_EN_LA_FUENTE` que acompaña esta versión se midió sobre el mismo '
+  + 'filtro: 4.022 de 40.403 portafolios en `Cancelado`, uno de cada diez.'
+
+export const LIMITACIONES_V1_2 =
+  'HASTA DÓNDE LLEGA LA AFIRMACIÓN, y es el límite más importante de esta '
+  + 'versión: lo que la fuente dice es la FASE del proceso. Que un proceso en '
+  + '«Presentación de oferta» haya cerrado ya su manifestación es una '
+  + 'INFERENCIA del flujo normativo de la menor cuantía, no un dato de la '
+  + 'tabla. Por eso la sección «Llegaron tarde» no es terminal, no dispara '
+  + 'ninguna auditoría, e invita a confirmar en el portal antes de descartar.\n\n'
+  + 'Lo que no se midió: cuántas de las que llegan tarde habrían sido '
+  + 'trabajables. Se sabrá contando, y el contador de la sección es lo que lo '
+  + 'irá construyendo — derivado de `radar.fase`, que está protegido y no se '
+  + 'refresca, así que es una fotografía del momento de la detección y se puede '
+  + 'leer hacia atrás en cualquier momento.\n\n'
+  + 'Y lo que esta versión NO hace: no recalcula los documentos que ya están '
+  + 'sellados con v1.0 o v1.1. El bloque del semáforo está en CAMPOS_PROTEGIDOS, '
+  + 'así que ninguna corrida del radar lo mueve. Pasar la colección a v1.2 es un '
+  + 'acto explícito y aparte (`acto.mjs 1c-semaforo`), que además cambia lo que '
+  + 'se ve en pantalla: las que compiten por un cupo semanal pasan de 56 a ~111.'
+
 export const VERSION_INICIAL = 'v1.0'
-/** La vigente HOY. `VERSION_INICIAL` se conserva: la historia no se reescribe. */
-export const VERSION_VIGENTE = 'v1.1'
+/**
+ * La ANTERIOR, que se conserva con su texto intacto y su vigencia cerrada: los
+ * documentos sellados con ella siguen pudiendo explicarse.
+ */
+export const VERSION_ANTERIOR = 'v1.1'
+/** La vigente HOY. Las anteriores se conservan: la historia no se reescribe. */
+export const VERSION_VIGENTE = 'v1.2'
 
 /**
  * Construye el documento de la semilla. PURO — el `Timestamp` y el uid los
@@ -219,9 +305,11 @@ export function construirSemillaSemaforoVersiones(
         calibracion: CALIBRACION_V1_0,
         limitaciones: LIMITACIONES_V1_0,
       },
-      [VERSION_VIGENTE]: {
+      // v1.1 también se CONSERVA, por la misma razón que v1.0: su vigencia
+      // se cierra, su texto no se toca.
+      [VERSION_ANTERIOR]: {
         vigente_desde: ahora,
-        vigente_hasta: null,
+        vigente_hasta: ahora,
         definicion: DEFINICION_V1_1,
         motivo: MOTIVO_V1_1,
         autor_uid: autorUid,
@@ -229,6 +317,17 @@ export function construirSemillaSemaforoVersiones(
         limitaciones: LIMITACIONES_V1_1,
         resumen: RESUMEN_V1_1,
         antes_de_descartar: ANTES_DE_DESCARTAR_V1_1,
+      },
+      [VERSION_VIGENTE]: {
+        vigente_desde: ahora,
+        vigente_hasta: null,
+        definicion: DEFINICION_V1_2,
+        motivo: MOTIVO_V1_2,
+        autor_uid: autorUid,
+        calibracion: CALIBRACION_V1_2,
+        limitaciones: LIMITACIONES_V1_2,
+        resumen: RESUMEN_V1_2,
+        antes_de_descartar: ANTES_DE_DESCARTAR_V1_2,
       },
     },
     version_actual: VERSION_VIGENTE,

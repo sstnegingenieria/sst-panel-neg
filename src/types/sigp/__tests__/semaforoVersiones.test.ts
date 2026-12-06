@@ -8,6 +8,8 @@ import {
   DEFINICION_V1_0, MOTIVO_V1_0, CALIBRACION_V1_0, LIMITACIONES_V1_0, VERSION_INICIAL,
   DEFINICION_V1_1, MOTIVO_V1_1, CALIBRACION_V1_1, LIMITACIONES_V1_1,
   RESUMEN_V1_1, ANTES_DE_DESCARTAR_V1_1, VERSION_VIGENTE,
+  DEFINICION_V1_2, MOTIVO_V1_2, CALIBRACION_V1_2, LIMITACIONES_V1_2,
+  RESUMEN_V1_2, ANTES_DE_DESCARTAR_V1_2,
   type RegistroSemaforoVersiones, type VersionCriterioSemaforo,
 } from '../semaforoVersiones'
 import { SEMAFORO_VERSION } from '../../../utils/sigp/semaforo'
@@ -18,10 +20,10 @@ const AHORA = ts(1_000_000)
 const DESPUES = ts(2_000_000)
 
 describe('semilla del registro', () => {
-  it('trae las DOS versiones, con v1.1 vigente', () => {
+  it('trae las TRES versiones, con v1.2 vigente', () => {
     const doc = construirSemillaSemaforoVersiones('uid-giovanny', AHORA)
-    expect(doc.version_actual).toBe('v1.1')
-    expect(Object.keys(doc.versiones).sort()).toEqual(['v1.0', 'v1.1'])
+    expect(doc.version_actual).toBe('v1.2')
+    expect(Object.keys(doc.versiones).sort()).toEqual(['v1.0', 'v1.1', 'v1.2'])
   })
 
   it('v1.0 se CONSERVA intacta y con su vigencia cerrada', () => {
@@ -39,9 +41,11 @@ describe('semilla del registro', () => {
     expect(v.antes_de_descartar).toBeUndefined()
   })
 
-  it('v1.1 trae los dos campos para quien decide, además de los de auditoría', () => {
+  it('v1.1 también se CONSERVA, con su texto intacto y su vigencia cerrada', () => {
+    // 4-dic-2026: dejó de ser la vigente. Igual que v1.0, no se reescribe: los
+    // documentos sellados con ella tienen que seguir explicándose.
     const v = construirSemillaSemaforoVersiones('uid-giovanny', AHORA).versiones['v1.1']
-    expect(v.vigente_hasta).toBeNull()
+    expect(v.vigente_hasta).toBe(AHORA)
     expect(v.autor_uid).toBe('uid-giovanny')
     expect(v.definicion).toBe(DEFINICION_V1_1)
     expect(v.motivo).toBe(MOTIVO_V1_1)
@@ -51,9 +55,38 @@ describe('semilla del registro', () => {
     expect(v.antes_de_descartar).toBe(ANTES_DE_DESCARTAR_V1_1)
   })
 
-  it('los dos textos de Karen no usan vocabulario de sistema ni versiones', () => {
+  it('v1.2 es la vigente y trae los dos campos para quien decide', () => {
+    const v = construirSemillaSemaforoVersiones('uid-giovanny', AHORA).versiones['v1.2']
+    expect(v.vigente_hasta).toBeNull()
+    expect(v.autor_uid).toBe('uid-giovanny')
+    expect(v.definicion).toBe(DEFINICION_V1_2)
+    expect(v.motivo).toBe(MOTIVO_V1_2)
+    expect(v.calibracion).toBe(CALIBRACION_V1_2)
+    expect(v.limitaciones).toBe(LIMITACIONES_V1_2)
+    expect(v.resumen).toBe(RESUMEN_V1_2)
+    expect(v.antes_de_descartar).toBe(ANTES_DE_DESCARTAR_V1_2)
+  })
+
+  it('la v1.2 DECLARA el cambio de la manifestación y el del MiPyme', () => {
+    // La mitad de esta versión es una regla cuyo CÓDIGO no cambió: la del
+    // MiPyme fuera de Bogotá/Cundinamarca ya estaba escrita en v1.1, pero el
+    // radar no barría ninguna región donde pudiera cumplirse. Lo que cambió
+    // es que ahora produce veredictos. Si el registro no lo dijera, la
+    // diferencia entre un documento v1.1 y uno v1.2 sería inexplicable.
+    expect(MOTIVO_V1_2.toLowerCase()).toContain('mipyme')
+    expect(MOTIVO_V1_2).toContain('Antioquia')
+    expect(DEFINICION_V1_2).toContain('manifestación de interés')
+    // Y el límite epistémico, escrito donde vive: lo que la fuente dice es
+    // la FASE; que la puerta cerró es una inferencia.
+    expect(LIMITACIONES_V1_2).toContain('INFERENCIA')
+  })
+
+  it('los textos de Karen no usan vocabulario de sistema ni versiones', () => {
     // Las reglas del inventario de lenguaje, aplicadas donde más se leen.
-    for (const t of [RESUMEN_V1_1, ANTES_DE_DESCARTAR_V1_1]) {
+    for (const t of [
+      RESUMEN_V1_1, ANTES_DE_DESCARTAR_V1_1,
+      RESUMEN_V1_2, ANTES_DE_DESCARTAR_V1_2,
+    ]) {
       expect(t).not.toMatch(/v1\.\d|criterio|discriminante|hip\u00f3tesis|numerador|denominador|l\u00e9xico/i)
     }
   })

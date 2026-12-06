@@ -453,9 +453,9 @@ describe('plan de escritura', () => {
     expect(plan.refrescar[0].cambios).toEqual(['estado_fuente'])
   })
 
-  // ── Fuera de familia: refresca, no nace (4-dic-2026) ──────────────────
+  // ── Los filtros deciden el NACIMIENTO, no la VIDA (v1.2, 4-dic-2026) ───
 
-  it('un fuera de familia con documento SÍ se refresca', () => {
+  it('un descartado con documento SÍ se refresca', () => {
     const rep = reporte()
     const [r] = rep.registros.filter(x => !bajoElPiso(x.doc.presupuesto_oficial))
     // El documento existe y la fuente trae otro presupuesto.
@@ -465,32 +465,32 @@ describe('plan de escritura', () => {
     const plan = planearEscritura([], existentes, [r])
     expect(plan.refrescar.map(x => x.doc_id)).toEqual([r.meta.doc_id])
     expect(plan.refrescar[0].cambios).toEqual(['presupuesto_oficial'])
-    expect(plan.refresco_sin_familia).toEqual({
-      refrescados: 1, sin_cambio: 0, no_creados: 0,
-    })
+    expect(plan.refresco_fuera_de_filtro.refrescados).toBe(1)
+    expect(plan.refresco_fuera_de_filtro.sin_cambio).toBe(0)
+    expect(plan.refresco_fuera_de_filtro.no_creados).toBe(0)
     // Y lo que importa de verdad: NO nació nada.
     expect(plan.crear).toEqual([])
   })
 
-  it('un fuera de familia SIN documento no se crea, pero queda contado', () => {
+  it('un descartado SIN documento no se crea, pero queda contado', () => {
     const rep = reporte()
     const [r] = rep.registros.filter(x => !bajoElPiso(x.doc.presupuesto_oficial))
     const plan = planearEscritura([], new Map(), [r])
     expect(plan.crear).toEqual([])
     expect(plan.refrescar).toEqual([])
-    expect(plan.refresco_sin_familia.no_creados).toBe(1)
-    // El filtro de familia sigue siendo de nacimiento: ampliar eso es otra
-    // decisión, y mientras no se tome, el número está para tomarla.
-    expect(plan.refresco_sin_familia.refrescados).toBe(0)
+    expect(plan.refresco_fuera_de_filtro.no_creados).toBe(1)
+    // El filtro sigue siendo de NACIMIENTO: ampliarlo es otra decisión, y
+    // mientras no se tome, el número está para tomarla.
+    expect(plan.refresco_fuera_de_filtro.refrescados).toBe(0)
   })
 
-  it('si existe y viene idéntico, el fuera de familia no escribe', () => {
+  it('si existe y viene idéntico, el descartado no escribe', () => {
     const rep = reporte()
     const [r] = rep.registros.filter(x => !bajoElPiso(x.doc.presupuesto_oficial))
     const plan = planearEscritura([], new Map([[r.meta.doc_id, r.doc]]), [r])
     expect(plan.refrescar).toEqual([])
     expect(plan.sin_cambio).toBe(1)
-    expect(plan.refresco_sin_familia.sin_cambio).toBe(1)
+    expect(plan.refresco_fuera_de_filtro.sin_cambio).toBe(1)
   })
 
   it('EL MISMO doc_id en las dos listas lo resuelve la que calificó', () => {
@@ -505,9 +505,9 @@ describe('plan de escritura', () => {
     const plan = planearEscritura([r], existentes, [fuera])
     expect(plan.refrescar).toHaveLength(1)
     expect(plan.refrescar[0].patch.objeto).toBeUndefined()
-    expect(plan.refresco_sin_familia).toEqual({
-      refrescados: 0, sin_cambio: 0, no_creados: 0,
-    })
+    expect(plan.refresco_fuera_de_filtro.refrescados).toBe(0)
+    expect(plan.refresco_fuera_de_filtro.sin_cambio).toBe(0)
+    expect(plan.refresco_fuera_de_filtro.no_creados).toBe(0)
   })
 
   it('el piso de $20M sigue mandando sobre la lista que SÍ puede nacer', () => {
@@ -518,7 +518,7 @@ describe('plan de escritura', () => {
     expect(bajo.length).toBeGreaterThan(0)
     const plan = planearEscritura([], new Map(), bajo)
     expect(plan.crear).toEqual([])
-    expect(plan.refresco_sin_familia.no_creados).toBe(bajo.length)
+    expect(plan.refresco_fuera_de_filtro.no_creados).toBe(bajo.length)
     expect(plan.excluidos_por_piso.procesos).toBe(0)
   })
 

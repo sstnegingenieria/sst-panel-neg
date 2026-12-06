@@ -135,6 +135,11 @@ import type {
 } from '../../types/sigp/licitacion'
 import { calcularSemaforo, esTerritorioNeg } from './semaforo'
 import type { EntradaSemaforo } from './semaforo'
+// El nombre de la fase vive en `bandejaLicitaciones.ts`, con su docblock de
+// por qué las dos condiciones son necesarias. Se IMPORTA en vez de repetir el
+// literal: una copia suelta de este string es la misma trampa de deriva que
+// `DEPARTAMENTOS_INGESTA` tenía (dos listas que nada obligaba a coincidir).
+import { FASE_MANIFESTACION } from './bandejaLicitaciones'
 import {
   coincideVocabulario, TERMINOS_NEG, NEGATIVOS_NEG, VOCABULARIO_NEG_VERSION,
 } from '../../types/sigp/vocabularioNeg'
@@ -1242,6 +1247,12 @@ export interface RegistroIngesta {
 export function entradaSemaforoSecop(d: {
   modalidad: ModalidadLicitacion
   entidad: { departamento: string }
+  /**
+   * v1.2: la fase CORRIENTE del proceso tal como la trae el dataset. El
+   * motor del semáforo necesita saber si la manifestación de interés está
+   * abierta, y esto es lo único del origen que lo dice.
+   */
+  fase: string | null
 }): EntradaSemaforo {
   return {
     modalidad: d.modalidad,
@@ -1249,6 +1260,21 @@ export function entradaSemaforoSecop(d: {
     limitacion_mipyme: false,
     departamento: d.entidad.departamento,
     requiere_lectura: false,
+    // ── v1.2 · EL ÚNICO AMARILLO QUE EL RADAR SÍ PUEDE LEVANTAR ───────
+    //
+    // La condición es ESTRECHA a propósito: la fase corriente ES la
+    // manifestación, o sea la puerta está ABIERTA ahora. Un proceso que ya
+    // pasó a presentación de oferta no levanta este amarillo —aunque
+    // tampoco tenga la fecha— porque su situación es otra y tiene su propia
+    // sección: «llegaron tarde» (ver `clasificarManifestacion`). Pedir la
+    // fecha de un proceso que nadie pudo alcanzar es trabajo inútil con
+    // forma de obligación.
+    //
+    // Y la segunda mitad de la condición se cumple siempre acá: el radar
+    // escribe `cronograma.manifestacion: null` sin excepción, porque esa
+    // fecha no está en datos abiertos. Queda dicho para que, si algún día el
+    // dataset la trajera, este lugar se revise en vez de mentir.
+    manifestacion_sin_confirmar: d.fase === FASE_MANIFESTACION,
   }
 }
 
@@ -1385,10 +1411,14 @@ export function mapearProceso(
     ciudad: textoONull(f, CAMPO_SECOP['entidad.ciudad']) ?? '',
   }
 
-  const sem = calcularSemaforo(entradaSemaforoSecop({ modalidad: mod.modalidad, entidad }))
-
+  // La fase se lee ANTES del semáforo: desde la v1.2 el motor la necesita
+  // para el amarillo de manifestación sin confirmar.
   const fase = textoONull(f, CAMPO_SECOP.fase)
   const ref = separarFasesDeReferencia(texto(f, CAMPO_SECOP.numero_proceso), fase)
+
+  const sem = calcularSemaforo(entradaSemaforoSecop({
+    modalidad: mod.modalidad, entidad, fase,
+  }))
 
   const doc: LicitacionDetectada = {
     consecutivo: '',
@@ -1588,9 +1618,29 @@ export interface ReporteIngestaSecop {
   /** SOLO los persistibles: veredicto `si` o `probable` (trampa 13). */
   registros: RegistroIngesta[]
   /**
-   * Los que NO nacen, pero que SÍ deben refrescar un documento que ya exista:
-   * los descartados cuyo único problema es que el código UNSPSC de esa fase
-   * quedó fuera de la familia (señal `codigo_fuera_de_familia`).
+   * Los que NO nacen, pero que SÍ deben refrescar un documento que ya exista.
+   *
+   * ── LOS FILTROS DECIDEN EL NACIMIENTO, NO LA VIDA (decisión del 4-dic) ──
+   * Desde la v1.2 entran acá TODOS los descartados, sea cual sea la señal:
+   * `codigo_fuera_de_familia`, `sin_codigo_ni_texto`, `texto_vetado` y
+   * `fuera_de_territorio`. El principio es uno y se aplica entero: un
+   * documento que YA EXISTE se sigue actualizando aunque la fila de hoy no
+   * pase el filtro de entrada. Nunca crea — eso sería ampliar el filtro de
+   * nacimiento, que es otra decisión y no es esta.
+   *
+   * El piso de presupuesto ya se comportaba así desde el PR #303, y por eso
+   * no aparece en esta lista: `planearEscritura` lo evalúa SOLO en la rama de
+   * creación, así que un proceso bajo el piso que ya tiene documento siempre
+   * se refrescó. Esta lista le da la misma forma a las otras cuatro señales.
+   *
+   * ── POR QUÉ ERA UN DEFECTO Y NO UNA OMISIÓN MENOR ───────────────────────
+   * La familia UNSPSC es propiedad de la FILA, no del proceso: el mismo
+   * proceso declara un código distinto en cada fase, y al pasar de
+   * «Pré-Calificación» a «Presentación de oferta» puede salirse de la
+   * familia. Esa fila se descartaba acá y el documento que ya existía en
+   * Firestore DEJABA DE REFRESCARSE — se quedaba con la fecha de cierre y el
+   * estado de la fase vieja. Se midieron 50 así. Lo mismo vale para las otras
+   * señales: el texto del objeto y hasta el departamento cambian entre fases.
    *
    * ── POR QUÉ EXISTE ESTA SEGUNDA LISTA (4-dic-2026) ──────────────────────
    * La familia UNSPSC es propiedad de la FILA, no del proceso: el mismo
@@ -1725,13 +1775,12 @@ export function ingerirSecop(
     if (c.negativo_ignorado !== null) descartes.negativos_ignorados++
     if (sePersiste(c.veredicto)) { registros.push(r); continue }
     descartes.total++
-    if (c.senal === 'codigo_fuera_de_familia') {
-      descartes.codigo_fuera_de_familia++
-      // Se descarta para NACER y se guarda para REFRESCAR. El conteo de
-      // descartes no cambia: sigue siendo un descarte, y la cifra histórica
-      // de la corrida tiene que seguir significando lo mismo.
-      registros_solo_refresco.push(r)
-    }
+    // Se descarta para NACER y se guarda para REFRESCAR, cualquiera sea la
+    // señal (v1.2: los filtros deciden el nacimiento, no la vida). El conteo
+    // de descartes NO cambia: sigue siendo un descarte, y la cifra histórica
+    // de la corrida tiene que seguir significando lo mismo.
+    registros_solo_refresco.push(r)
+    if (c.senal === 'codigo_fuera_de_familia') descartes.codigo_fuera_de_familia++
     if (c.senal === 'sin_codigo_ni_texto') descartes.sin_codigo_ni_texto++
     if (c.senal === 'texto_vetado') descartes.texto_vetado++
     if (c.senal === 'fuera_de_territorio') {

@@ -13,6 +13,7 @@ const base = (extra?: Partial<EntradaSemaforo>): EntradaSemaforo => ({
   limitacion_mipyme: false,
   departamento: 'Distrito Capital de Bogotá',
   requiere_lectura: false,
+  manifestacion_sin_confirmar: false,
   ...extra,
 })
 
@@ -25,8 +26,12 @@ describe('calcularSemaforo — verde', () => {
   })
 
   it('sella la versión del criterio en cada cálculo', () => {
-    expect(calcularSemaforo(base()).version).toBe('v1.1')
-    expect(calcularSemaforo(base({ modalidad: 'otra' })).version).toBe('v1.1')
+    // v1.2 desde el 4-dic-2026. El literal va escrito a mano a propósito: si
+    // alguien mueve `SEMAFORO_VERSION`, esta prueba cae y lo obliga a decir
+    // qué cambió de criterio (invariante 5). Comparar contra la constante
+    // haría que el test se moviera solo, que es justo lo que no debe pasar.
+    expect(calcularSemaforo(base()).version).toBe('v1.2')
+    expect(calcularSemaforo(base({ modalidad: 'otra' })).version).toBe('v1.2')
   })
 })
 
@@ -188,18 +193,29 @@ describe('esZonaPrincipal — NEG está domiciliada en Bogotá', () => {
     expect(esZonaPrincipal('  Cundinamarca  ')).toBe(true)
   })
 
-  it('AMPLIAR EL RADAR NO APAGÓ EL AMARILLO DE MIPYME — v1.1 intacta', () => {
+  it('AMPLIAR EL RADAR NO APAGÓ EL AMARILLO DE MIPYME (aprobado en v1.2)', () => {
     // La razón de que `ZONA_PRINCIPAL` exista. Con la condición cableada a
     // `esTerritorioNeg`, este caso habría salido VERDE al entrar Boyacá al
     // radar: una limitación territorial en Tunja deja a NEG afuera, no a
     // favor. Si alguien vuelve a cablearlo a `esTerritorioNeg`, cae acá.
+    //
+    // En el PR #310 esto se conservó para NO cambiar criterio por efecto
+    // colateral, cuando todavía no existía ni un documento de Boyacá. El
+    // 4-dic-2026 se decidió que el amarillo SÍ debe levantarse allá, y eso es
+    // parte de lo que declara la v1.2.
     const r = calcularSemaforo({
       modalidad: 'minima_cuantia', tiene_sorteo: false,
       limitacion_mipyme: true, departamento: 'Boyacá', requiere_lectura: false,
+      manifestacion_sin_confirmar: false,
     })
     expect(r.semaforo).toBe('amarillo')
     expect(r.motivos).toContain('LIMITACION_MIPYME')
-    expect(r.version).toBe('v1.1')
+    // La versión SÍ subió, y es lo correcto: en el #310 este amarillo no
+    // cambiaba ningún resultado porque no existía un solo documento de
+    // Boyacá; ahora el radar los trae, así que el mismo código produce un
+    // veredicto donde antes no producía ninguno. Eso es criterio nuevo y se
+    // declara (invariante 5).
+    expect(r.version).toBe('v1.2')
   })
 })
 

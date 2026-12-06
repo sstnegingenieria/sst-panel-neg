@@ -782,17 +782,47 @@ describe('agregado de la corrida', () => {
     for (const r of rep.registros_solo_refresco) expect(ids.has(r.meta.doc_id)).toBe(false)
   })
 
-  it('un descarte que NO es de familia no entra a la lista de refresco', () => {
-    // La lista es solo para el caso medido: código UNSPSC fuera de la
-    // familia. Territorio, veto de texto y «sin código ni texto» son otras
-    // preguntas y ninguna se midió, así que no se cuelan.
+  it('v1.2: CUALQUIER descarte entra a la lista de refresco, no solo el de familia', () => {
+    // CAMBIO DE PREMISA (4-dic-2026, aprobado). Hasta la v1.1 la lista era
+    // solo para el caso medido —código UNSPSC fuera de la familia— porque
+    // territorio, veto de texto y «sin código ni texto» no se habían medido.
+    //
+    // La premisa era la equivocada, no la medición: **los filtros deciden el
+    // NACIMIENTO, no la vida.** Un documento que ya existe en la colección lo
+    // está trabajando alguien, y dejar de refrescarlo porque hoy falla un
+    // filtro de nacimiento lo congela con los datos del día en que entró —el
+    // cierre, la fase, el estado de la fuente— sin que nadie se entere. El
+    // piso de $20M ya se comportaba así desde #303; esto extiende la misma
+    // regla a las demás señales.
+    //
+    // Lo que NO cambia, y es la mitad del punto: el descarte sigue contado
+    // como descarte, y refrescar NUNCA crea. Quien no tenga documento no
+    // aparece: eso lo garantiza el paso 4 de `functions-radar/src/index.ts`,
+    // que solo refresca lo que encuentra en el índice de identidad.
     const fuera: FilaSecop = {
       ...una('minima_limpia'),
       departamento_entidad: 'Amazonas',
     }
     const rep = ingerirSecop([fuera], hash)
-    expect(rep.descartes.fuera_de_territorio).toBe(1)
-    expect(rep.registros_solo_refresco).toHaveLength(0)
+    expect(rep.descartes.fuera_de_territorio).toBe(1)   // la cifra no se movió
+    expect(rep.registros).toHaveLength(0)               // no nace
+    expect(rep.registros_solo_refresco).toHaveLength(1) // pero se refresca si existe
+  })
+
+  it('las dos listas son DISJUNTAS: nada nace y se refresca a la vez', () => {
+    // Es la invariante que hace que la cifra del resumen de corrida se pueda
+    // leer: `refrescados` y `creados` nunca cuentan el mismo proceso.
+    const rep = ingerirSecop([
+      una('minima_limpia'),
+      { ...una('minima_limpia'), id_del_proceso: 'CO1.REQ.VETO1', departamento_entidad: 'Amazonas' },
+      { ...una('minima_limpia'), id_del_proceso: 'CO1.REQ.VETO2', codigo_principal_de_categoria: 'V1.81112200' },
+    ], hash)
+    const nacen = new Set(rep.registros.map(r => r.meta.doc_id))
+    expect(nacen.size).toBeGreaterThan(0)
+    expect(rep.registros_solo_refresco).toHaveLength(2)
+    for (const r of rep.registros_solo_refresco) {
+      expect(nacen.has(r.meta.doc_id)).toBe(false)
+    }
   })
 
   it('la muestra del contador territorial también está acotada', () => {

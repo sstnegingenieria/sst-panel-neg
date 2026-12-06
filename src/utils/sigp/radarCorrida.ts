@@ -36,7 +36,10 @@ import {
   type LicitacionDetectada, type ReporteIngestaSecop, type ResumenCorridaRadar,
 } from './secopMapeo'
 import { fmtMoney } from './formato'
-import type { CronogramaLicitacion, Licitacion } from '../../types/sigp/licitacion'
+import { SENAL_LABEL } from '../../types/sigp/licitacion'
+import type {
+  CronogramaLicitacion, Licitacion, SenalClasificacion,
+} from '../../types/sigp/licitacion'
 import type { VentanaIngesta } from './secopConsulta'
 
 // ── 1. Guarda de volumen ─────────────────────────────────────────────────────
@@ -591,22 +594,45 @@ export interface PlanEscritura {
   /** Los que no nacen por el piso de presupuesto. */
   excluidos_por_piso: ExclusionPorPiso
   /** Lo que el refresco de los fuera de familia movió en esta corrida. */
-  refresco_sin_familia: RefrescoSinFamilia
+  refresco_fuera_de_filtro: RefrescoFueraDeFiltro
 }
 
 /**
- * Qué hizo, en UNA corrida, la lista de los que no nacen por familia pero sí
- * refrescan (4-dic-2026).
+ * Qué hizo, en UNA corrida, la lista de los que NO NACEN pero SÍ REFRESCAN.
  *
- * `no_creados` es la cifra que importa mirar: son procesos cuyo código salió
- * de la familia y que NO tienen documento. No se crean —eso sería ampliar el
- * filtro de nacimiento, que no es esto— y quedan contados para que la
- * decisión de ampliarlo o no se tome con un número.
+ * v1.2 (4-dic-2026): los filtros deciden el nacimiento, no la vida. Antes esta
+ * lista traía solo los `codigo_fuera_de_familia`; ahora trae todas las señales
+ * de descarte, y `por_senal` dice cuántos refrescó cada una.
+ *
+ * `no_creados` es la cifra que importa mirar: procesos que NO pasan el filtro
+ * de entrada y que NO tienen documento. No se crean —eso sería ampliar el
+ * filtro de nacimiento, que es otra decisión— y quedan contados para que
+ * ampliarlo o no se decida con un número.
+ *
+ * ⚠ `por_senal` cuenta REFRESCOS EFECTIVOS, no candidatos. La inmensa mayoría
+ * de los descartados no tiene documento y cae en `no_creados`: medido el
+ * 5-dic-2026, una corrida ve 6.278 filas y 5.146 portafolios distintos, y la
+ * colección entera ronda los 730 documentos. Si algún día `por_senal` se
+ * pareciera a los descartes totales, algo estaría creando lo que no debe.
  */
-export interface RefrescoSinFamilia {
+export interface RefrescoFueraDeFiltro {
   refrescados: number
   sin_cambio: number
   no_creados: number
+  /** Refrescos efectivos por señal de descarte. */
+  por_senal: Record<SenalClasificacion, number>
+}
+
+/**
+ * Contadores por señal en cero. Las CLAVES se derivan de `SENAL_LABEL`, que es
+ * un `Record` sobre el vocabulario completo, en vez de listarlas a mano: una
+ * señal nueva aparece acá sola y no hay forma de que esta función se quede
+ * corta en silencio.
+ */
+export function senalesEnCero(): Record<SenalClasificacion, number> {
+  const out = {} as Record<SenalClasificacion, number>
+  for (const k of Object.keys(SENAL_LABEL) as SenalClasificacion[]) out[k] = 0
+  return out
 }
 
 /**
@@ -812,12 +838,17 @@ export function lotesDePortafolios(
 export function planearEscritura(
   registros: readonly { doc: LicitacionDetectada; meta: { doc_id: string } }[],
   existentes: ReadonlyMap<string, Readonly<Partial<LicitacionDetectada>>>,
-  soloRefresco: readonly { doc: LicitacionDetectada; meta: { doc_id: string } }[] = [],
+  soloRefresco: readonly {
+    doc: LicitacionDetectada
+    meta: { doc_id: string; clasificacion?: { senal: SenalClasificacion } }
+  }[] = [],
 ): PlanEscritura {
   const plan: PlanEscritura = {
     crear: [], refrescar: [], sin_cambio: 0, cambios_materiales: [],
     excluidos_por_piso: { piso_cop: PISO_PRESUPUESTO_COP, procesos: 0, valor_total: 0 },
-    refresco_sin_familia: { refrescados: 0, sin_cambio: 0, no_creados: 0 },
+    refresco_fuera_de_filtro: {
+      refrescados: 0, sin_cambio: 0, no_creados: 0, por_senal: senalesEnCero(),
+    },
   }
   const resueltos = new Set<string>()
   for (const r of registros) {
@@ -847,17 +878,19 @@ export function planearEscritura(
     if (resueltos.has(doc_id)) continue
     resueltos.add(doc_id)
     const actual = existentes.get(doc_id)
-    if (!actual) { plan.refresco_sin_familia.no_creados++; continue }
+    if (!actual) { plan.refresco_fuera_de_filtro.no_creados++; continue }
     const p = patchRadarSobreExistente(actual, r.doc)
     if (p.cambios_materiales.length > 0) {
       plan.cambios_materiales.push({ doc_id, campos: p.cambios_materiales })
     }
     if (hayQueEscribir(p)) {
       plan.refrescar.push({ doc_id, patch: p.patch, cambios: p.cambios })
-      plan.refresco_sin_familia.refrescados++
+      plan.refresco_fuera_de_filtro.refrescados++
+      const senal = r.meta.clasificacion?.senal
+      if (senal) plan.refresco_fuera_de_filtro.por_senal[senal]++
     } else {
       plan.sin_cambio++
-      plan.refresco_sin_familia.sin_cambio++
+      plan.refresco_fuera_de_filtro.sin_cambio++
     }
   }
   return plan
@@ -884,7 +917,7 @@ export interface RegistroCorridaRadar extends ResumenCorridaRadar {
    * las corridas anteriores al 4-dic-2026, y un registro viejo no se reescribe
    * para inventarle un cero que nadie midió.
    */
-  refresco_sin_familia?: RefrescoSinFamilia
+  refresco_fuera_de_filtro?: RefrescoFueraDeFiltro
 }
 
 /**
@@ -898,11 +931,11 @@ export function construirRegistroCorrida(
   escritura: ResultadoEscritura | null,
   marca_nueva: string | null,
   excluidos_por_piso: ExclusionPorPiso,
-  refresco_sin_familia?: RefrescoSinFamilia,
+  refresco_fuera_de_filtro?: RefrescoFueraDeFiltro,
 ): RegistroCorridaRadar {
   return {
     ...resumen, volumen, escritura, marca_nueva, excluidos_por_piso,
-    ...(refresco_sin_familia ? { refresco_sin_familia } : {}),
+    ...(refresco_fuera_de_filtro ? { refresco_fuera_de_filtro } : {}),
   }
 }
 
@@ -941,10 +974,17 @@ export function resumenLegible(r: RegistroCorridaRadar): string {
     partes.push(`bajo el piso de ${fmtMoney(piso.piso_cop)}: `
       + `${piso.procesos} (${fmtMoney(piso.valor_total)})`)
   }
-  const rsf = r.refresco_sin_familia
-  if (rsf && (rsf.refrescados > 0 || rsf.no_creados > 0)) {
-    partes.push(`fuera de familia: refrescados ${rsf.refrescados}`
-      + ` · sin documento, no creados ${rsf.no_creados}`)
+  const rff = r.refresco_fuera_de_filtro
+  if (rff && (rff.refrescados > 0 || rff.no_creados > 0)) {
+    // Las señales se nombran una por una SOLO si refrescaron algo: una línea
+    // con siete ceros no dice nada y tapa lo que sí pasó.
+    const detalle = (Object.keys(rff.por_senal) as SenalClasificacion[])
+      .filter(k => rff.por_senal[k] > 0)
+      .map(k => `${k} ${rff.por_senal[k]}`)
+      .join(', ')
+    partes.push(`fuera de filtro: refrescados ${rff.refrescados}`
+      + (detalle ? ` (${detalle})` : '')
+      + ` · sin documento, no creados ${rff.no_creados}`)
   }
   if (r.descartes.con_texto_coincidente > 0) {
     partes.push(`descartados por código con texto de NEG: ${r.descartes.con_texto_coincidente}`)

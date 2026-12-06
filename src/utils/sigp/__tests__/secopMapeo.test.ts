@@ -290,7 +290,7 @@ describe('departamento_entidad = "No Definido"', () => {
     const { doc } = mapearUna(f)
     expect(doc.entidad.departamento).toBe('')
     expect(doc.entidad.ciudad).toBe('')
-    expect(entradaSemaforoSecop(doc).departamento).toBe('')
+    expect(entradaSemaforoSecop({ ...doc, fase: null }).departamento).toBe('')
   })
 
   it('el ganador con nit centinela conserva el nombre y pierde el nit', () => {
@@ -546,11 +546,31 @@ describe('semáforo en la ingesta — consecuencia honesta', () => {
   })
 
   it('las tres señales que el dataset no tiene entran en false, no inventadas', () => {
-    const e = entradaSemaforoSecop({ modalidad: 'minima_cuantia', entidad: { departamento: 'Cundinamarca' } })
+    const e = entradaSemaforoSecop({
+      modalidad: 'minima_cuantia', entidad: { departamento: 'Cundinamarca' }, fase: null,
+    })
     expect(e.tiene_sorteo).toBe(false)
     expect(e.limitacion_mipyme).toBe(false)
     expect(e.requiere_lectura).toBe(false)
     expect(e.departamento).toBe('Cundinamarca')
+  })
+
+  it('v1.2: la FASE sí la trae el dataset, y es el único amarillo que el radar levanta', () => {
+    // La condición es estrecha: la fase CORRIENTE es la manifestación. Un
+    // proceso que ya pasó a oferta no levanta este amarillo —tiene su propia
+    // sección— y una mínima cuantía nunca tuvo puerta.
+    const conPuerta = entradaSemaforoSecop({
+      modalidad: 'menor_cuantia', entidad: { departamento: 'Cundinamarca' },
+      fase: 'Manifestación de interés (Menor Cuantía)',
+    })
+    expect(conPuerta.manifestacion_sin_confirmar).toBe(true)
+
+    for (const fase of [null, 'Presentación de oferta', 'Pré-Calificación']) {
+      const e = entradaSemaforoSecop({
+        modalidad: 'menor_cuantia', entidad: { departamento: 'Cundinamarca' }, fase,
+      })
+      expect(e.manifestacion_sin_confirmar, String(fase)).toBe(false)
+    }
   })
 
   it('v1.1: EL AMARILLO AHORA SÍ NACE DE LA INGESTA, y solo por la modalidad', () => {

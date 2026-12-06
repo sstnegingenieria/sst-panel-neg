@@ -567,3 +567,137 @@ describe('configuracion/semaforo_versiones — segregación de funciones', () =>
     await assertSucceeds(getDoc(doc(db('sofia'), 'configuracion/horario')))
   }, TIMEOUT)
 })
+
+// ───────── v1.2 · la cola de revisión de gerencia (regla PREPARADA) ────────
+//
+// Esta batería prueba una regla que TODAVÍA NO ESTÁ DESPLEGADA: se despliega
+// en el turno de reglas de la sesión con el propietario, junto con las de SST.
+// Hasta entonces las dos condiciones viven solo en el patch builder, o sea en
+// el cliente. Correr esto acá es lo que hace que el despliegue no sea un acto
+// de fe: el archivo que el emulador carga es el mismo que se va a desplegar.
+
+describe('licitaciones/{id} — revisión de gerencia (v1.2)', () => {
+  /** Siembra una justificación SIN cerrar, que es como nace la cola. */
+  const justificada = async (por = 'karen') => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), LIC), licValida('karen', {
+        revision_gerencia: {
+          justificacion: 'Entró el viernes a las 6 p.m.',
+          por, en: null, revisada_por: null, revisada_en: null,
+        },
+      }))
+    })
+  }
+
+  const cierre = (uid: string) => ({
+    revision_gerencia: {
+      justificacion: 'Entró el viernes a las 6 p.m.',
+      por: 'karen', en: null, revisada_por: uid, revisada_en: null,
+    },
+    actualizado_por: uid,
+  })
+
+  it('37. JUSTIFICAR lo puede cualquiera del módulo: es quien sabe qué pasó', async () => {
+    await assertSucceeds(updateDoc(doc(db('karen'), LIC), {
+      revision_gerencia: {
+        justificacion: 'Se detectó el día del cierre.',
+        por: 'karen', en: null, revisada_por: null, revisada_en: null,
+      },
+      actualizado_por: 'karen',
+    }))
+  }, TIMEOUT)
+
+  it('38. gerencia_general SÍ cierra, con justificación previa en el documento', async () => {
+    await justificada()
+    await assertSucceeds(updateDoc(doc(db('giovanny'), LIC), cierre('giovanny')))
+  }, TIMEOUT)
+
+  it('39. CLAVE: operacion_comercial NO cierra, y es el actor que casi puede', async () => {
+    // Karen tiene acceso pleno a la licitación y es quien la trabaja. Esa es
+    // exactamente la razón por la que no puede dar por revisada su propia
+    // omisión: si pudiera, la cola se vaciaría sola y no mediría nada.
+    await justificada()
+    await assertFails(updateDoc(doc(db('karen'), LIC), cierre('karen')))
+  }, TIMEOUT)
+
+  it('40. RECHAZO: cerrar SIN justificación previa — justificar y cerrar son dos actos', async () => {
+    // El documento sembrado por `beforeEach` no tiene `revision_gerencia`, así
+    // que este write intentaría justificar y cerrar de un tirón: una sola
+    // persona en un solo clic, que es lo que la cola viene a impedir.
+    await assertFails(updateDoc(doc(db('giovanny'), LIC), cierre('giovanny')))
+  }, TIMEOUT)
+
+  it('41. RECHAZO: cerrar en nombre de OTRO, incluso siendo gerencia', async () => {
+    await justificada()
+    await assertFails(updateDoc(doc(db('giovanny'), LIC), {
+      revision_gerencia: {
+        justificacion: 'Entró el viernes a las 6 p.m.',
+        por: 'karen', en: null, revisada_por: 'root', revisada_en: null,
+      },
+      actualizado_por: 'giovanny',
+    }))
+  }, TIMEOUT)
+
+  it('42. RECHAZO: `revisada_por` ya puesta es inmutable — ni admin la pisa', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), LIC), licValida('karen', {
+        revision_gerencia: {
+          justificacion: 'Entró el viernes a las 6 p.m.',
+          por: 'karen', en: null, revisada_por: 'giovanny', revisada_en: null,
+        },
+      }))
+    })
+    await assertFails(updateDoc(doc(db('root'), LIC), cierre('root')))
+  }, TIMEOUT)
+
+  it('43. REGRESIÓN: con la cola cerrada, el resto del documento sigue editable', async () => {
+    // La invariante nueva no puede volver inmutable una licitación revisada.
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), LIC), licValida('karen', {
+        revision_gerencia: {
+          justificacion: 'Entró el viernes a las 6 p.m.',
+          por: 'karen', en: null, revisada_por: 'giovanny', revisada_en: null,
+        },
+      }))
+    })
+    await assertSucceeds(updateDoc(doc(db('karen'), LIC), {
+      estado: 'en_evaluacion', activa: true, motivo_descarte: null,
+      actualizado_por: 'karen',
+    }))
+  }, TIMEOUT)
+})
+
+describe('licitaciones/{id} — procedencia de la fecha de manifestación (v1.2)', () => {
+  const registro = (por: string) => ({
+    cronograma: {
+      publicacion: null, manifestacion: null, sorteo: null,
+      cierre: null, adjudicacion: null,
+    },
+    manifestacion_registro: { por, en: null, fuente: 'portal' },
+    actualizado_por: 'karen',
+  })
+
+  it('44. quien la registra queda escrito con su propio uid → permitido', async () => {
+    await assertSucceeds(updateDoc(doc(db('karen'), LIC), registro('karen')))
+  }, TIMEOUT)
+
+  it('45. RECHAZO: firmar el registro con el uid de otro', async () => {
+    // El campo existe para distinguir una fecha que una persona leyó del
+    // portal de cualquier otra cosa — el radar no la trae nunca. Si se pudiera
+    // firmar con el uid de otro no distinguiría nada.
+    await assertFails(updateDoc(doc(db('karen'), LIC), registro('giovanny')))
+  }, TIMEOUT)
+
+  it('46. un update que NO toca el registro no lo tiene que reenviar', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), LIC), licValida('karen', {
+        manifestacion_registro: { por: 'giovanny', en: null, fuente: 'portal' },
+      }))
+    })
+    // Karen avanza el estado; el registro lo puso otro y se queda igual.
+    await assertSucceeds(updateDoc(doc(db('karen'), LIC), {
+      estado: 'en_evaluacion', activa: true, motivo_descarte: null,
+      actualizado_por: 'karen',
+    }))
+  }, TIMEOUT)
+})
