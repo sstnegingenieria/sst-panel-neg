@@ -1,6 +1,7 @@
 ﻿<#
 .SYNOPSIS
-  UNICO camino para desplegar firestore.rules a produccion (neg-sst-app).
+  UNICO camino para desplegar firestore.rules — y, con -Storage, storage.rules —
+  a produccion (neg-sst-app).
 
 .DESCRIPTION
   Existe por el incidente del 26-oct-2026: un deploy desde una rama con base
@@ -25,6 +26,20 @@
        la COMMITEA Y EMPUJA el mismo script — el registro de quien desplego
        que no depende de la memoria de nadie.
   -Simulacro hace 1 a 4 y se detiene (solo lectura).
+  -Comparar  solo compara el archivo local con prod y reporta SIN CAMBIOS /
+             HAY DIFERENCIAS (solo lectura, sin las compuertas de git ni de
+             sesion: sirve desde cualquier rama o worktree, p. ej. en un PR).
+
+  -Storage (cerrada la brecha del 25-nov-2026): el MISMO camino, con las MISMAS
+  garantias, para storage.rules. Lo unico que cambia es el blanco:
+                  firestore (defecto)        -Storage
+    archivo       firestore.rules            storage.rules
+    release       cloud.firestore            firebase.storage/neg-sst-app.firebasestorage.app
+    deploy        --only firestore:rules     --only storage
+    bitacora      docs/bitacora-deploys.md   docs/bitacora-deploys-storage.md
+  (el nombre del release de Storage se verifico listando los releases de la
+  API de reglas el 07-dic-2026.) Una bitacora sin commitear de CUALQUIERA de
+  los dos blancos aborta el arranque de ambos.
 
   Regla del paso 3: prod debe ser una VERSION ANTERIOR de main (el ruleset
   vigente coincide con firestore.rules en algun commit del historial de HEAD).
@@ -37,12 +52,33 @@
 .PARAMETER ProdDesde
   SOLO PRUEBAS, y SOLO con -Simulacro: usa este archivo como si fuera el
   ruleset vigente de prod (en vez de bajarlo). Con esto se reproduce, por
-  ejemplo, el incidente del 26-oct sin tocar produccion.
+  ejemplo, el incidente del 26-oct sin tocar produccion. Tambien se admite
+  con -Comparar.
+
+.PARAMETER Storage
+  El blanco es storage.rules (release firebase.storage/<bucket>) en vez de
+  firestore.rules. Mismas garantias, misma mecanica.
+
+.PARAMETER Comparar
+  Modo de SOLO COMPARACION: baja prod, lo compara (normalizado CRLF/LF) con
+  el archivo local y termina. Exit 0 = SIN CAMBIOS; exit 4 = HAY DIFERENCIAS
+  (muestra si prod va atras o adelante, y el diff). No exige main ni sesion
+  de Firebase, no despliega ni escribe nada en el repo.
+
+.PARAMETER LlaveLectura
+  SOLO con -Comparar: ruta a la llave de LECTURA (service account de solo
+  lectura del modelo de tres llaves) para leer prod sin sesion de
+  firebase-tools. El JWT se mintea en memoria; ni la llave ni el token se
+  imprimen. Jamas se admite en un deploy (los deploys salen de la sesion de
+  una persona).
 #>
 [CmdletBinding()]
 param(
   [switch]$Simulacro,
-  [string]$ProdDesde
+  [string]$ProdDesde,
+  [switch]$Storage,
+  [switch]$Comparar,
+  [string]$LlaveLectura
 )
 
 Set-StrictMode -Version Latest
@@ -77,13 +113,46 @@ function Git-Salida([string[]]$argumentos) {
   return $r
 }
 
-if ($ProdDesde -and -not $Simulacro) { Abortar '-ProdDesde solo se admite junto con -Simulacro (es una semilla de pruebas).' }
+if ($ProdDesde -and -not ($Simulacro -or $Comparar)) { Abortar '-ProdDesde solo se admite junto con -Simulacro o -Comparar (es una semilla de pruebas).' }
+if ($Simulacro -and $Comparar) { Abortar '-Simulacro y -Comparar son excluyentes.' }
+if ($LlaveLectura -and -not $Comparar) { Abortar '-LlaveLectura solo se admite junto con -Comparar: los deploys (y su simulacro) leen prod con la sesion de la persona.' }
+if ($LlaveLectura -and -not (Test-Path $LlaveLectura)) { Abortar "-LlaveLectura: no existe el archivo indicado." }
+
+# ── Blanco del despliegue: lo UNICO que distingue Firestore de Storage ───────
+# Releases verificados listando la API de reglas con la llave de lectura
+# (07-dic-2026): cloud.firestore y firebase.storage/neg-sst-app.firebasestorage.app.
+if ($Storage) {
+  $Archivo     = 'storage.rules'
+  $Release     = 'firebase.storage/neg-sst-app.firebasestorage.app'
+  $DeployOnly  = 'storage'
+  $BitacoraRel = 'docs/bitacora-deploys-storage.md'
+} else {
+  $Archivo     = 'firestore.rules'
+  $Release     = 'cloud.firestore'
+  $DeployOnly  = 'firestore:rules'
+  $BitacoraRel = 'docs/bitacora-deploys.md'
+}
+# Todas las bitacoras: una sin commitear de CUALQUIER blanco bloquea el arranque.
+$BitacorasTodas = @('docs/bitacora-deploys.md', 'docs/bitacora-deploys-storage.md')
 
 Write-Host '=== deploy-reglas.ps1 ===' -ForegroundColor White
+Write-Host "Blanco: $Archivo  (release $Release)" -ForegroundColor White
 if ($Simulacro) { Write-Host 'MODO SIMULACRO: solo lectura, no se despliega.' -ForegroundColor Yellow }
+if ($Comparar) { Write-Host 'MODO COMPARAR: solo lectura, solo compara local vs prod. No se despliega.' -ForegroundColor Yellow }
 Write-Host "Repo: $RepoRoot"
 
 # ═══ 1. Estado de git + identidad del desplegador ═══════════════════════════
+if ($Comparar) {
+  # Comparar no despliega: no exige main ni sesion. Solo informa desde donde
+  # se compara, para que la evidencia diga QUE archivo local se uso.
+  Paso '1/8' 'Comparar: origen del archivo local (informativo, sin compuertas)'
+  $rama = (Git-Salida @('branch', '--show-current') | Out-String).Trim()
+  $head = (Git-Salida @('rev-parse', 'HEAD') | Out-String).Trim()
+  $commitCorto = $head.Substring(0, 7)
+  $suciosArchivo = Git-Salida @('status', '--porcelain', '--', $Archivo)
+  Write-Host ("Rama: {0}  HEAD: {1}  {2} {3}" -f $(if ($rama) { $rama } else { '(detached)' }), $commitCorto, $Archivo,
+    $(if ($suciosArchivo) { 'CON cambios sin commit (se compara el working tree)' } else { 'sin cambios sin commit' }))
+} else {
 Paso '1/8' 'Rama, cambios sin commit, HEAD == origin/main y sesion de Firebase'
 
 # Modelo de tres llaves (09-nov-2026): los DESPLIEGUES salen SIEMPRE de la
@@ -115,14 +184,16 @@ if ($rama -ne 'main') { Abortar "la rama actual es '$rama'; solo se despliega de
 # tiene lineas sin commitear (o el archivo quedo sin rastrear), el paso 7 de
 # ese deploy no termino — se resuelve ANTES de volver a desplegar. SIN -uno:
 # un archivo nuevo sin commitear tambien cuenta.
-$bitacoraSucia = Git-Salida @('status', '--porcelain', '--', 'docs/bitacora-deploys.md')
-if ($bitacoraSucia) {
-  Abortar ("docs/bitacora-deploys.md tiene cambios SIN COMMITEAR de un deploy anterior.`n" +
-    "El registro de quien desplego que no depende de la memoria de nadie: commitea y empuja esa linea`n" +
-    "(git add docs/bitacora-deploys.md && git commit && git push) y vuelve a correr.")
+foreach ($bit in $BitacorasTodas) {
+  $bitacoraSucia = Git-Salida @('status', '--porcelain', '--', $bit)
+  if ($bitacoraSucia) {
+    Abortar ("$bit tiene cambios SIN COMMITEAR de un deploy anterior.`n" +
+      "El registro de quien desplego que no depende de la memoria de nadie: commitea y empuja esa linea`n" +
+      "(git add $bit && git commit && git push) y vuelve a correr.")
+  }
 }
 
-# Solo archivos RASTREADOS (un archivo sin rastrear no cambia firestore.rules).
+# Solo archivos RASTREADOS (un archivo sin rastrear no cambia las reglas).
 $sucios = Git-Salida @('status', '--porcelain', '--untracked-files=no')
 if ($sucios) { Abortar ("hay cambios sin commit:`n" + ($sucios -join "`n")) }
 
@@ -136,9 +207,10 @@ if ($head -ne $remoto) {
 }
 $commitCorto = $head.Substring(0, 7)
 Write-Host "OK: rama main, arbol limpio, HEAD == origin/main ($commitCorto)." -ForegroundColor Green
+}
 
-$archivoLocal = Join-Path $RepoRoot 'firestore.rules'
-if (-not (Test-Path $archivoLocal)) { Abortar 'no existe firestore.rules en la raiz del repo.' }
+$archivoLocal = Join-Path $RepoRoot $Archivo
+if (-not (Test-Path $archivoLocal)) { Abortar "no existe $Archivo en la raiz del repo." }
 $localNorm = Leer-Normalizado $archivoLocal
 $hashLocal = Hash-Texto $localNorm
 
@@ -154,11 +226,14 @@ $lector = Join-Path $tmp 'leer-ruleset.js'
 # `npx firebase login` hecho. (El client_id/secret de abajo son los PUBLICOS
 # del CLI de firebase-tools, embebidos en su codigo abierto — no son un
 # secreto; la credencial real es el refresh_token de la sesion local.)
+# Excepcion UNICA: -Comparar -LlaveLectura <ruta> lee con la llave de LECTURA
+# (service account de solo lectura): JWT RS256 minteado en memoria, scope
+# firebase.readonly. Ni la llave ni el token se imprimen ni se escriben.
 @'
-const fs = require('fs'), os = require('os'), path = require('path')
-const [, , salida] = process.argv
+const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto')
+const [, , salida, release, archivo, llave] = process.argv
 const P = 'projects/neg-sst-app'
-;(async () => {
+async function tokenDeSesion() {
   const cfgPath = path.join(os.homedir(), '.config', 'configstore', 'firebase-tools.json')
   let rt
   try { rt = JSON.parse(fs.readFileSync(cfgPath, 'utf8')).tokens.refresh_token } catch (e) { rt = null }
@@ -170,24 +245,48 @@ const P = 'projects/neg-sst-app'
       client_secret: 'j9iVZfS8kkCEFUPaAeJV0sAi' }),
   })).json()
   if (!tok.access_token) throw new Error('la sesion de firebase-tools no refresca — corre: npx firebase login')
-  const h = { Authorization: 'Bearer ' + tok.access_token }
-  const rel = await (await fetch('https://firebaserules.googleapis.com/v1/' + P + '/releases/cloud.firestore', { headers: h })).json()
-  if (!rel.rulesetName) throw new Error('sin release cloud.firestore: ' + JSON.stringify(rel).slice(0, 300))
+  return tok.access_token
+}
+async function tokenDeLlaveLectura(ruta) {
+  const k = JSON.parse(fs.readFileSync(ruta, 'utf8'))
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url')
+  const ahora = Math.floor(Date.now() / 1000)
+  const sinFirma = b64({ alg: 'RS256', typ: 'JWT' }) + '.' + b64({ iss: k.client_email,
+    scope: 'https://www.googleapis.com/auth/firebase.readonly',
+    aud: 'https://oauth2.googleapis.com/token', iat: ahora, exp: ahora + 600 })
+  const jwt = sinFirma + '.' + crypto.createSign('RSA-SHA256').update(sinFirma).sign(k.private_key).toString('base64url')
+  const tok = await (await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: jwt }),
+  })).json()
+  if (!tok.access_token) throw new Error('la llave de lectura no obtuvo token (' + (tok.error || 'sin detalle') + ')')
+  return tok.access_token
+}
+;(async () => {
+  const access = llave ? await tokenDeLlaveLectura(llave) : await tokenDeSesion()
+  const h = { Authorization: 'Bearer ' + access }
+  const rel = await (await fetch('https://firebaserules.googleapis.com/v1/' + P + '/releases/' + release, { headers: h })).json()
+  if (!rel.rulesetName) throw new Error('sin release ' + release + ': ' + JSON.stringify(rel).slice(0, 300))
   const rs = await (await fetch('https://firebaserules.googleapis.com/v1/' + rel.rulesetName, { headers: h })).json()
-  const f = ((rs.source || {}).files || []).find(x => x.name === 'firestore.rules')
-  if (!f) throw new Error('el ruleset vigente no trae firestore.rules')
+  const f = ((rs.source || {}).files || []).find(x => x.name === archivo)
+  if (!f) throw new Error('el ruleset vigente no trae ' + archivo + ' (trae: ' + ((rs.source || {}).files || []).map(x => x.name).join(', ') + ')')
   fs.writeFileSync(salida, f.content, 'utf8')
   console.log(JSON.stringify({ id: rel.rulesetName.split('/').pop(), liberado: rel.updateTime, creado: rs.createTime }))
 })().catch(e => { console.error('ERROR: ' + e.message); process.exit(1) })
 '@ | Set-Content -Path $lector -Encoding UTF8
 
 function Bajar-Prod([string]$destino) {
-  $json = & node $lector $destino
-  if ($LASTEXITCODE -ne 0) { Abortar 'no pude leer el ruleset vigente de prod con tu sesion de firebase-tools (¿npx firebase login?).' }
+  $argsLector = @($lector, $destino, $Release, $Archivo)
+  if ($LlaveLectura) { $argsLector += (Resolve-Path $LlaveLectura).Path }
+  $json = & node @argsLector
+  if ($LASTEXITCODE -ne 0) {
+    if ($LlaveLectura) { Abortar 'no pude leer el ruleset vigente de prod con la llave de lectura indicada.' }
+    Abortar 'no pude leer el ruleset vigente de prod con tu sesion de firebase-tools (¿npx firebase login?).'
+  }
   return ($json | Out-String | ConvertFrom-Json)
 }
 
-Paso '2/8' 'Ruleset vigente de prod (cloud.firestore)'
+Paso '2/8' "Ruleset vigente de prod ($Release)"
 $archivoProd = Join-Path $tmp 'prod.rules'
 if ($ProdDesde) {
   if (-not (Test-Path $ProdDesde)) { Abortar "-ProdDesde: no existe $ProdDesde" }
@@ -206,22 +305,26 @@ Write-Host ("sha256 local (normalizado): {0}  [{1:N0} bytes]" -f $hashLocal.Subs
 # ═══ 3. ¿Prod va adelante? ══════════════════════════════════════════════════
 Paso '3/8' 'Comparacion: prod debe ser una version ANTERIOR de main'
 if ($hashProd -eq $hashLocal) {
-  Write-Host 'Prod ya es byte-identico (normalizado) al firestore.rules local. No hay nada que desplegar.' -ForegroundColor Green
+  if ($Comparar) {
+    Write-Host ("SIN CAMBIOS: prod ({0}) es byte-identico (normalizado CRLF/LF) al {1} local (sha256 {2})." -f $prodAntes.id, $Archivo, $hashLocal.Substring(0, 16)) -ForegroundColor Green
+  } else {
+    Write-Host "Prod ya es byte-identico (normalizado) al $Archivo local. No hay nada que desplegar." -ForegroundColor Green
+  }
   Remove-Item $tmp -Recurse -Force
   exit 0
 }
 
 # ¿Algun commit del historial de HEAD tuvo exactamente el archivo que esta vivo?
 $coincide = $null
-foreach ($c in (Git-Salida @('rev-list', 'HEAD', '--', 'firestore.rules'))) {
-  $contenido = & git show "${c}:firestore.rules"
+foreach ($c in (Git-Salida @('rev-list', 'HEAD', '--', $Archivo))) {
+  $contenido = & git show "${c}:$Archivo"
   if ($LASTEXITCODE -ne 0) { continue }
   if ((Hash-Texto (Normalizar (($contenido -join "`n") + "`n"))) -eq $hashProd) { $coincide = $c; break }
 }
 if (-not $coincide) {
   # Variante: el archivo termina sin salto final
-  foreach ($c in (Git-Salida @('rev-list', 'HEAD', '--', 'firestore.rules'))) {
-    $contenido = & git show "${c}:firestore.rules"
+  foreach ($c in (Git-Salida @('rev-list', 'HEAD', '--', $Archivo))) {
+    $contenido = & git show "${c}:$Archivo"
     if ($LASTEXITCODE -ne 0) { continue }
     if ((Hash-Texto (Normalizar ($contenido -join "`n"))) -eq $hashProd) { $coincide = $c; break }
   }
@@ -252,16 +355,21 @@ if (-not $coincide) {
   [System.IO.File]::WriteAllText($ln, $localNorm, (New-Object System.Text.UTF8Encoding($false)))
   & git --no-pager diff --no-index --no-color --stat -- $pn $ln
   Remove-Item $tmp -Recurse -Force
+  if ($Comparar) {
+    Write-Host ''
+    Write-Host "HAY DIFERENCIAS: prod NO es ninguna version de $Archivo en el historial de HEAD (prod va adelante / divergente)." -ForegroundColor Red
+    exit 4
+  }
   Abortar 'prod no es una version anterior de main. Resuelve primero que bloques son de quien (reunificar en main) y vuelve a correr.'
 }
 $infoCommit = (Git-Salida @('log', '-1', '--format=%h %cI %s', $coincide) | Out-String).Trim()
-Write-Host "OK: el ruleset vigente es el firestore.rules de main en el commit: $infoCommit" -ForegroundColor Green
+Write-Host "OK: el ruleset vigente es el $Archivo de main en el commit: $infoCommit" -ForegroundColor Green
 Write-Host '(prod esta ATRAS de main; desplegar solo agrega lo que main ya tiene)' -ForegroundColor Green
 
 # ¿QUE va a salir? Los commits de reglas mergeados y sin desplegar. Si hay mas
 # de uno, probablemente otro frente mergeo y no desplego: este deploy se lleva
 # SUS bloques tambien — el operador tiene que reconocer cada linea o cancelar.
-$pendientes = @(Git-Salida @('log', '--format=%h %cI %an %s', "$coincide..HEAD", '--', 'firestore.rules'))
+$pendientes = @(Git-Salida @('log', '--format=%h %cI %an %s', "$coincide..HEAD", '--', $Archivo))
 Write-Host ''
 Write-Host ("Commits de reglas mergeados y SIN desplegar (van TODOS en este deploy): {0}" -f $pendientes.Count) -ForegroundColor Yellow
 $pendientes | ForEach-Object { Write-Host "  $_" }
@@ -284,6 +392,13 @@ foreach ($linea in $diff) {
   else { Write-Host $linea }
 }
 
+if ($Comparar) {
+  Write-Host ''
+  Write-Host "HAY DIFERENCIAS: prod va ATRAS del $Archivo local (es la version del commit $($coincide.Substring(0,7))). No se desplego nada." -ForegroundColor Yellow
+  Remove-Item $tmp -Recurse -Force
+  exit 4
+}
+
 if ($Simulacro) {
   Write-Host ''
   Write-Host 'SIMULACRO TERMINADO (pasos 1 a 4). No se desplego nada.' -ForegroundColor Yellow
@@ -302,7 +417,7 @@ if ($prDeploy -notmatch '^[#0-9,\s]+$') { Remove-Item $tmp -Recurse -Force; Abor
 $prDeploy = (($prDeploy -split '[,\s]+' | Where-Object { $_ } | ForEach-Object { '#' + ($_ -replace '^#', '') }) -join ' ')
 
 Write-Host ''
-Write-Host "Se va a REEMPLAZAR el ruleset vigente ($($prodAntes.id)) por el de main $commitCorto ($prDeploy) en el proyecto $Proyecto." -ForegroundColor Yellow
+Write-Host "Se va a REEMPLAZAR el ruleset vigente de $Archivo ($($prodAntes.id)) por el de main $commitCorto ($prDeploy) en el proyecto $Proyecto." -ForegroundColor Yellow
 $resp = Read-Host 'Escribe DESPLEGAR para continuar (cualquier otra cosa cancela)'
 if ($resp -cne 'DESPLEGAR') { Remove-Item $tmp -Recurse -Force; Abortar 'cancelado por el usuario.' }
 
@@ -316,10 +431,10 @@ if ((Hash-Texto (Leer-Normalizado $archivoProd2)) -ne $hashProd) {
 }
 
 # ═══ 5. Deploy ══════════════════════════════════════════════════════════════
-Paso '5/8' "firebase deploy --only firestore:rules --project $Proyecto"
+Paso '5/8' "firebase deploy --only $DeployOnly --project $Proyecto"
 # (GOOGLE_APPLICATION_CREDENTIALS ya se rechazo en el paso 1 — el deploy sale
 # de la sesion de la persona verificada alla: $quien)
-& npx firebase deploy --only firestore:rules --project $Proyecto
+& npx firebase deploy --only $DeployOnly --project $Proyecto
 if ($LASTEXITCODE -ne 0) { Remove-Item $tmp -Recurse -Force; Abortar "firebase deploy fallo (codigo $LASTEXITCODE). Revisa el estado de prod con -Simulacro." }
 
 # ═══ 6. Post-verificacion ═══════════════════════════════════════════════════
@@ -338,11 +453,11 @@ if ($verificado) {
 }
 
 # ═══ 7. Bitacora ════════════════════════════════════════════════════════════
-Paso '7/8' 'Bitacora docs/bitacora-deploys.md'
-$bitacora = Join-Path $RepoRoot 'docs\bitacora-deploys.md'
+Paso '7/8' "Bitacora $BitacoraRel"
+$bitacora = Join-Path $RepoRoot ($BitacoraRel -replace '/', '\')
 if (-not (Test-Path $bitacora)) {
   New-Item -ItemType Directory -Force -Path (Split-Path $bitacora) | Out-Null
-  $enc = "# Bitacora de despliegues de firestore.rules`n`nUna linea por deploy, escrita por scripts/deploy-reglas.ps1.`n`n| Fecha (UTC) | Commit | PR(s) | Ruleset nuevo | Ruleset anterior | Quien | Post-verificacion |`n|---|---|---|---|---|---|---|`n"
+  $enc = "# Bitacora de despliegues de $Archivo`n`nUna linea por deploy, escrita por scripts/deploy-reglas.ps1.`n`n| Fecha (UTC) | Commit | PR(s) | Ruleset nuevo | Ruleset anterior | Quien | Post-verificacion |`n|---|---|---|---|---|---|---|`n"
   [System.IO.File]::WriteAllText($bitacora, $enc, (New-Object System.Text.UTF8Encoding($false)))
 }
 # $quien viene del paso 1: la sesion de Firebase que EJECUTO el deploy (la
@@ -358,8 +473,8 @@ Write-Host $fila
 # un control cuyo cumplimiento depende de la memoria de una persona no es un
 # control. Si esto falla, el proximo arranque ABORTA (chequeo del paso 1)
 # hasta que la linea quede commiteada y main == origin/main.
-$msgCommit = "docs: bitacora deploy de reglas $($prodDespues.id) ($prDeploy)"
-& git add -- docs/bitacora-deploys.md
+$msgCommit = "docs: bitacora deploy de $Archivo $($prodDespues.id) ($prDeploy)"
+& git add -- $BitacoraRel
 $okBitacora = ($LASTEXITCODE -eq 0)
 if ($okBitacora) { & git commit --quiet -m $msgCommit; $okBitacora = ($LASTEXITCODE -eq 0) }
 if ($okBitacora) { & git push --quiet origin main; $okBitacora = ($LASTEXITCODE -eq 0) }
@@ -368,7 +483,7 @@ if ($okBitacora) {
 } else {
   Write-Host '*** LA BITACORA NO QUEDO COMMITEADA/EMPUJADA (fallo git add, commit o push). ***' -ForegroundColor Red
   Write-Host '    El deploy SI se hizo. Empuja la linea a mano:' -ForegroundColor Red
-  Write-Host '      git add docs/bitacora-deploys.md && git commit && git push' -ForegroundColor Red
+  Write-Host "      git add $BitacoraRel && git commit && git push" -ForegroundColor Red
   Write-Host '    El proximo deploy ABORTARA en el arranque hasta resolverlo.' -ForegroundColor Red
 }
 

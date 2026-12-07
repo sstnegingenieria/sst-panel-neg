@@ -181,19 +181,40 @@ describe('regresión — proveedores/{proveedorId}/{tipoDoc}/{fileName}', () => 
     await assertSucceeds(getBytes(ref(karen(), path)))
   }, TIMEOUT)
 
-  it('RUT: autenticado SIN claims (el técnico de la app) no lee ni escribe', async () => {
-    const path = 'proveedores/900123456/rut/uuid-0005.pdf'
-    await sembrar(path)
-    await assertFails(getBytes(ref(storageDe(UID_A), path)))
-    await assertFails(uploadString(ref(storageDe(UID_A), path), 'pdf', 'raw', META_PDF))
-  }, TIMEOUT)
+  // ── Matriz de DENEGACIÓN a no-internos (cierre de la brecha de despliegue
+  // de storage.rules, dic-2026): las dos rutas sensibles de proveedores —
+  // RUT (esInterno()) y certificación bancaria (esGerenciaAdminPorClaim(),
+  // la más cerrada) — × los actores que NO son internos × lectura/escritura.
+  // La escritura usa un PDF VÁLIDO (<10MB, application/pdf): si se negara
+  // por tipo/tamaño no probaría el gate de identidad.
+  describe('denegación a no-internos en RUT y certificación bancaria', () => {
+    const actores: Array<[nombre: string, storage: () => ReturnType<typeof storageAnon>]> = [
+      ['anónimo', () => storageAnon()],
+      // Lo que deriva sincronizarClaims para rol 'tecnico' (o sin rol): {} — sin claims.
+      ['técnico de la app (autenticado sin claims)', () => storageDe('tecnico_app')],
+      ['residente de obra (perfil residente_obra)', () => storageResidente('cesar')],
+      // Claim de rol "de gerencia" SIN perfil interno: el rol solo no abre nada.
+      ['claim rol=gerencia_administrativa sin perfil interno', () =>
+        env.authenticatedContext('rol_suelto', { rol: 'gerencia_administrativa' }).storage()],
+    ]
+    const rutas: Array<[nombre: string, path: string]> = [
+      ['RUT', 'proveedores/900123456/rut/uuid-3001.pdf'],
+      ['certificación bancaria', 'proveedores/900123456/certificacion_bancaria/uuid-3002.pdf'],
+    ]
 
-  it('RUT: residente de obra (con claims, perfil no interno) no lee ni escribe', async () => {
-    const path = 'proveedores/900123456/rut/uuid-0006.pdf'
-    await sembrar(path)
-    await assertFails(getBytes(ref(storageResidente('cesar'), path)))
-    await assertFails(uploadString(ref(storageResidente('cesar'), path), 'pdf', 'raw', META_PDF))
-  }, TIMEOUT)
+    for (const [ruta, path] of rutas) {
+      for (const [actor, storage] of actores) {
+        it(`${ruta}: ${actor} NO lee`, async () => {
+          await sembrar(path)
+          await assertFails(getBytes(ref(storage(), path)))
+        }, TIMEOUT)
+
+        it(`${ruta}: ${actor} NO escribe`, async () => {
+          await assertFails(uploadString(ref(storage(), path), 'pdf', 'raw', META_PDF))
+        }, TIMEOUT)
+      }
+    }
+  })
 
   it('certificacion_bancaria: sigue restringida — otro interno no lee ni escribe; gerencia_administrativa sí', async () => {
     const path = 'proveedores/900123456/certificacion_bancaria/uuid-0007.pdf'
@@ -229,15 +250,6 @@ describe('regresión — proveedores/{proveedorId}/{tipoDoc}/{fileName}', () => 
       uploadString(
         ref(marcela(), 'proveedores/900123456/rut/uuid-0008.zip'),
         'zip', 'raw', { contentType: 'application/zip' },
-      ),
-    )
-  }, TIMEOUT)
-
-  it('escritura anónima → denegada', async () => {
-    await assertFails(
-      uploadString(
-        ref(storageAnon(), 'proveedores/900123456/rut/uuid-0004.pdf'),
-        'pdf', 'raw', META_PDF,
       ),
     )
   }, TIMEOUT)

@@ -185,18 +185,25 @@ describe('la obligación de cierre, día por día', () => {
   })
 
   it('viernes 4: el FESTIVO corre el umbral un día antes que el conteo lunes–viernes', async () => {
-    // Lo que mueve el umbral es el FESTIVO del 8 (Inmaculada): sin él, del 4
-    // al 10 habría 4 días hábiles y el aviso NO saldría; con él hay 3 y sale.
-    // Un día de diferencia — y es el día en que todavía se puede hacer algo.
+    // Lo que mueve el umbral es el FESTIVO del 8 (Inmaculada): el conteo
+    // plano lunes–viernes ve 4 días del 4 al 10 y el aviso NO saldría; el
+    // criterio de licitación, que resta el festivo, ve 3 y avisa. La
+    // diferencia es exactamente un día — y es el día en que todavía se puede
+    // hacer algo.
     //
-    // CORREGIDO el 7-dic-2026: esta prueba afirmaba que `diasHabilesEntre`
-    // veía 4 porque contaba lunes–viernes a secas. Eso dejó de ser cierto el
-    // 4-dic, cuando `diasHabilesEntre` pasó a consumir el calendario
-    // colombiano (la «deuda pagada» del encabezado de `calendarioColombia`):
-    // desde entonces resta el festivo y devuelve 3, así que la afirmación
-    // venía fallando en `main` — el contraste que describía ya no existía.
-    // Lo que SÍ sigue siendo el criterio es que el festivo esté contado, y
-    // eso es lo que se fija ahora.
+    // LAS DOS AFIRMACIONES SE CONSERVAN A PROPÓSITO (resolución del merge de
+    // #316 contra `main`, 7-dic-2026). La premisa original —que
+    // `diasHabilesEntre` ERA el conteo plano y devolvía 4— se venció el
+    // 4-dic, cuando esa función pasó a consumir el calendario colombiano (la
+    // «deuda pagada» del encabezado de `calendarioColombia`). Dos ramas
+    // arreglaron el mismo rojo por caminos distintos: #318 cuenta el plano a
+    // mano y #316 afirma que el festivo está en el calendario. No se eligió
+    // una: juntas prueban las dos mitades del criterio —la aritmética (4 vs
+    // 3) y que el sistema reconoce el 8 de diciembre como festivo—, y
+    // quedarse con una sola dejaría la otra mitad sin fijar.
+    const lunesAViernes = ['2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10']
+      .filter((d) => { const w = new Date(`${d}T12:00:00Z`).getUTCDay(); return w >= 1 && w <= 5 }).length
+    expect(lunesAViernes).toBe(4)
     expect(festivosEntre('2026-12-04', '2026-12-10')).toContain('2026-12-08')
     expect(diasHabilesEntre('2026-12-04', '2026-12-10')).toBe(3)
     expect((await avisosDe('catam'))[0].dias_habiles_utiles).toBe(3)

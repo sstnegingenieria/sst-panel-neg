@@ -139,8 +139,9 @@ firebase deploy --only functions:default --dry-run
 # codebases (radar SECOP de Licitaciones), un `firebase deploy` pelado
 # desplegaría TODO, incluido el codebase ajeno.
 firebase deploy --only functions:default
-# Las reglas de Firestore van SOLO por scripts/deploy-reglas.ps1 (nunca
-# directo); el panel web lo despliega Vercel al mergear a main.
+# Las reglas van SOLO por scripts/deploy-reglas.ps1 (nunca directo):
+# Firestore sin switch, Storage con -Storage. El panel web lo despliega
+# Vercel al mergear a main.
 ```
 
 Este comando:
