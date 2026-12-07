@@ -488,6 +488,276 @@ I, no de un catálogo versionado).
 
 ---
 
+## 9. Telecom / familia 43
+
+*Medido el 7-dic-2026 sobre `p6dx-8zbt`, con el mismo criterio y la misma
+ventana que el resto del documento (365 días, 4 modalidades del radar, léxico
+v1.1). A diferencia de §1–§8, **esta medición trae todo el país** y separa el
+territorio NEG en el cliente con `esTerritorioNeg()` (Bogotá, Cundinamarca,
+Boyacá, Antioquia). Se controló: el conteo de territorio del servidor y el del
+cliente coinciden (1.761 filas en la ventana). Cada cosecha se compara con
+`count(*)` y la prueba falla si la cosecha queda truncada.*
+
+*Unidad de conteo: el **id del proceso** (`CO1.REQ.…`), igual que el radar. Un
+mismo proceso de la entidad aparece con un id por fase; donde importa se da
+también el conteo de referencias distintas (entidad + número).*
+
+### 9.0 Lo primero: lo que el radar ve, y lo que NO ve
+
+**El radar decide la familia solo por el código principal**
+(`codigo_principal_de_categoria`). Los códigos secundarios
+(`categorias_adicionales`) están marcados en `secopMapeo.ts` como «la familia se
+decide por la principal» y **no se miran**. Esto cambia la lectura del caso que
+motivó la medición.
+
+**Verificación de `FONDIGER-SA-MC-003-2026` contra el dato.** El proceso existe
+como **dos ids**, y el radar descarta los dos:
+
+| id | publicado | código principal | secundarios | señal del radar |
+|---|---|---|---|---|
+| `CO1.REQ.11216558` | 23-oct-2026 | `43222600` | (ninguno) | `codigo_fuera_de_familia` → **no** |
+| `CO1.REQ.11452254` | 1-dic-2026 | `72141100` | `43221700`, `43222600`, `43222900`, `72103300` | `codigo_fuera_de_familia` → **no** |
+
+* Bogotá, selección abreviada de menor cuantía (entra a la ingesta),
+  $472.816.570 en los dos.
+* **La instrucción 12 dice que este proceso «hoy sí se captura, por `72103300`».
+  Contra el dato, eso es falso para el radar:** `72103300` es un código
+  *secundario* y el radar no lo mira. El principal es `72141100` (familia
+  `7214`, fuera de `FAMILIAS_RUP_NEG`).
+* El principal **cambió entre las dos fases** (`43222600` → `72141100`).
+* Lo que no se pudo medir: si el **feed de SECOP II** lo trae por tener
+  `72103300` entre los adicionales. Eso depende de cómo empareja el portal
+  (ver §0, la duda abierta) y no está en datos abiertos. La afirmación puede ser
+  verdadera para el feed y falsa para el radar. **Son dos cosas distintas.**
+
+### 9.1 Los cinco puntos de la instrucción
+
+**Definiciones.** «Telecom 43» = algún código `4322xx` (clase de equipo de red y
+telefonía), como principal o secundario. «Léxico de telecom» = en nombre o
+descripción normalizados (sin tildes): **fuerte** = `TORRE(S)`,
+`TELECOMUNICACION(ES)`, `ANTENA(S)`, `LINEA(S) DE VIDA`; **débil** = `RED(ES)`,
+`MONITOREO` (ambiguos: red de datos de TI, monitoreo de vehículos). Se
+reportan separados para no inflar la señal. Este léxico lo define la medición;
+**no es** el léxico de NEG.
+
+**(1) Procesos 4322xx con léxico de telecom — ventana de 365 días, todo el país.**
+
+| | fuerte o débil | solo fuerte |
+|---|---|---|
+| procesos con algún código `4322xx` | 385 | 385 |
+| …con ese léxico | 64 (16,6 %) | 26 (6,8 %) |
+| **(a)** además con código 72/81 (en cualquier posición) | 4 de 64 | 1 de 26 |
+| (a1) el radar **hoy lo persiste** | 0 de 4 | 0 de 1 |
+| (a2) el radar **hoy lo descarta** (72/81 solo en secundarios) | 4 de 4 | 1 de 1 |
+| **(b)** solo familia 43, sin 72/81 en ningún código | 60 de 64 | 25 de 26 |
+
+Términos en los 385: `ANTENA` 13 · `TORRE` 8 · `TELECOMUNICACION` 7 ·
+`LINEA DE VIDA` 2 · `RED` 18 · `MONITOREO` 24 (un proceso puede llevar varios).
+
+* **Hallazgo:** «(a) ya capturado» **no existe en la práctica**: 0 de 4. Lo que
+  la instrucción llamaba (a) es en realidad otra forma de escape, la que le
+  pasó a FONDIGER (72/81 solo en secundarios). Se separó como (a2).
+* Los cuatro de (a): FONDIGER, un monitoreo satelital de vehículos
+  (`CO1.REQ.11364601`, UAESP, $6,5 M) y dos fuera de territorio.
+* **Histórico completo** (sin límite de fecha, 2.775 procesos con `4322xx`):
+  395 con léxico (fuerte o débil), 170 solo fuerte. (a1) = 0 de 4;
+  (b) = 391 de 395.
+
+**(2) De los (b): territorio NEG y sobre el piso de $20M — el escape accionable.**
+
+| ventana, 365 días | fuerte o débil | solo fuerte |
+|---|---|---|
+| (b) | 60 | 25 |
+| (b) en territorio NEG | 37 (61,7 %) | 16 (64,0 %) |
+| …sobre el piso (≥ $20 M) | **30** | **15** |
+| …bajo el piso / sin valor | 7 / 0 | 1 / 0 |
+| …≥ $20 M y ≤ $600 M (ventana del perfil de SECOP) | 27 | 12 |
+| …> $600 M | 3 | 3 |
+| referencias distintas (entidad + número) de las sobre el piso | 24 | 11 |
+
+* **No da cero.** Hay escape real: **15 ids (11 referencias) con léxico fuerte**,
+  o 30 ids (24 referencias) si se cuenta el léxico débil.
+* Sumando (a2) en territorio y sobre el piso (1 id: FONDIGER): **16 ids con
+  léxico fuerte, 31 con débil**.
+* El conteo con léxico débil trae ruido visible: monitoreo de vehículos,
+  switches de TI, cableado estructurado de una alcaldía. El conteo fuerte es el
+  que se parece a «torres».
+* Los 15 con léxico fuerte, en territorio y ≥ $20 M, son: **torres** — la
+  adquisición e instalación de torres de comunicaciones (`0200-ARC-CBNL06-2026`,
+  Bogotá, $853 M, tres ids) y una torre autosoportada de 60 m (Bogotá,
+  $595,6 M); **mantenimiento de mástiles y antenas** (Bogotá, $600 M, dos ids);
+  **FONDIGER** (primera fase); y **suministro de antenas** (Starlink del
+  ejército, municipios de Antioquia, policía). Es mezcla de obra de torre y
+  compra de equipo; esto último es lo que NEG probablemente no hace.
+* **Histórico:** 223 ids (b) en territorio y ≥ $20 M con léxico fuerte o débil;
+  98 solo con fuerte.
+* Fuera de territorio (≥ $20 M, léxico fuerte o débil): 20 ids en la ventana,
+  sobre todo Caldas, Meta y Valle. No son escape «de NEG» hoy, y son la base de
+  la pregunta de qué departamentos abrir.
+
+**(3) ¿El léxico v1.1 pesca telecom? — Respuesta: NO. Sí hay fuga.**
+
+Hay dos razones, y cada una basta por sí sola.
+
+1. **El léxico v1.1 no contiene ningún término de telecom.** Los 43 términos son
+   de obra civil y mantenimiento (`ADECUACIONES`, `CUBIERTA`, `INFRAESTRUCTURA`,
+   `MANTENIMIENTO…`). No están `TORRE`, `TELECOMUNICACION`, `ANTENA`,
+   `LINEA DE VIDA` ni `MONITOREO`. (Se buscó con límites de palabra; sin ellos,
+   `ACTIVIDADES` contiene `VIDA` y da un falso positivo.)
+2. **Aunque los tuviera, el código manda y el texto no rescata.** En
+   `clasificarProceso` el texto solo decide cuando el proceso **no tiene código**.
+   Con código fuera de familia el veredicto es `no`, y el texto solo deja una
+   marca (`descartado_con_texto_coincidente`). De los 385 procesos con `4322xx`
+   en la ventana, **ninguno** llega sin código principal (0), así que el texto
+   nunca habla. Señal de los 385: `codigo_fuera_de_familia` 245 ·
+   `fuera_de_territorio` 136 · `codigo_en_familia` 4.
+   Ese «hay texto» se cumple en 74 de los 385 (19,2 %), por términos genéricos
+   (`INFRAESTRUCTURA` 16, `ADECUACION` 3…), y **aun así no entran**.
+
+Conclusión: **agregar términos de telecom al léxico no cierra este hueco.** Lo
+cerraría tocar el criterio de familia (§9.2) o leer los códigos secundarios
+(§9.3). Eso es decisión de negocio y exige cambiar `secopMapeo.ts`.
+
+Aparte, la búsqueda por **texto** (sin mirar el código) con el mismo léxico
+fuerte, en la ventana, 4 modalidades, todo el país, da 398 procesos; 185 en
+territorio, de los cuales el radar persiste 71 (38,4 %), todos por tener
+principal 72/81 (señal `codigo_en_familia`). **114 en territorio no entran; 104
+de ellos ≥ $20 M.** Esa lista es ruidosa (`TORRE` también es «torre de control»
+de aeropuerto, «torre de andamio», «torre 1 de un hospital», «servidor tipo
+torre»), pero contiene trabajo de torres clasificado **fuera de 43**
+(p. ej. «implementación de torre autosoportada de 35 m» con principal `73181900`
+y `24101700`; «mantenimiento de las estructuras metálicas de la TWR»,
+`24101700`). **La fuga de telecom no es solo de la familia 43.**
+
+**(4) Subcódigos de la familia 43 — señal contra ruido.**
+
+Ventana, 365 días, territorio NEG, decidiendo por el **código principal** (que
+es como decide el radar):
+
+| si se abriera… | procesos | ≥ $20 M | con léxico fuerte (≥ $20 M) |
+|---|---|---|---|
+| **toda la familia 43** | 1.663 | 1.205 | 28 (27) |
+| clase `4322` entera | 209 | 183 | 16 |
+| solo `43221700` | 22 | 19 | 5 |
+| solo `43222600` | 27 | 22 | 1 |
+| solo `43222903` | 4 | 4 | 4 |
+| solo `43222900` (el de la instrucción) | **0** | 0 | 0 |
+
+* **Abrir la familia 43 entera mete 1.205 procesos ≥ $20 M al año al radar para
+  rescatar 27 con léxico de torres: 2,2 % de señal, 97,8 % de ruido.** Para
+  dimensionar: la 09 contó 6.212 persistidos con código en la ventana
+  (cifra de §0, **no recalculada aquí**).
+* El ruido es IT puro: la clase con más procesos con algún código 43 es
+  `432115` Computadores (869), seguida de software de seguridad (348),
+  impresoras (287) y software de empresa (267). Los códigos de telefonía y red
+  suman una fracción pequeña.
+* **`43222900` nunca aparece como código principal.** Solo se ve como secundario
+  (como en FONDIGER). Añadirlo a `FAMILIAS_RUP_NEG` no capturaría nada hoy.
+* **`43222903` «Accesorios de equipo de telefonía» es el único código donde la
+  señal es limpia:** 6 de 6 procesos con ese principal (todo el país) son
+  torres de comunicaciones. En territorio: 4 ids, ≥ $20 M, **2 referencias**
+  (el volumen es bajo). Es candidato **a nivel de código** por precisión, no por
+  volumen.
+* `43221700` «Equipo fijo de red y componentes» (22 en territorio, 5 con léxico
+  fuerte) y `43222600` «Equipo de servicio de red» (27; 1) son mixtos: traen
+  antenas junto con enrutadores y switches. Tienen ruido alto.
+
+Subcódigos 43 exactos que acompañan a un proceso con léxico fuerte (ventana,
+todo el país; 42 procesos): `43221700` 8 · `43222903` 6 · `43222600` 4 ·
+`43211500` Computadores 3 (ruido: «torre» de servidor) · `43221712` 2 ·
+`43221706` 2 · `43223340` 2 · y uno cada uno `43221709`, `43223300`,
+`43222606`, `43222900`.
+
+Tabla completa de la clase `4322` como principal, en territorio (procesos ·
+≥ $20 M · con léxico fuerte): `43222600` 27·22·3 · `43221700` 22·19·7 ·
+`43222500` 25·25·0 · `43223300` 18·18·1 · `43222501` 10·7·0 · `43221706`
+8·8·2 · `43221722` 9·5·0 · `43222609` 6·6·0 · `43221500` 9·8·0 · `43221701`
+10·7·0 · `43222903` 4·4·6¹ · `43223340` 2·2·2. (¹ el 6 cuenta todo el país.)
+
+**Pregunta para Giovanny, con los números al lado:** `43222903` y, con cautela,
+`43221706`/`43221712` (antenas/accesorios) rescatan torres con poco ruido;
+`43221700`, `43222600` y la clase entera rescatan más torres pero con
+relación señal/ruido de 1 a 5 hasta 1 a 20.
+
+**(5) `72141100` en contexto telecom.**
+
+* Ventana: 548 procesos con `72141100` (511 como principal, 37 solo como
+  secundario), 258 en territorio. **Solo 2 de los 548 tienen léxico fuerte de
+  telecom (0,4 %)**; en territorio, **1 (FONDIGER)**. Histórico: 7 de 2.193.
+* Añadir `72141100` **a nivel de código** metería 253 procesos al año en
+  territorio y ≥ $20 M, **243 de ellos hoy descartados**, de los cuales 1 es
+  de telecom. Ruido: 242 a 1.
+* Lo que trae es obra vial y espacio público (los primeros que se ven:
+  «mejoramiento de la vía que comunica el casco urbano con la vereda…»,
+  andenes, alcantarillado, recreo cultural). El `72141100` es la clase de
+  pavimentación; en este dato casi no es cimentación de torre.
+* La clase `7214` entera en territorio: 1.236 procesos en la ventana, 1.183
+  descartados y ≥ $20 M, 9 con léxico fuerte. Más ruido todavía.
+* **Lectura de la medición, no decisión:** `72141100` a nivel de código **no
+  compra señal de telecom**; arrastra el mismo problema de obra vial que la 09
+  dejó pendiente. El caso FONDIGER se resuelve mejor por §9.3 que por abrir
+  `72141100`. Que la cimentación de una torre «sea» construcción de
+  infraestructura es verdad de ingeniería; que el código `72141100` la
+  capture **no** lo muestra el dato.
+
+### 9.2 Qué cambia en la recomendación del documento
+
+* **§0 y §6 asumían que cubrir la familia 72 y 81 bastaba para telecom. No es
+  cierto:** hay 15 ids (11 referencias) de torres/antenas con principal en
+  familia 43, en territorio y ≥ $20 M, que ni el radar ni la lista de 15 de
+  SECOP ven. Hasta que NEG decida si las quiere, son escape.
+* **Dato nuevo para §6 (SECOP y radar iguales):** el radar decide por el
+  principal. Si el feed de SECOP empareja por cualquiera de los códigos
+  (principal o adicionales), **ya no son iguales** aunque las listas lo sean.
+  No está medido.
+
+### 9.3 Si el radar mirara también los códigos secundarios
+
+Se midió, solo como dato. En territorio, ventana, 4 modalidades: **368 procesos
+llevan `7210`, `7215` u `8110` en un código secundario.** El radar ya persiste
+207 (56,3 %) por el principal. **161 no entran; 136 son ≥ $20 M; 32 coinciden
+con el léxico de NEG; 2 con léxico fuerte de telecom; 9 llevan `4322xx`.** Los
+161 descartados tienen principal en familias tan distintas como `4619`, `8010`,
+`7214`, `3912`, `4010`, `3911`: muchos serían ruido. Cambiar a «cualquier
+código» es un cambio de criterio del radar (código del panel, build y
+despliegue de `radar`), **no es parte de este documento**.
+
+### 9.4 Lo que NO se pudo medir, y lo dudoso
+
+* **Cómo empareja el feed de SECOP II** (principal, adicionales, clase,
+  exacto). No está en datos abiertos. Sin eso, «ya capturado por SECOP» no se
+  puede afirmar ni negar para FONDIGER.
+* **Cuántas de las 15 referencias son trabajo de NEG.** Mezclan obra de torre y
+  compra de equipo. La clasificación es por el texto, no por haber leído cada
+  pliego.
+* **El léxico de telecom es de la medición**, no validado. `TORRE` pesca
+  andamios, torres de control y torres de edificios; por eso se separó
+  fuerte de débil y se muestran ejemplos.
+* **«Territorio» incluye el 4-dic-2026.** Antioquia y Boyacá entraron esa
+  fecha; el histórico mezcla periodos con otro territorio.
+* **Modalidades:** solo las 4 de la ingesta. Licitación pública, que el radar
+  no ingiere, no se midió para telecom.
+* Los nombres de clase y familia UNSPSC salen del dataset `f789-7hwg` de
+  datos.gov.co (no del selector de SECOP II); los de producto, de `6jra-9p2v`.
+  La clase `721411` no tiene nombre de producto allí; el nombre es de clase.
+* Sobre «estar en los 15 de SECOP»: ninguno de los códigos `43xx` está entre
+  ellos, bajo cualquiera de los dos supuestos (exacto o por clase).
+
+### 9.5 Cómo se recalcula
+
+```
+npx vitest run --config vitest.telecom-43.config.ts
+```
+
+Desde la raíz de `sst-panel-web`. Corre
+`scripts/sigp/telecom-familia43.pozo.ts` (no entra a `npm test`: se llama
+`*.pozo.ts` y tiene su propia config). Usa `ingerirSecop()` con el léxico
+vigente: no reimplementa el criterio. Tarda de 2 a 5 minutos y sale a la red.
+Imprime controles, el caso FONDIGER, y cada cifra con su denominador; la prueba
+**falla** si alguna cosecha queda truncada.
+
+---
+
 ## Anexo — clases que el radar acepta por código y su presencia en SECOP
 
 Persistidos por el radar en la ventana, con código. "Con texto" = además
