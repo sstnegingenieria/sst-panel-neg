@@ -1,0 +1,556 @@
+# Área de interés de NEG en SECOP II — qué corregir y qué activar
+
+*Medido el 7-dic-2026 sobre `p6dx-8zbt` (datos abiertos, sin credenciales).
+Ventana de los conteos del radar: publicación entre el 7-dic-2025 y el 7-dic-2026
+(365 días), territorio y modalidades de ingesta del radar, léxico v1.1 (43
+términos, negativo `SOFTWARE`). Las cifras de los procesos ganados son del
+histórico completo.*
+
+Este documento es el insumo para que una persona **corrija y active** el área de
+interés en el portal de SECOP II. **No configura nada.** Su propósito es que el
+feed oficial de oportunidades coincida con lo que el radar del panel ya busca.
+
+---
+
+## 0. El estado de partida, y por qué importa
+
+La entidad tiene **una sola** área de interés ("mantenimiento", ref 721015),
+**inactiva**, con **15 códigos**, todos de la familia 72, todos escritos a nivel
+de **clase** (terminan en `00`):
+
+`72101500 · 72102900 · 72103300 · 72151400 · 72151500 · 72151900 · 72152000 ·
+72152200 · 72152300 · 72152400 · 72152500 · 72152600 · 72152700 · 72153200 ·
+72153900`
+
+Perfil de valor: COP, mínimo $20.000.000, máximo **$600.000.000**. Sin filtro
+geográfico.
+
+Frente a eso, el radar acepta **familias enteras** (`V1.7210`, `V1.7215`,
+`V1.8110`) más tres clases con adjudicación probada. La lista de SECOP es un
+subconjunto estrecho de lo que el radar acepta, y **no tiene nada de la familia
+81 ni de las tres clases**. Medido sobre los 6.212 procesos con código que el
+radar persiste en la ventana:
+
+| si SECOP empareja… | cubre | denominador |
+|---|---|---|
+| por **código exacto** de 8 dígitos | 2.631 (42,4 %) | 6.212 persistidos con código |
+| por **clase** (6 dígitos) | 3.639 (58,6 %) | 6.212 persistidos con código |
+
+Y sobre los **24 procesos que NEG ganó** (todos con código): los 15 códigos
+cubren 5 por código exacto (20,8 %) y 15 por clase (62,5 %); el radar reconoce
+22 de 24 (91,7 %).
+
+> ⚠ **Hay una pregunta que este documento no puede cerrar y que cambia la
+> lectura de la tabla de arriba:** si SECOP II empareja una clase (`72101500`)
+> con los procesos cuyo código es un producto de esa clase (`72101507`). Los 15
+> códigos están escritos a nivel de clase, y en el dataset 1.247 persistidos
+> llevan exactamente `72101500` pero **300 llevan `72101507`**, 154
+> `72101511` y 107 `72101506` (todos de la clase `721015`). Si el feed empareja
+> solo exacto, la lista actual cubre el 42,4 % de lo que el radar ve; si
+> empareja por clase, el 58,6 %. **A confirmar por la persona que activa:**
+> tras activar el área, mirar si el feed trae un proceso con un código de
+> producto (p. ej. `72101507`) bajo una clase listada. Hasta entonces, las dos
+> columnas de la tabla de arriba son el rango.
+
+---
+
+## 1. UNSPSC a añadir
+
+Reglas que se aplicaron (y que no se negocian en este documento):
+
+* El criterio de inclusión de `FAMILIAS_RUP_NEG` / `CLASES_CON_ADJUDICACION_NEG`
+  (`src/utils/sigp/secopMapeo.ts`): **una clase entra cuando NEG ganó un proceso
+  bajo ese código**. Lo que sigue se separa en **evidencia** (hay proceso ganado,
+  con su id) y **candidato a confirmar** (se midió volumen, no hay proceso
+  ganado).
+* El código va a nivel de **clase**, rellenado con `00`, como los 15 existentes.
+* **Descripciones.** Salen del campo *Nombre Clase* del dataset *SECOP I —
+  Procesos de Compra Pública* (`f789-7hwg` en datos.gov.co), consultado el
+  7-dic-2026. Es la nomenclatura UNSPSC en español que publica Colombia Compra
+  Eficiente, **no** el selector del portal de SECOP II: el nombre que muestre el
+  selector puede variar en la redacción.
+* Los conteos "persistidos" son procesos que el radar **hoy** guarda (veredicto
+  `si` o `probable`) en la ventana; "con texto" es cuántos de ellos además
+  coinciden con el léxico. Denominador general: 43.905 procesos distintos del
+  territorio en las 4 modalidades de ingesta.
+
+### 1.A Evidencia — NEG ganó un proceso bajo esta clase
+
+| código | descripción | proceso que NEG ganó | volumen en la ventana | estado en el radar hoy |
+|---|---|---|---|---|
+| `81101500` | Ingeniería civil | `CO1.REQ.3642877` (ICBF-MC-027-2022-BOG, mantenimiento preventivo de cubiertas y fachadas, mínima cuantía, $97,0 M presupuesto) | 693 persistidos, 255 con texto | entra por familia `V1.8110` |
+| `81101700` | Ingeniería eléctrica y electrónica | `CO1.REQ.7172461` (MC 033 DE 2024, mantenimiento de subestación eléctrica, $34,6 M) | 195 persistidos, 13 con texto | entra por familia `V1.8110` |
+| `81102400` | Ingeniería de transmisión de energía eléctrica | `CO1.REQ.10971056` (MC-BYC-CGAFE-027-2026, subestación eléctrica, Boyacá, $32,0 M) | 6 persistidos, 1 con texto | entra por familia `V1.8110` |
+| `72153700` | Servicios de instalación, mantenimiento y reparación de equipos y construcción de parqueaderos | `CO1.REQ.10948970` (MC-RDC-CFAFC-0011-2026, mantenimientos preventivos y correctivos, $99,99 M) | 3 persistidos, 3 con texto | entra por familia `V1.7215` |
+| `31162800` | Ferretería en general | `CO1.REQ.10436652` y `CO1.REQ.11131667` (UNAL, "elementos de ferretería para las adecuaciones", régimen especial) | 137 persistidos, 56 con texto | entra por clase adjudicada (`CLASES_CON_ADJUDICACION_NEG`) |
+| `30171700` | Productos de cristal | `CO1.REQ.7128283` (MC-DC-CEET-110-2024, adecuación de ambientes formativos, $129,8 M) | 3 persistidos, 0 con texto | entra por clase adjudicada |
+| `83101800` | Servicios eléctricos | acreditación **heredada**, no reproducida: ver nota | 29 persistidos, 3 con texto | entra por clase adjudicada |
+| `73152100` | Servicios de mantenimiento y reparación de equipo de manufactura | `CO1.REQ.11024325` (UNAL-BOG-2026-ING-3723, mantenimiento de UPS, régimen especial) | 246 fuera de familia, **15 con texto** | **el radar NO la acepta hoy** |
+| `70171700` | Riego | `CO1.REQ.9012709` (MC-RDC-CFAFC-0019-2025, mantenimiento de red hidrosanitaria, $141,4 M) | 22 fuera de familia, **3 con texto** | **el radar NO la acepta hoy** |
+
+Notas de la tabla:
+
+* **`83101800`.** El docblock de `CLASES_CON_ADJUDICACION_NEG` acredita la clase
+  con un proceso de "mantenimiento correctivo y preventivo de la subestación
+  eléctrica" bajo `V1.83101800`. **No pude reproducirlo:** ninguna de las 24
+  filas que NEG ganó trae ese código. La descripción coincide con
+  `CO1.REQ.10971056`, que hoy aparece bajo `V1.81102400`. Puede haber cambiado
+  el código en el origen o ser otro proceso. **Quien la agregue a SECOP debería
+  poder nombrar el proceso** — conviene que el dueño del radar confirme cuál es
+  antes de dar por buena la evidencia.
+* **`73152100` y `70171700` tienen evidencia pero ruido.** Cumplen el criterio
+  (hay proceso ganado) y **ninguna de las dos está en el radar**: NEG las ganó y
+  el filtro de familias las rechazó (`codigo_fuera_de_familia`). Pero traen
+  volumen sin relación con el trabajo de NEG: de las 246 de `731521`, solo 15
+  (6,1 %) coinciden con el léxico; de las 22 de `701717`, 3 (13,6 %). Agregarlas
+  a SECOP sin agregarlas al radar crea divergencia; agregarlas al radar es un
+  cambio de criterio. **Es decisión de Giovanny** (§6).
+* Las clases `72101500`, `72102900`, `72153200` —en la lista actual— ya tienen
+  su evidencia: p. ej. `CO1.REQ.3045097`, `CO1.REQ.7161888` y
+  `CO1.REQ.5183453`. **No son altas**, pero son las que sostienen que la lista
+  actual no se toque.
+
+### 1.B Candidatos a confirmar — volumen medido, sin proceso ganado
+
+Entre los que el radar **ya acepta por familia** y SECOP todavía no lista
+(el feed se queda corto frente al radar):
+
+| código | descripción | persistidos en la ventana | con texto | por qué es candidato |
+|---|---|---|---|---|
+| `72151300` | Servicios de pintura e instalación de papel de colgadura | 20 | 16 (80 %) | casi todo lo que trae coincide con el léxico |
+| `72151100` | Servicios de construcción de plomería | 40 | 19 (47,5 %) | idem; hidrosanitario es trabajo de NEG |
+| `72153100` | Servicios de construcción de facilidades atléticas y recreativas | 34 | 20 (58,8 %) | adecuación de escenarios; el radar ya los toma |
+
+Regla usada para este grupo: **al menos 15 con texto y al menos 40 % con
+texto**. Quedaron fuera por la regla y valen mención: `72151200` HVAC (59
+persistidos, 18 con texto, 30,5 %) y `72153600` terminado interior y remodelación
+(56, 11, 19,6 %).
+
+Entre los que el radar **hoy rechaza** por código y que su texto sí coincide con
+el léxico (candidatos de **cambio de criterio**, no de alineación):
+
+| código | descripción | fuera de familia (total) | con texto | mediana de valor (con texto) | con texto sobre $600 M |
+|---|---|---|---|---|---|
+| `72121400` | Servicios de construcción de edificios públicos especializados | 185 | 116 (62,7 %) | $209,5 M | 29 |
+| `72121100` | Servicios de construcción de edificios comerciales y de oficina | 41 | 27 (65,9 %) | $318,8 M | 3 |
+| `95121700` | Edificios y estructuras públicos | 45 | 30 (66,7 %) | $82,5 M | 4 |
+| `95122000` | Edificios y estructuras hospitalarias | 15 | 15 (100 %) | $569,3 M | 4 |
+
+La familia `7212` es **donde se concentran los escapados del SENA** (§2) y de
+varias adecuaciones del competidor comparable. Que sea la candidata más fuerte no
+la hace evidencia: **NEG no tiene un proceso ganado bajo `7212`**.
+
+**No se recomiendan, aunque tengan volumen:**
+
+| código | descripción | total | con texto | por qué no |
+|---|---|---|---|---|
+| `72141000` | Servicios de construcción de autopistas y carreteras | 606 | 107 (17,7 %) | obra vial pesada; es la misma pregunta abierta que dejó `OBRAS` en el léxico v1.1 y que `docs/recall-radar.md` §5 ya marcó como decisión de negocio. 19 de los 107 con texto superan $600 M |
+| `72141100` | Servicios de pavimentación y superficies de edificios de infraestructura | 365 | 112 (30,7 %) | idem; 35 de los 112 superan $600 M |
+| `72102100` | Control de plagas (ya dentro de `V1.7210`) | 348 | 27 (7,8 %) | fumigación; no es trabajo de NEG y es el 5,6 % de todo lo que el radar persiste |
+
+Lo que se midió y **no** dio una familia nueva: `7315` (excepto `731521`, arriba)
+y `95xxxx` fuera de edificaciones traen volumen sin texto (p. ej. `951116` vías de
+tráfico abierto, 11 con texto de 78).
+
+---
+
+## 2. Los procesos que se escaparon
+
+### 2.1 SENA — no hay "dos"; el dataset muestra otra cosa
+
+El relevo habla de "los dos procesos del SENA que se escaparon por
+`codigo_fuera_de_familia`". **No están registrados en `docs/` y el dataset no
+muestra exactamente dos.** Medido sobre la entidad SENA (NIT `899999034`, todas
+sus regionales y centros) en territorio y las 4 modalidades, **histórico
+completo**:
+
+* 10.020 procesos distintos.
+* **331 de 10.020 (3,3 %)** caen por `codigo_fuera_de_familia` **con texto
+  coincidente**. Ese es el número real de lo que el léxico veía y el filtro de
+  código descartó.
+* **43 de esos 331 (13,0 %)** se publicaron en la ventana de 12 meses.
+* Por familia (de los 331): `7212` 48 · `8014` 17 · `8011` 15 · `6010` 10 ·
+  `3912` 9 · `9314` 8 · `3018` 7 · `3019` 6 · `7017` 6 · otras. **La mayor parte
+  es ruido de ferretería, personal y logística** que coincide con el léxico por
+  palabras como `MANTENIMIENTO INFRAESTRUCTURA`.
+
+Si se acota a **obra de adecuación en familias de construcción** (`7212`, `7214`,
+`7315`, `7017`, `95xx`) dentro de la ventana, quedan **4 filas, 3 referencias**:
+
+| id | referencia | código | valor | objeto |
+|---|---|---|---|---|
+| `CO1.REQ.10550680` | MC-ANT-CFDCM-074-2026 | `72121103` | $63.043.531 | adecuación de baterías sanitarias, Itagüí (Antioquia) |
+| `CO1.REQ.11074716` y `CO1.REQ.11108635` | SAMC_ANT_CRNR_032_2026 | `72121500` | $176.994.749 | adecuación de la PTAR doméstica del Centro de los Recursos Naturales Renovables |
+| `CO1.REQ.10758491` | MC-ANT-CSS-0019-2026 | `73152103` | $108.000.000 | mantenimiento preventivo y correctivo de la torre de trabajo seguro |
+
+**Dos de esas tres referencias son de la familia `7212`**
+(MC-ANT-CFDCM-074-2026 y SAMC_ANT_CRNR_032_2026), y esa es la lectura más
+plausible de "los dos". **Es una inferencia mía, no una confirmación:** el
+enunciado no trae ids ni el dataset da un corte que produzca exactamente dos sin
+elegirlo yo. Quien conserve el relevo original debería cotejar sus ids con esta
+tabla. Hay además un tercer proceso del mismo patrón con otro código:
+`CO1.REQ.10588736` (MC_ANT_CRNR_021_2027, `83101506`, mismo valor
+$176.994.749, adecuación de la PTAR).
+
+Todos son de **Antioquia**, territorio que el radar abrió el 4-dic-2026.
+
+### 2.2 Los procesos que NEG ganó
+
+24 procesos distintos en el dataset hoy (24 filas; `docs/recall-radar.md` §2
+contaba 23). Ninguno supera los **$142.147.019** de presupuesto, y uno
+($6.011.508) queda **por debajo del piso de $20 M** del perfil.
+
+| id | código | ¿exacto en el área? | ¿clase en el área? | radar |
+|---|---|---|---|---|
+| `CO1.REQ.10436652` | 31162800 | no | no | clase adjudicada |
+| `CO1.REQ.10948970` | 72153702 | no | no | familia |
+| `CO1.REQ.10971056` | 81102400 | no | no | familia |
+| `CO1.REQ.11024325` | 73152108 | no | no | **no** |
+| `CO1.REQ.11131667` | 31162800 | no | no | clase adjudicada |
+| `CO1.REQ.1606223` | 72153209 | no | sí | familia |
+| `CO1.REQ.3045097` | 72101500 | **sí** | sí | familia |
+| `CO1.REQ.3114073` | 72101510 | no | sí | familia |
+| `CO1.REQ.3244361` | 72101500 | **sí** | sí | familia |
+| `CO1.REQ.3386179` | 72101507 | no | sí | familia |
+| `CO1.REQ.3436091` | 72101507 | no | sí | familia |
+| `CO1.REQ.3642877` | 81101500 | no | no | familia |
+| `CO1.REQ.5040439` | 72101500 | **sí** | sí | familia |
+| `CO1.REQ.5086052` | 72101507 | no | sí | familia |
+| `CO1.REQ.5183453` | 72153200 | **sí** | sí | familia |
+| `CO1.REQ.5222618` | 72101507 | no | sí | familia |
+| `CO1.REQ.7128283` | 30171706 | no | no | clase adjudicada |
+| `CO1.REQ.7161888` | 72102900 | **sí** | sí | familia |
+| `CO1.REQ.7172461` | 81101701 | no | no | familia |
+| `CO1.REQ.7326929` | 72101507 | no | sí | familia |
+| `CO1.REQ.7327245` | 72101507 | no | sí | familia |
+| `CO1.REQ.8562890` | 72101507 | no | sí | familia |
+| `CO1.REQ.9210251` | 72102905 | no | sí | familia |
+| `CO1.REQ.9012709` | 70171701 | no | no | **no** |
+
+Lectura: **5 de 24 por código exacto, 15 de 24 por clase, 22 de 24 en el
+radar**. Los 9 que no entran ni por clase son **toda la familia 81** (3), las
+tres clases adjudicadas (3 procesos: ferretería ×2, cristal), `72153702`,
+`73152108` y `70171701`. Y 7 de los 24 llevan `72101507`, un código de producto
+bajo la clase `721015` que SECOP lista como `72101500`: es el caso que decide
+la duda del §0.
+
+### 2.3 El competidor comparable
+
+La identidad está en `docs/recall-radar.md` §2(b) y no se repite aquí. Medido
+sobre sus procesos en territorio y las 4 modalidades, histórico completo:
+**55 procesos distintos** (el documento citado contaba 59, con otro corte de
+modalidades).
+
+| señal | n |
+|---|---|
+| `codigo_en_familia` | 32 de 55 (58,2 %) |
+| `codigo_fuera_de_familia` | **23 de 55 (41,8 %)** |
+
+De los 23, **10 coinciden con el léxico**; los 13 restantes son conos, carpas,
+bici-parqueaderos, consultoría, personal temporal. Los 10 con texto:
+
+| id | código | valor | objeto |
+|---|---|---|---|
+| `CO1.REQ.1499206` | 72121008 | $86,2 M | caseta de almacenamiento de cilindros de gases |
+| `CO1.REQ.6891802` | 72121008 | $419,4 M | mantenimiento de instalaciones |
+| `CO1.REQ.7121475` | 72121400 | $140,5 M | cubiertas y puntos de anclaje |
+| `CO1.REQ.8287305` | 72141510 | $627,4 M | mantenimientos de bienes inmuebles a todo costo |
+| `CO1.REQ.2508287` | 80111600 | $80,0 M | adecuación y mantenimiento de edificaciones |
+| `CO1.REQ.5207209` | 80101600 | $135,7 M | intervención y adecuación de salones comunales |
+| `CO1.REQ.579708` | 30151500 | $41,7 M | cubierta móvil |
+| `CO1.REQ.6437014` | 30171500 | $69,0 M | mantenimiento del sistema hidráulico |
+| `CO1.REQ.7316755` | 31211700 | $80,0 M | intervención y adecuación |
+| `CO1.REQ.8507413` | 30181500 | $440,0 M | adecuación de baños y pocetas |
+
+**Esta cifra no reconcilia con `docs/recall-radar.md`** (allí: 10 por código, de
+los cuales 3 con texto, sobre 59). La contabilidad del documento es secuencial
+por "puertas" y esta es por señal sobre el histórico; no intenté cuadrarlas. Lo
+que sí es consistente: **construcción y adecuación bajo `7212` aparece de nuevo**
+(3 de los 10), y **ninguno** de esos 23 códigos está en los 15 de SECOP ni en las
+familias del radar (es la definición de `codigo_fuera_de_familia`).
+
+---
+
+## 3. El tope de $600.000.000
+
+Todas las cifras son sobre `precio_base` como el radar lo lee
+(`presupuesto_oficial`; 3 persistidos sin presupuesto utilizable quedan fuera).
+
+### 3.1 Lo que el radar ya persiste (4 modalidades, territorio, 12 meses)
+
+| | n | denominador |
+|---|---|---|
+| **por encima de $600 M** | **751** (12,0 %) | 6.235 persistidos con presupuesto |
+| por debajo de $20 M | 1.004 (16,1 %) | 6.235 |
+| por encima de $600 M, **solo los que además coinciden con el léxico** | 342 (14,9 %) | 2.291 persistidos con texto y presupuesto |
+| por debajo de $20 M, solo con léxico | 199 (8,7 %) | 2.291 |
+
+Los 751 que superan el tope: **mínimo $601.606.046 · mediana $1.099.054.000 ·
+máximo $79.009.606.259.** Por modalidad: menor cuantía 546, régimen especial 205.
+Por banda:
+
+| banda | n | denominador |
+|---|---|---|
+| $600 M – $1.000 M | 332 (44,2 %) | 751 |
+| $1.000 M – $2.000 M | 285 (37,9 %) | 751 |
+| $2.000 M – $5.000 M | 77 (10,3 %) | 751 |
+| más de $5.000 M | 57 (7,6 %) | 751 |
+
+Concentración: AEROCIVIL 148, Fuerza Aeroespacial 29, Armada (base naval Bogotá)
+17, Instituto de Deportes de Medellín 17, Empresa de Desarrollo Urbano de
+Medellín 16, DIMAR 16, TierraSua 15, EAG 15 (de los 751).
+
+Los más grandes, uno por uno:
+
+| valor | proceso | código | entidad | objeto |
+|---|---|---|---|---|
+| $79.009.606.259 | CONVOCATORIA PUBLICA 003-2026 | 81101500 | E.S.E. Hospital San Rafael (Antioquia) | construcción de la infraestructura física |
+| $32.112.252.170 | SPO-004-2026 | 72101500 | EDURHA Carepa (Antioquia) | contrato de obra, "mejoramientos" (texto truncado en la fuente) |
+| $30.439.837.312 | SA 026 DE 2026 FRR | 72151605 | Fondo Rotatorio de la Registraduría | plataforma tecnológica (ruido) |
+| $28.824.173.208 | IPU-INC-028-2025 | 81101600 | Imprenta Nacional | solución de impresión (ruido) |
+| $24.169.569.900 | IA 11 DE 2026 | 72153102 | EDU Medellín | recreo deportivo y espacio público |
+| $22.356.359.453 | IA 14 DE 2026 | 72153900 | EDU Medellín | jardín infantil y espacio público |
+| $21.501.088.683 | IA 20 DE 2025 | 72153900 | EDU Medellín | institución educativa y espacio público |
+| $17.506.087.589 | IP-015-2026 | 72152400 | Empresa de Desarrollo Sostenible | "No definido" |
+
+**No son pocos (751): lo que hay en la cola alta no es trabajo de NEG de hoy.**
+Los mayores valores son obra nueva, plataformas tecnológicas y obra pública; la
+mediana de $1.099 M es 7,7 veces el mayor presupuesto de un proceso que NEG ha
+ganado.
+
+### 3.2 Lo que NEG ha ganado
+
+De los 24 procesos ganados: **mínimo $6.011.508 · máximo $142.147.019**, ninguno
+sobre $600 M (0 de 24) y **1 de 24 (4,2 %) bajo el piso de $20 M**
+(`CO1.REQ.8562890`). El tope de $600 M no ha cortado nada que NEG haya ganado; el
+piso de $20 M sí cortó uno.
+
+### 3.3 Licitación pública — fuera de la ingesta del radar
+
+El feed de SECOP **no está limitado a las 4 modalidades del radar**. Medido en el
+mismo territorio y ventana sobre `Licitación pública` y `Licitación pública Obra
+Publica`, pasadas por el mismo criterio: 2.972 procesos, 577 persistidos, 576 con
+presupuesto. **548 de 576 (95,1 %) superan los $600 M**; valores: mínimo
+$478.921.086 · mediana $2.912.809.735 · máximo $2.102.363.748.802. **Con el tope
+de $600 M el feed oficial deja afuera casi toda la licitación pública del
+territorio, que es justo la contratación grande.** Si Giovanny quiere facturar
+más, esta es la parte del universo que hoy no ve por construcción.
+
+Volumen por código sin pasar por léxico (todas las modalidades, **filas**, no
+procesos; incluye contratación directa y otras): `V1.7210` 1.175 de 12.743
+(9,2 %) · `V1.7215` 589 de 5.389 (10,9 %) · `V1.8110` 1.025 de 8.896 (11,5 %) con
+`precio_base` > $600 M.
+
+### 3.4 Qué mover, con la cifra al lado
+
+No se decide aquí. Lo que cada tope recupera de los 751 del §3.1:
+
+| tope | recupera | denominador |
+|---|---|---|
+| $1.000 M | 332 (44,2 %) | 751 |
+| $2.000 M | 617 (82,2 %) | 751 |
+| $5.000 M | 694 (92,4 %) | 751 |
+| sin máximo | 751 + las licitaciones del §3.3 | — |
+
+Y el piso: bajar el mínimo de $20 M recupera hasta 1.004 persistidos (16,1 %),
+199 con léxico (8,7 %).
+
+---
+
+## 4. Territorios a marcar
+
+| territorio | estado |
+|---|---|
+| Bogotá D.C. | marcar |
+| Cundinamarca | marcar |
+| Boyacá | marcar |
+| Antioquia | marcar |
+| **"La costa"** | **pendiente: Giovanny debe confirmar cuáles departamentos.** No se mide ni se decide aquí. |
+
+Son los cuatro de `DEPARTAMENTOS_NEG` (`src/utils/sigp/semaforo.ts`). Bogotá y
+Cundinamarca son además `ZONA_PRINCIPAL`; Boyacá y Antioquia entraron el
+4-dic-2026. El perfil actual de SECOP **no tiene filtro geográfico**: marcar los
+cuatro lo estrecha al territorio del radar. Si se agrega la costa, el radar
+tendría que agregarla a `DEPARTAMENTOS_NEG` en el mismo cambio (§5).
+
+---
+
+## 5. Qué dejar por fuera, y por qué
+
+* **`SOFTWARE` (negativo del léxico).** El feed de SECOP **no tiene negativos**:
+  una lista de códigos no puede decir "mantenimiento, pero no de software". Lo
+  único que se puede hacer del lado de SECOP es **no marcar** las familias donde
+  vive: `8111` (servicios informáticos: 117 con texto de 1.098 fuera de familia
+  en la ventana, es decir ruido con coincidencia en el léxico) y `4323`
+  (software). `8110` —ingeniería— **sí** va; `8111` **no**. La diferencia está en
+  el cuarto dígito y es fácil de equivocar al marcar a mano: la persona que
+  active debe verificar que no quedó `8111xxxx`. (Hay además un pequeño efecto
+  del negativo en el radar: 1 proceso `texto_vetado` de 43.905 en la ventana.)
+* **Control de plagas (`72102100`)**, 348 persistidos, 27 con texto (7,8 %): ruido
+  que la familia `7210` trae al radar.
+* **Vías pesadas (`7214`)**: ver §1.B. Hasta que Giovanny diga si la obra vial es
+  trabajo de NEG, no entran.
+* **Mantenimiento de vehículos (`7818`), seguros (`8413`), gerencia de proyectos
+  (`8010`), personal temporal (`8011`)**: coinciden con el léxico por la palabra
+  `MANTENIMIENTO` o `INFRAESTRUCTURA` (74, 33, 108 y 57 con texto fuera de
+  familia en la ventana) y son otro oficio.
+* **Contratación directa y "solicitud de información":** el feed de SECOP las
+  puede mostrar; el radar no las ingiere. No se midió cuánto del feed oficial son
+  modalidades que el radar descarta por diseño.
+
+---
+
+## 6. La condición: SECOP y radar iguales
+
+**El área de interés de SECOP y el filtro de familias del radar tienen que
+quedar iguales.** Si una lista cambia y la otra no, el feed oficial y el radar
+empiezan a divergir **en silencio**: nada falla, solo dejan de ver lo mismo.
+
+La divergencia **ya existe**: el radar acepta 3 familias completas (55 clases
+con volumen en la ventana, ver Anexo) y SECOP lista 15 códigos; el radar acepta
+tres clases y SECOP ninguna.
+
+Del lado del panel, **la lista se cambia en un solo archivo**:
+`src/utils/sigp/secopMapeo.ts`, constantes `FAMILIAS_RUP_NEG` y
+`CLASES_CON_ADJUDICACION_NEG` (con el docblock que explica el criterio). El
+territorio está en `src/utils/sigp/semaforo.ts` (`DEPARTAMENTOS_NEG`), las
+modalidades en `src/utils/sigp/secopConsulta.ts` (`MODALIDADES_INGESTA`). El
+codebase `radar` (`functions-radar/`) empaqueta ese código: **cambiar el criterio
+del radar exige build y despliegue con la aprobación de siempre**, y este
+documento no hace ninguno.
+
+Hay dos formas de dejarlas iguales, y elegir una es decisión de Giovanny:
+
+1. **SECOP se acerca al radar.** Listar en SECOP todas las clases que el radar
+   acepta (Anexo). Es lo más simple y lo que más se parece a "iguales", pero
+   trae a SECOP las clases ruidosas (`721021` plagas, etc.).
+2. **El radar se acerca a SECOP.** Cambiar `FAMILIAS_RUP_NEG` (familias enteras)
+   por una lista de clases. Recorta ruido en las dos partes, pero es un cambio de
+   criterio del radar con riesgo de recall: los 22 de 24 ganados que hoy entran
+   dependen de las familias.
+
+Cualquiera sea la elección, **si quedan excepciones deliberadas** (una clase que
+el radar acepta y SECOP no, o al revés), deben quedar **escritas con su motivo**
+junto a las constantes de `secopMapeo.ts`, no en la memoria de quien configuró
+el portal.
+
+---
+
+## 7. Cómo se recalcula
+
+```
+npx vitest run --config vitest.areas-interes.config.ts
+```
+
+Desde la raíz de `sst-panel-web`. Corre `scripts/sigp/areas-interes-secop.pozo.ts`,
+que pasa las filas por `ingerirSecop()` (el criterio **real**; no reimplementa
+nada) y no entra a `npm test` (no se llama `*.test.ts` y tiene su propia config).
+Tarda entre 1 y 6 minutos según Socrata. Imprime fecha, ventana, versión del
+léxico, controles de acentos y cada cifra con su denominador.
+
+Para incluir al competidor comparable, pasar su nombre **por variable de
+entorno** (el script no lo contiene y no lo imprime):
+
+```
+COMPETIDOR_NOMBRE="<nombre de docs/recall-radar.md>" npx vitest run --config vitest.areas-interes.config.ts
+```
+
+⚠ **Trampa de acentos (SoQL).** Un literal con tilde mal construido devuelve 0
+filas **sin error**. El script usa los literales de `secopConsulta.ts` y
+**imprime conteos de control** por departamento y modalidad al principio: si
+alguno da 0, es la tilde, no la realidad. Si cambia una cifra de este documento,
+primero mirar esos controles.
+
+Dos cosas que envejecen: la **ventana** (los conteos son de los 365 días
+anteriores a la corrida) y los **nombres UNSPSC** (vienen de un dataset de SECOP
+I, no de un catálogo versionado).
+
+---
+
+## 8. Lo que NO decidió este documento
+
+* **El alcance final de los códigos lo confirma Giovanny.** Esto es una lista
+  medida, no una configuración aprobada. Los **candidatos** (§1.B) van marcados
+  como candidatos porque no hay proceso ganado que los respalde.
+* **Las dudosas están marcadas como dudosas:** `83101800` (evidencia heredada que
+  no pude reproducir), `73152100` y `70171700` (evidencia pero ruido, y el radar
+  no las acepta), y todo `7212`/`95xx` (volumen sin proceso ganado).
+* **Qué departamentos de la costa** — o si se agrega alguno. No se midió.
+* **Cuál de las dos formas** de dejar SECOP y el radar iguales (§6).
+* **El tope y el piso del perfil** (§3.4). El documento da lo que cada uno corta,
+  no cuál poner.
+* **Si SECOP empareja por clase o por código exacto** (§0). Lo resuelve mirar el
+  feed una vez activada el área.
+* **Si "los dos procesos del SENA"** son los dos de la familia `7212` de §2.1.
+  Hipótesis, no confirmación.
+* **Si las cifras del competidor** deben cuadrar con las de
+  `docs/recall-radar.md` (§2.3). No las reconcilié.
+
+---
+
+## Anexo — clases que el radar acepta por código y su presencia en SECOP
+
+Persistidos por el radar en la ventana, con código. "Con texto" = además
+coinciden con el léxico. "En SECOP" = clase presente en los 15 códigos.
+
+| clase | persistidos | con texto | en SECOP | nombre |
+|---|---|---|---|---|
+| 721015 | 2.012 | 966 | sí | Servicios de apoyo para la construcción |
+| 811015 | 693 | 255 | **no** | Ingeniería civil |
+| 721033 | 532 | 211 | sí | Servicios de mantenimiento y reparación de infraestructura |
+| 721029 | 511 | 292 | sí | Servicios de mantenimiento y reparación de instalaciones |
+| 721021 | 348 | 27 | **no** | Control de plagas |
+| 721540 | 295 | 30 | **no** | Servicios de edificios especializados y comercios |
+| 721515 | 266 | 74 | sí | Servicios de sistemas eléctricos |
+| 811017 | 195 | 13 | **no** | Ingeniería eléctrica y electrónica |
+| 311628 | 137 | 56 | **no** | Ferretería en general |
+| 721518 | 115 | 3 | **no** | Servicios de mantenimiento y reparación de instalación de máquinas |
+| 721516 | 88 | 10 | **no** | Servicios de sistemas especializados de comunicación |
+| 721527 | 83 | 26 | sí | Servicios de instalación y reparación de concreto |
+| 721545 | 76 | 6 | **no** | Servicios de mantenimiento e instalación de equipo pesado |
+| 721512 | 59 | 18 | **no** | Servicios de construcción y mantenimiento de HVAC |
+| 811016 | 57 | 9 | **no** | Ingeniería mecánica |
+| 721536 | 56 | 11 | **no** | Servicios de terminado interior, dotación y remodelación |
+| 721519 | 53 | 20 | sí | Servicios de albañilería y mampostería |
+| 721539 | 53 | 21 | sí | Servicio de preparación de obras de construcción |
+| 721541 | 50 | 5 | **no** | Mantenimiento y reparación de equipo de sistemas de distribución |
+| 721543 | 46 | 7 | **no** | Mantenimiento y reparación de equipo de generación de energía eléctrica |
+| 721511 | 40 | 19 | **no** | Servicios de construcción de plomería |
+| 721531 | 34 | 20 | **no** | Servicios de construcción de facilidades atléticas y recreativas |
+| 811022 | 31 | 11 | **no** | Ingeniería de transporte |
+| 831018 | 29 | 3 | **no** | Servicios eléctricos |
+| 721529 | 26 | 6 | **no** | Servicios de montaje de acero estructural |
+| 721517 | 26 | 3 | **no** | Servicios de instalación de sistemas de seguridad física e industrial |
+| 721526 | 25 | 18 | sí | Servicios de techado y paredes externas y láminas de metal |
+| 721542 | 24 | 1 | **no** | Mantenimiento y reparación de instalación de instrumentación |
+| 721510 | 23 | 1 | **no** | Servicios de construcción y mantenimiento de calderas y hornos |
+| 721532 | 22 | 17 | sí | Servicios de recubrimiento, impermeabilización protección contra clima y fuego |
+| 721513 | 20 | 16 | **no** | Servicios de pintura e instalación de papel de colgadura |
+| 721524 | 20 | 8 | sí | Servicios de montaje e instalación de ventanas y puertas |
+| 721525 | 20 | 20 | sí | Servicios de instalación de pisos |
+| 811026 | 17 | 3 | **no** | Servicios de muestreo |
+| 721520 | 15 | 12 | sí | Servicios de pañetado y drywall |
+| 721544 | 14 | 8 | **no** | Mantenimiento y fabricación de accesorios para tuberías |
+| 721523 | 13 | 7 | sí | Servicios de carpintería |
+| 721530 | 13 | 4 | **no** | Servicios de vidrios y ventanería |
+| 811027 | 12 | 3 | **no** | Diseño e ingeniería de sistemas instrumentados de control |
+| 721514 | 9 | 6 | sí | Servicios de construcción de recubrimientos de muros |
+| 721535 | 8 | 3 | **no** | Servicios de limpieza estructural externa |
+| 811024 | 6 | 1 | **no** | Ingeniería de transmisión de energía eléctrica |
+| 721522 | 5 | 3 | sí | Servicios de baldosas Terrazo y mármol y mosaicos |
+| 811021 | 5 | 5 | **no** | Ingeniería de océanos |
+| 811025 | 4 | 1 | **no** | Servicios de permisos |
+| 721534 | 4 | 0 | **no** | Servicios de aparejamiento y andamiaje |
+| 721521 | 4 | 2 | **no** | Servicios acústicos y de aislamiento |
+| 301717 | 3 | 0 | **no** | Productos de cristal |
+| 721537 | 3 | 3 | **no** | Servicios de instalación, mantenimiento y reparación de equipos y construcción de parqueaderos |
+| 811018 | 3 | 0 | **no** | Ingeniería química |
+| 721528 | 2 | 0 | **no** | Servicios de perforación de pozos de agua |
+| 811020 | 2 | 0 | **no** | Ingeniería de minas |
+| 721031 | 2 | 0 | **no** | Instalación y reparación de servicios de bandas transportadoras |
+| 721533 | 2 | 1 | **no** | Mantenimiento e instalación de equipo de estación de servicio |
+| 811019 | 1 | 0 | **no** | Ingeniería de petróleos y gas |
+
+Son **55 clases** con volumen en la ventana. Las 15 del área de SECOP aparecen
+todas; **las otras 40 no están en SECOP**, entre ellas la ingeniería (`8110`) y
+las tres clases adjudicadas. La lista de SECOP no está sobrada: está corta.
