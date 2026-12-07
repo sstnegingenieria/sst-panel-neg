@@ -1207,3 +1207,83 @@ describe('TEXTO_MANIFESTACION — ningún texto de pantalla señala a nadie', ()
     expect(TEXTO_MANIFESTACION.seccion_revision).toBe('Revisión de gerencia')
   })
 })
+
+// ── LA REGLA DE NEGOCIO DE GIOVANNY (7-dic-2026) ──────────────
+//
+// «La creación del proceso nunca se suprime por inferencia de manifestación;
+// solo el cierre de ofertas vencido al nacer suprime el T0. Ante duda, se
+// crea, se marca MANIFESTACION_SIN_CONFIRMAR y se audita.»
+//
+// Lo que este bloque fija es la mitad VISIBLE de la regla: que ninguna
+// inferencia de fase saca un proceso de la pantalla. La mitad del nacimiento
+// se cumple por construcción —ni `clasificarProceso` ni `planearEscritura`
+// reciben fase ni cronograma de manifestación— y está escrita en
+// `docs/recall-radar.md`, sección 1-bis.
+describe('la inferencia de manifestación NUNCA saca un proceso de la vista', () => {
+  const HORAS = 4
+
+  // Los cuatro estados en que puede estar la manifestación de un documento
+  // del radar, incluido el que motivo todo esto: un documento SIN fase,
+  // como CATAM, escrito por una corrida anterior a la captura de fase.
+  const sinFase = conFase('2026-12-20', 'menor_cuantia', null, [])
+  const abierta = conFase('2026-12-20', 'menor_cuantia', FASE_MANIFESTACION, [])
+  const inferida = conFase('2026-12-20', 'menor_cuantia',
+    FASE_PRESENTACION_OFERTA, [FASE_MANIFESTACION])
+  const vencidaEsperando = conFase('2026-11-30', 'menor_cuantia', FASE_MANIFESTACION, [])
+  const casos: [string, LicitacionConId][] = [
+    ['sin fase (documento viejo, como CATAM)', sinFase],
+    ['manifestación ABIERTA y sin fecha', abierta],
+    ['la INFERENCIA dice que cerró', inferida],
+    ['abierta y el plazo pasó', vencidaEsperando],
+  ]
+
+  /** En qué grupo de la cola cae. `DESAPARECIÓ` si en ninguno. */
+  const grupoDe = (l: LicitacionConId) => {
+    const r = repartirRadar([l], HOY_M, HORAS)
+    if (r.sinFecha.length) return 'sinFecha'
+    if (r.vigentes.length) return 'vigentes'
+    if (r.noAlcanza.length) return 'noAlcanza'
+    if (r.llegaronTarde.length) return 'llegaronTarde'
+    if (r.revisionGerencia.length) return 'revisionGerencia'
+    return 'DESAPARECIÓ'
+  }
+
+  it('cada situación tiene su grupo, y ninguna cae en «ninguno»', () => {
+    // El que importa es el tercero: la inferencia lo manda a su propia
+    // sección, NO lo borra. Y el primero —sin fase, el caso de CATAM— se
+    // queda en la bandeja normal, trabajable: no hay dato con que marcarlo,
+    // y la ausencia de dato no se convierte en un descarte.
+    expect(grupoDe(sinFase)).toBe('vigentes')
+    expect(grupoDe(abierta)).toBe('vigentes')
+    expect(grupoDe(inferida)).toBe('llegaronTarde')
+    expect(grupoDe(vencidaEsperando)).toBe('revisionGerencia')
+  })
+
+  it('la partición es exhaustiva: la cola no pierde ni duplica filas', () => {
+    const todas = casos.map(([, l]) => l)
+    const r = repartirRadar(todas, HOY_M, HORAS)
+    const vistas = [
+      ...r.sinFecha, ...r.vigentes, ...r.noAlcanza.map(x => x.l),
+      ...r.llegaronTarde, ...r.revisionGerencia,
+    ].map(x => x.id).sort()
+    expect(vistas).toEqual(todas.map(x => x.id).sort())
+  })
+
+  it('las DOS SALIDAS siguen abiertas en los cuatro casos: evaluar y descartar', () => {
+    // Sin esto la regla sería papel: un proceso visible al que no se le puede
+    // hacer nada es un descarte silencioso con más pasos.
+    for (const [nombre, l] of casos) {
+      expect(compuertaManifestacion(l, 'en_evaluacion', HOY_M).permite, nombre).toBe(true)
+      expect(compuertaManifestacion(l, 'descartada', HOY_M).permite, nombre).toBe(true)
+    }
+  })
+
+  it('y la inferencia tampoco apaga el reloj: el cierre futuro sigue contando', () => {
+    // `llegaron tarde` describe la PUERTA, no el plazo. El cierre del proceso
+    // inferido sigue en el futuro y el documento lo conserva — lo que se
+    // suprime por dato duro es otra cosa (cierre vencido AL NACER).
+    expect(nacioVencida(inferida)).toBe(false)
+    expect(manifestacionCerrada(inferida)).toBe(true)
+    expect(clasificarManifestacion(inferida, HOY_M)).toBe('llego_tarde')
+  })
+})

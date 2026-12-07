@@ -417,6 +417,18 @@ export function cierreIsoDe(l: Pick<Licitacion, 'cronograma'>): string | null {
  * modalidad «Sin Manifestacion Interes» también mapea ahí, 4.817 procesos— y
  * «está en fase de oferta» sola tampoco: una mínima cuantía está siempre en
  * esa fase y nunca tuvo manifestación.
+ *
+ * ── LO QUE ESTA INFERENCIA NO PUEDE HACER NUNCA ─────────────────
+ * **Regla de negocio de Giovanny, 7-dic-2026:** la creación del proceso
+ * nunca se suprime por inferencia de manifestación; solo el cierre de
+ * ofertas vencido al nacer suprime el T0. Ante duda, se crea, se marca
+ * `MANIFESTACION_SIN_CONFIRMAR` y se audita.
+ *
+ * O sea: esto elige EN QUÉ GRUPO se muestra un documento que ya existe, y no
+ * tiene voz sobre si el documento nace. Un proceso donde la manifestación
+ * todavía podría ser viable no sale de la bandeja en silencio. Está en
+ * `docs/recall-radar.md`, sección 1-bis, y fijado en las pruebas del bloque
+ * «la inferencia de manifestación NUNCA saca un proceso de la vista».
  */
 export function manifestacionCerrada(l: Pick<Licitacion, 'radar'>): boolean {
   const r = l.radar
