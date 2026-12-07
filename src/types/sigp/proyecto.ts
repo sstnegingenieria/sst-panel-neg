@@ -1474,6 +1474,12 @@ export interface ItemAlcance {
 export interface SnapshotProyecto {
   cliente: string              // nombre del cliente o prospecto
   cliente_nit?: string
+  /** dic-2026 — rótulo de la identificación en los PDFs (corte, cronograma).
+   *  AUSENTE en proyectos previos ⇒ NIT (migración perezosa del cliente). */
+  cliente_tipo_identificacion?: 'nit' | 'cc'
+  /** dic-2026 — el cliente tenía la identificación EN TRÁMITE al nacer el
+   *  proyecto: los PDFs imprimen «Identificación en trámite». true o AUSENTE. */
+  cliente_identificacion_pendiente?: true
   asunto: string
   contacto?: string
   /** Bloque 1 — identificación del sitio (congelada al nacer, como todo el
@@ -1699,6 +1705,24 @@ export const ventaInicialDe = (
 
 // ── Constructor del snapshot (puro — testeable sin Firestore) ──
 
+/** Identificación del cliente que se congela en el snapshot (dic-2026). */
+export interface IdentClienteSnapshot {
+  tipo?: string | null
+  pendiente?: boolean | null
+}
+
+/** Campos opcionales del snapshot para el rótulo de identificación: el tipo
+ *  si el cliente lo declara (ausente ⇒ nada; los lectores asumen NIT) y la
+ *  marca pendiente SOLO en true — jamás `false`. */
+export function camposIdentClienteSnapshot(
+  i?: IdentClienteSnapshot,
+): Pick<SnapshotProyecto, 'cliente_tipo_identificacion' | 'cliente_identificacion_pendiente'> {
+  const out: Pick<SnapshotProyecto, 'cliente_tipo_identificacion' | 'cliente_identificacion_pendiente'> = {}
+  if (i?.tipo === 'nit' || i?.tipo === 'cc') out.cliente_tipo_identificacion = i.tipo
+  if (i?.pendiente === true) out.cliente_identificacion_pendiente = true
+  return out
+}
+
 /**
  * Construye el snapshot del proyecto a partir de la cotización y su versión
  * APROBADA. El alcance se resume por grupo con la MISMA fuente de agrupación
@@ -1710,6 +1734,7 @@ export function construirSnapshotProyecto(
   version: Pick<VersionCotizacion, 'items' | 'totales' | 'esquema' | 'modo_agrupacion' | 'actividades' | 'agrupador'>,
   clienteNombre?: string,
   clienteNit?: string,
+  clienteIdent?: IdentClienteSnapshot,
 ): SnapshotProyecto {
   const modo = modoAgrupacionDe(version)
   const actividades = actividadesDe(version)
@@ -1742,6 +1767,7 @@ export function construirSnapshotProyecto(
   return {
     cliente: clienteNombre ?? cotizacion.prospecto_nombre ?? '—',
     ...(clienteNit ? { cliente_nit: clienteNit } : {}),
+    ...camposIdentClienteSnapshot(clienteIdent),
     asunto: cotizacion.asunto ?? '',
     ...(cotizacion.contacto ? { contacto: cotizacion.contacto } : {}),
     ...(cotizacion.nombre_sitio?.trim() ? { nombre_sitio: cotizacion.nombre_sitio.trim() } : {}),

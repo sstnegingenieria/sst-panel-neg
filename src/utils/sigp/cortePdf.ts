@@ -16,6 +16,7 @@ import fontkit from '@pdf-lib/fontkit'
 import { partir, lineasCodigo, cargarAssetsPdf } from './cotizacionPdf'
 import { CORTE_OBRA as ISO } from './isoControl'
 import { fmtNum } from './formato'
+import { identificacionPdf, rotuloIdentificacionDe } from './rotuloIdentificacion'
 import type { CorteObra } from '../../types/sigp/corteObra'
 import { ESTADO_ITEM_LABEL as ESTADO_LBL } from '../../types/sigp/corteObra'
 
@@ -140,9 +141,15 @@ export async function generarPdfCorte(
     y -= 20
 
     // ── Tarjeta de datos: SEIS campos en fila (2 × 3) ──
+    // dic-2026: rótulo por tipo (NIT / C.C.) e «Identificación en trámite».
+    // Celda fija de la cuadrícula: sin dato sigue saliendo «—».
+    const ident = identificacionPdf({
+      numero: corte.cliente_nit, tipo: corte.cliente_tipo_identificacion,
+      pendiente: corte.cliente_identificacion_pendiente,
+    })
     const campos: [string, string][] = [
       ['CLIENTE', corte.cliente],
-      ['NIT', corte.cliente_nit ?? '—'],
+      [ident?.rotulo ?? rotuloIdentificacionDe(corte.cliente_tipo_identificacion), ident?.valor ?? '—'],
       ['CONTACTO', corte.contacto ?? '—'],
       ['FECHA DE CORTE', fFechaLarga(corte.fechaJs)],
       ['CONTRATO', (corte.contrato_referencias ?? []).join(' · ') || '—'],

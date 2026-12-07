@@ -19,6 +19,7 @@ import type {
 } from '../../types/sigp/cotizacion'
 import { subtotalesPorGrupo, GRUPO_OTROS_ID } from '../../types/sigp/cotizacion'
 import { etiquetaVersion, fmtNum } from './formato'
+import { identificacionPdf } from './rotuloIdentificacion'
 
 // ── Control documental ISO (actualizar cuando el SGI re-versione el formato) ──
 const ISO = { area: 'COMERCIAL', codigo: 'CM-FT-CT-19', version: '05', modificado: 'JUL-2026' }
@@ -71,6 +72,10 @@ export interface DatosPdfCotizacion {
   asunto: string
   clienteNombre: string          // cliente o prospecto
   clienteNit?: string
+  /** dic-2026: rótulo de la identificación (ausente ⇒ NIT, migración perezosa). */
+  clienteTipoIdentificacion?: string
+  /** dic-2026: marca `identificacion_pendiente` → «Identificación en trámite». */
+  clienteIdentificacionPendiente?: boolean
   contacto?: string              // "Nombre · correo/teléfono"
   fechaEmision: Date
   validezDias: number
@@ -320,9 +325,14 @@ export async function generarPdfCotizacion(datos: DatosPdfCotizacion, assets: As
   {
     const vence = new Date(datos.fechaEmision.getTime() + datos.validezDias * 86_400_000)
     type Fila = { ico: string; etiqueta: string; valor: string; destacada?: boolean }
+    // dic-2026: rótulo por tipo (NIT / C.C. / C.E.) y «Identificación en
+    // trámite» con la marca pendiente (antes la fila se omitía).
+    const ident = identificacionPdf({
+      numero: datos.clienteNit, tipo: datos.clienteTipoIdentificacion, pendiente: datos.clienteIdentificacionPendiente,
+    })
     const izq: Fila[] = [
       { ico: ICO.edificio, etiqueta: 'CLIENTE', valor: datos.clienteNombre, destacada: true },
-      ...(datos.clienteNit ? [{ ico: ICO.hash, etiqueta: 'NIT', valor: datos.clienteNit }] : []),
+      ...(ident ? [{ ico: ICO.hash, etiqueta: ident.rotulo, valor: ident.valor }] : []),
       ...(datos.contacto ? [{ ico: ICO.usuario, etiqueta: 'CONTACTO', valor: datos.contacto }] : []),
     ]
     const der: Fila[] = [

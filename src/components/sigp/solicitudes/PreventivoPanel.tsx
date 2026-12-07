@@ -57,16 +57,21 @@ export default function PreventivoPanel({ solicitud, puedeGestionar, reload }: P
     if (!precio) return null
     let clienteNombre: string | undefined
     let clienteNit: string | undefined
+    let clienteIdent: { tipo?: string; pendiente?: boolean } | undefined
     if (solicitud.cliente_id) {
       try {
         const c = await getDoc(doc(db, 'clientes', solicitud.cliente_id))
         if (c.exists()) {
           clienteNombre = c.data().nombre as string
           clienteNit = (c.data().nit as string) || undefined
+          clienteIdent = {
+            tipo: c.data().tipo_identificacion as string | undefined,
+            pendiente: c.data().identificacion_pendiente === true,
+          }
         }
       } catch { /* fallback: 'IHS' desde el builder */ }
     }
-    return construirSnapshotPreventivo(solicitud, p, precio, clienteNombre, clienteNit)
+    return construirSnapshotPreventivo(solicitud, p, precio, clienteNombre, clienteNit, clienteIdent)
   }
 
   const aceptar = async () => {
