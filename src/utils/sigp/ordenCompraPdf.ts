@@ -20,6 +20,7 @@ import fontkit from '@pdf-lib/fontkit'
 import { partir, partirMax, lineasCodigo, cargarAssetsPdf } from './cotizacionPdf'
 import { ORDEN_COMPRA as ISO } from './isoControl'
 import { fmtNum } from './formato'
+import { rotuloIdentificacionDe } from './rotuloIdentificacion'
 import {
   type LineaOrdenCompra,
   type DespachoOC,
@@ -95,6 +96,9 @@ export interface DatosPdfOrdenCompra {
   proveedor: {
     razonSocial: string
     identificacion: string
+    /** dic-2026: rótulo NIT / C.C. / C.E. (ausente en OCs previas →
+     *  «IDENTIFICACIÓN», sin adivinar). */
+    tipoIdentificacion?: string
     contactoNombre?: string
     contactoTelefono?: string
     contactoCorreo?: string
@@ -228,7 +232,7 @@ export async function generarPdfOrdenCompra(
     }
     const filasProv: [string, string][] = [
       ['RAZÓN SOCIAL', datos.proveedor.razonSocial],
-      ['IDENTIFICACIÓN', datos.proveedor.identificacion],
+      [rotuloIdentificacionDe(datos.proveedor.tipoIdentificacion, 'generico'), datos.proveedor.identificacion],
       ['CONTACTO', [datos.proveedor.contactoNombre, datos.proveedor.contactoTelefono].filter(Boolean).join(' · ')],
       ['CORREO', datos.proveedor.contactoCorreo ?? ''],
     ]

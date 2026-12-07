@@ -7,6 +7,7 @@
 // Convención: campos Firestore en snake_case español.
 
 import type { Timestamp } from 'firebase/firestore'
+import { contactosDe, type ContactoProveedor } from './proveedor'
 
 // ── Enums de dominio ──────────────────────────────────────────────────────────
 
@@ -104,27 +105,52 @@ export interface CambioEstadoOC {
 export interface ProveedorSnapshotOC {
   identificacion: string
   razon_social: string
+  /** dic-2026: congelado para el rótulo del PDF (NIT / C.C. / C.E.).
+   *  AUSENTE en OCs previas → el PDF rotula «IDENTIFICACIÓN» (sin adivinar). */
+  tipo_identificacion?: 'nit' | 'cc' | 'ce'
   contacto_nombre?: string
   contacto_telefono?: string
   contacto_correo?: string
+  /** dic-2026: ciudad del contacto ELEGIDO (varios asesores por proveedor). */
+  contacto_ciudad?: string
 }
 
 /** Whitelist explícita: copia identidad + contacto del doc PÚBLICO de
  *  proveedores. Cualquier otra clave del doc (o de sub-docs) se ignora
- *  por construcción — nunca un spread. */
+ *  por construcción — nunca un spread.
+ *  dic-2026: congela el contacto ELEGIDO (`contactoElegido`); sin él, el
+ *  predeterminado (`contactosDe(p)[0]` — migración perezosa incluida). */
 export function construirSnapshotProveedor(p: {
   identificacion: string
   razon_social: string
-  contacto?: { nombre?: string; telefono?: string; correo?: string }
-}): ProveedorSnapshotOC {
+  tipo_identificacion?: string
+  contacto?: Partial<ContactoProveedor> | null
+  contactos?: Partial<ContactoProveedor>[] | null
+}, contactoElegido?: Partial<ContactoProveedor> | null): ProveedorSnapshotOC {
   const s: ProveedorSnapshotOC = {
     identificacion: p.identificacion,
     razon_social: p.razon_social,
   }
-  if (p.contacto?.nombre) s.contacto_nombre = p.contacto.nombre
-  if (p.contacto?.telefono) s.contacto_telefono = p.contacto.telefono
-  if (p.contacto?.correo) s.contacto_correo = p.contacto.correo
+  if (p.tipo_identificacion === 'nit' || p.tipo_identificacion === 'cc' || p.tipo_identificacion === 'ce') {
+    s.tipo_identificacion = p.tipo_identificacion
+  }
+  const c = contactoElegido ?? contactosDe(p)[0]
+  if (c?.nombre?.trim()) s.contacto_nombre = c.nombre.trim()
+  if (c?.telefono?.trim()) s.contacto_telefono = c.telefono.trim()
+  if (c?.correo?.trim()) s.contacto_correo = c.correo.trim()
+  if (c?.ciudad?.trim()) s.contacto_ciudad = c.ciudad.trim()
   return s
+}
+
+/** Índice del contacto de la lista que coincide con el congelado en un
+ *  snapshot (para re-elegir al editar un borrador). Sin coincidencia → 0. */
+export function indiceContactoEnSnapshot(lista: ContactoProveedor[], s: ProveedorSnapshotOC | undefined): number {
+  if (!s) return 0
+  const i = lista.findIndex(c =>
+    (c.nombre || '') === (s.contacto_nombre ?? '') &&
+    (c.telefono || '') === (s.contacto_telefono ?? '') &&
+    (c.correo || '') === (s.contacto_correo ?? ''))
+  return i >= 0 ? i : 0
 }
 
 // ── Documento principal (colección `ordenes_compra`) ──────────────────────────
