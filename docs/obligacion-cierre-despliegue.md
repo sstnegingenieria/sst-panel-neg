@@ -211,6 +211,29 @@ La frase del resumen está hecha para leerse de un tirón:
 Un día no hábil **no envía y lo dice** (`dia_no_habil: true`): el `1-5` del
 scheduler conoce los fines de semana, pero no los festivos colombianos.
 
+### Lo que NO va a salir en la primera corrida, y está bien (7-dic-2026)
+
+**T0 («cerró sin movimiento») no se dispara para los procesos que el radar
+detectó ya vencidos.** T0 es un reproche — dice que hubo plazo y no se usó — y
+eso no aplica a un proceso que llegó con el cierre pasado: nadie lo dejó
+vencer. La condición compara `creado_en` con `cronograma.cierre` (predicado
+`nacioVencidaEntreDias`, compartido con la bandeja y con el radar).
+
+Sin esto, la primera corrida tras el despliegue le habría reclamado a gerencia
+por cada proceso que el radar trajo tarde — y eso, medido el 7-dic-2026 sobre
+el pozo público, es el **94,4 %** de los candidatos del día (1.106 de 1.171).
+Ruido con forma de incumplimiento, en el primer correo que ve gerencia.
+
+No se callan: la frase los cuenta aparte.
+
+> `… · 3 nació/nacieron VENCIDO(S) — el radar los trajo con el cierre ya
+> pasado: no hay plazo que reclamar`
+
+Y lo que **sí** sale igual que antes: el proceso que estaba trabajable cuando
+el radar lo trajo y se venció sin que nadie lo presentara ni lo descartara con
+motivo. Destinatarios sin cambio: gerencia general, gerencia administrativa y
+admin — nunca el área comercial.
+
 ---
 
 ## 2. La regla, para el turno con la sesión SST

@@ -17,7 +17,9 @@ import { useAuth } from '../../contexts/AuthContext'
 import { toast } from '../../components/shared/Toast'
 import Modal from '../../components/shared/Modal'
 import SelectField from '../../components/shared/SelectField'
-import { useLicitaciones, useConfigLicitaciones } from '../../hooks/sigp/useLicitaciones'
+import {
+  useLicitaciones, useConfigLicitaciones, useRadarNacieronVencidas,
+} from '../../hooks/sigp/useLicitaciones'
 import { gestionaLicitacionesUI } from '../../types/sigp/permisos'
 import {
   MODALIDAD_LICITACION_LABEL, ESTADO_LICITACION_LABEL,
@@ -74,6 +76,7 @@ export default function Licitaciones() {
 
   const { licitaciones, cargando, error, recargar } = useLicitaciones(true)
   const { capacidad, horasUtilesDia } = useConfigLicitaciones(true)
+  const nacieronVencidas = useRadarNacieronVencidas(true)
 
   const [busqueda, setBusqueda] = useState('')
   const [filtroMotivo, setFiltroMotivo] = useState('')
@@ -114,6 +117,11 @@ export default function Licitaciones() {
   )
   const hayEnRadar = radar.sinFecha.length + radar.vigentes.length + radar.noAlcanza.length
     + radar.llegaronTarde.length + radar.revisionGerencia.length
+  // La sección de «llegaron tarde» también se muestra sin documentos en la
+  // cola, cuando la última corrida dejó de crear alguno: la cifra de los que
+  // llegan tarde no puede desaparecer porque ya no se creen.
+  const vencidasCorrida = nacieronVencidas && nacieronVencidas.procesos > 0
+    ? nacieronVencidas : null
   // La medición de capacidad se cuenta sobre TODA la colección, no sobre la
   // cola: una que se venció esperando y después se descartó sigue contando.
   const perdidas = useMemo(() => capacidadSemanal(licitaciones, hoy), [licitaciones, hoy])
@@ -487,7 +495,7 @@ export default function Licitaciones() {
               el radar después de que la puerta se cerró, y mezclarlos con «ya no
               alcanza» borraría la diferencia entre «no se pudo» y «no se hizo».
               Sin acción de auditoría: no hay nada que justificar. */}
-          {radar.llegaronTarde.length > 0 && (
+          {(radar.llegaronTarde.length > 0 || vencidasCorrida !== null) && (
             <section className="space-y-2 pt-4">
               <h2 className="text-sm font-semibold text-gray-500">
                 {TEXTO_MANIFESTACION.seccion_llego_tarde}
@@ -497,15 +505,29 @@ export default function Licitaciones() {
               </h2>
               <p className="text-xs text-gray-500">
                 {TEXTO_MANIFESTACION.subtitulo_llego_tarde}{' '}
-                Conviene confirmarlo en el portal antes de descartarlos: lo que
-                dice la fuente es la FASE, y que la puerta ya cerrara se sigue de
-                ella, no está escrito en el dato.
+                Es un contador: no hay acción que tomar aquí. Desde el 7-dic-2026
+                el radar ya no crea documentos para los que detecta con el cierre
+                pasado, así que esta lista solo tiene los que entraron antes de
+                esa regla. Lo que dice la fuente es la FASE; que la puerta ya
+                cerrara se sigue de ella, no está escrito en el dato.
               </p>
+              {vencidasCorrida && (
+                <p className="text-xs text-gray-500">
+                  La última corrida del radar ({vencidasCorrida.dia_corrida}) dejó
+                  de crear <strong>{vencidasCorrida.procesos}</strong> documento(s)
+                  {' '}por este motivo ({fmtMoney(vencidasCorrida.valor_total)} en
+                  {' '}total). Es un número distinto del de arriba: ese cuenta lo
+                  {' '}que está en la cola; este, lo que ya no entra.
+                </p>
+              )}
+              {/* SIN botón de descartar (11, 7-dic-2026): la sección es un
+                  contador pasivo y el botón invitaba justo a lo que no se
+                  quiere — cerrar con un descarte un proceso en el que nadie
+                  pudo actuar, ensuciando el motivo. */}
               {radar.llegaronTarde.map(l => (
                 <Fila
                   key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia}
                   puedeGestionar={puedeGestionar} enRadar atenuada
-                  onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
                   ocupado={guardando}
                 />
               ))}

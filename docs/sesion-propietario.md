@@ -536,6 +536,23 @@ cierra antes del 4.
   producción.** Se quedan como están (decisión de Giovanny, 4-dic-2026). El
   piso es de nacimiento: no crea documentos nuevos bajo el piso y no borra los
   que ya existen.
+- **No arregla los documentos que el radar YA creó vencidos.** Desde el
+  7-dic-2026 el radar no crea documento para un proceso cuyo cierre ya había
+  pasado cuando lo detectó (cuarta exclusión, mismo patrón que el piso de
+  $20M), y la corrida deja el conteo en `nacieron_vencidas` dentro de
+  `configuracion/radar_secop`. Pero **no crear no borra**: los que entraron
+  antes de esa regla siguen en la cola, en «Llegaron tarde», y de ahí no los
+  saca el radar. Dos cosas, por separado:
+  - La obligación de cierre ya **no les reclama** a gerencia: T0 no se dispara
+    cuando el proceso nació vencido (compara `creado_en` con
+    `cronograma.cierre`). Eso entró con el código, no hace falta ningún acto.
+  - Sacarlos de la cola **sí** necesita un acto de datos que todavía **no
+    está escrito**: primero hay que contarlos con la **llave de lectura**
+    (solo lectura, sin `--apply`) para saber de cuántos se habla, y decidir
+    con el número a la vista. Medido el 7-dic-2026 sobre el pozo público (no
+    sobre la colección): de 1.171 candidatos del día, **1.106 (94,4 %)**
+    nacían vencidos — la proporción de la colección es otra cifra y está
+    sin medir.
 - **No recalcula documentos existentes a v1.2 por sí solo.** Lo hace 4.d, a
   mano y a propósito. Subir `SEMAFORO_VERSION` en el código no movió ningún
   documento, y eso es la invariante 5 funcionando, no un olvido.

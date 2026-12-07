@@ -54,6 +54,7 @@ import {
   TIPO_AVISO_CIERRE, type ProyeccionAviso, type ResumenObligacion,
 } from '../../../utils/sigp/obligacionCierre'
 import { diasHabilesEntre } from '../../../utils/sigp/ventanaLicitacion'
+import { festivosEntre } from '../../../utils/sigp/obligacionCierre'
 
 // El Admin SDK de la función necesita saber a qué proyecto habla; el emulador
 // lo inyecta por FIRESTORE_EMULATOR_HOST. Se fija ANTES de importar el módulo
@@ -184,11 +185,20 @@ describe('la obligación de cierre, día por día', () => {
   })
 
   it('viernes 4: el FESTIVO corre el umbral un día antes que el conteo lunes–viernes', async () => {
-    // El conteo plano (`diasHabilesEntre`, lunes–viernes sin festivos) ve 4
-    // días hasta el 10 y NO avisaría. El criterio de licitación, que resta el
-    // festivo del 8, ve 3 y avisa. La diferencia es exactamente un día — y es
-    // el día en que todavía se puede hacer algo.
-    expect(diasHabilesEntre('2026-12-04', '2026-12-10')).toBe(4)
+    // Lo que mueve el umbral es el FESTIVO del 8 (Inmaculada): sin él, del 4
+    // al 10 habría 4 días hábiles y el aviso NO saldría; con él hay 3 y sale.
+    // Un día de diferencia — y es el día en que todavía se puede hacer algo.
+    //
+    // CORREGIDO el 7-dic-2026: esta prueba afirmaba que `diasHabilesEntre`
+    // veía 4 porque contaba lunes–viernes a secas. Eso dejó de ser cierto el
+    // 4-dic, cuando `diasHabilesEntre` pasó a consumir el calendario
+    // colombiano (la «deuda pagada» del encabezado de `calendarioColombia`):
+    // desde entonces resta el festivo y devuelve 3, así que la afirmación
+    // venía fallando en `main` — el contraste que describía ya no existía.
+    // Lo que SÍ sigue siendo el criterio es que el festivo esté contado, y
+    // eso es lo que se fija ahora.
+    expect(festivosEntre('2026-12-04', '2026-12-10')).toContain('2026-12-08')
+    expect(diasHabilesEntre('2026-12-04', '2026-12-10')).toBe(3)
     expect((await avisosDe('catam'))[0].dias_habiles_utiles).toBe(3)
 
     // Y el umbral quedó donde debe: un día más allá todavía no avisa.

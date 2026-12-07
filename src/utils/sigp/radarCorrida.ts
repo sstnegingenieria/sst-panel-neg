@@ -41,6 +41,7 @@ import type {
   CronogramaLicitacion, Licitacion, SenalClasificacion,
 } from '../../types/sigp/licitacion'
 import type { VentanaIngesta } from './secopConsulta'
+import { diaEnBogota, nacioVencidaEntreDias } from './calendarioColombia'
 
 // ── 1. Guarda de volumen ─────────────────────────────────────────────────────
 
@@ -593,6 +594,8 @@ export interface PlanEscritura {
   cambios_materiales: { doc_id: string; campos: string[] }[]
   /** Los que no nacen por el piso de presupuesto. */
   excluidos_por_piso: ExclusionPorPiso
+  /** Los que no nacen porque el cierre ya había pasado al detectarlos. */
+  nacieron_vencidas: ExclusionPorNacimientoVencido
   /** Lo que el refresco de los fuera de familia movió en esta corrida. */
   refresco_fuera_de_filtro: RefrescoFueraDeFiltro
 }
@@ -646,6 +649,43 @@ export interface ExclusionPorPiso {
   procesos: number
   valor_total: number
 }
+
+/**
+ * CUARTA EXCLUSIÓN (11, 7-dic-2026): los que NACEN VENCIDOS — el radar los
+ * encuentra con la fecha de cierre ya pasada.
+ *
+ * Mismo patrón que el piso de $20M: no se crea el documento y el número
+ * queda. El motivo no es económico sino de utilidad: un documento que nace
+ * vencido no se puede trabajar ni el día que nace, y cada uno de esos cuesta
+ * dos veces — una cola que hay que leer para descartar, y un aviso T0 que
+ * reclama un plazo que nunca existió (eso último lo ataja el punto 1).
+ *
+ * LO QUE ESTA EXCLUSIÓN **NO** HACE: arreglar los que ya se crearon vencidos.
+ * No crear no borra. Esos quedan en la cola, en «llegaron tarde», y salen de
+ * ahí por la sesión del propietario, no por el radar.
+ *
+ * SOLO EL CIERRE, no la manifestación: la fase que trae la fuente dice que el
+ * proceso está en manifestación, y que la puerta ya cerró es una INFERENCIA
+ * del flujo de menor cuantía, no un dato de la tabla. No se deja de crear un
+ * documento por una inferencia — CATAM entró con `manifestacion: null` y NEG
+ * manifestó por fuera del panel. Queda como pregunta abierta, no como regla.
+ */
+export interface ExclusionPorNacimientoVencido {
+  procesos: number
+  valor_total: number
+  /** El día con el que se comparó, para que el conteo sea reproducible. */
+  dia_corrida: string
+}
+
+/**
+ * ¿Este proceso trae el cierre ya pasado para el día de la corrida?
+ *
+ * `cierre` llega como ISO CON ZONA (lo que arma el mapeo), y se compara por
+ * DÍA CIVIL EN BOGOTÁ: en UTC, un cierre a las 7 p.m. de Bogotá ya es del día
+ * siguiente, y la función corre en UTC.
+ */
+export const naceVencido = (cierre: string | null | undefined, hoyIso: string): boolean =>
+  nacioVencidaEntreDias(diaEnBogota(cierre), hoyIso)
 
 // ── La identidad del documento y el portafolio (3a) ─────────────────────────
 
@@ -838,6 +878,7 @@ export function lotesDePortafolios(
 export function planearEscritura(
   registros: readonly { doc: LicitacionDetectada; meta: { doc_id: string } }[],
   existentes: ReadonlyMap<string, Readonly<Partial<LicitacionDetectada>>>,
+  hoyIso: string,
   soloRefresco: readonly {
     doc: LicitacionDetectada
     meta: { doc_id: string; clasificacion?: { senal: SenalClasificacion } }
@@ -846,6 +887,7 @@ export function planearEscritura(
   const plan: PlanEscritura = {
     crear: [], refrescar: [], sin_cambio: 0, cambios_materiales: [],
     excluidos_por_piso: { piso_cop: PISO_PRESUPUESTO_COP, procesos: 0, valor_total: 0 },
+    nacieron_vencidas: { procesos: 0, valor_total: 0, dia_corrida: hoyIso },
     refresco_fuera_de_filtro: {
       refrescados: 0, sin_cambio: 0, no_creados: 0, por_senal: senalesEnCero(),
     },
@@ -856,6 +898,18 @@ export function planearEscritura(
     resueltos.add(doc_id)
     const actual = existentes.get(doc_id)
     if (!actual) {
+      // ORDEN DELIBERADO: primero el cierre, después el piso. Cada excluido
+      // se cuenta UNA sola vez — `crear + piso + vencidas` tiene que sumar
+      // los candidatos nuevos, o los números de la corrida dejan de cuadrar.
+      // Consecuencia honesta: en las corridas desde el 7-dic-2026 el conteo
+      // del piso BAJA, porque los que estaban bajo el piso Y nacieron
+      // vencidos ahora caen en el otro balde. Quien compare series entre
+      // corridas tiene que mirar los dos números juntos.
+      if (naceVencido(r.doc.cronograma.cierre, hoyIso)) {
+        plan.nacieron_vencidas.procesos++
+        plan.nacieron_vencidas.valor_total += r.doc.presupuesto_oficial
+        continue
+      }
       if (bajoElPiso(r.doc.presupuesto_oficial)) {
         plan.excluidos_por_piso.procesos++
         plan.excluidos_por_piso.valor_total += r.doc.presupuesto_oficial
@@ -913,6 +967,12 @@ export interface RegistroCorridaRadar extends ResumenCorridaRadar {
   /** Lo que el piso de presupuesto dejó sin documento en esta corrida. */
   excluidos_por_piso: ExclusionPorPiso
   /**
+   * Los que nacieron vencidos y no se crearon (11, 7-dic-2026). OPCIONAL por
+   * la misma razón que el de abajo: en las corridas anteriores nadie midió
+   * esto, y un cero inventado sería peor que la ausencia.
+   */
+  nacieron_vencidas?: ExclusionPorNacimientoVencido
+  /**
    * Lo que movió el refresco de los fuera de familia. OPCIONAL: ausente en
    * las corridas anteriores al 4-dic-2026, y un registro viejo no se reescribe
    * para inventarle un cero que nadie midió.
@@ -932,10 +992,12 @@ export function construirRegistroCorrida(
   marca_nueva: string | null,
   excluidos_por_piso: ExclusionPorPiso,
   refresco_fuera_de_filtro?: RefrescoFueraDeFiltro,
+  nacieron_vencidas?: ExclusionPorNacimientoVencido,
 ): RegistroCorridaRadar {
   return {
     ...resumen, volumen, escritura, marca_nueva, excluidos_por_piso,
     ...(refresco_fuera_de_filtro ? { refresco_fuera_de_filtro } : {}),
+    ...(nacieron_vencidas ? { nacieron_vencidas } : {}),
   }
 }
 
@@ -973,6 +1035,11 @@ export function resumenLegible(r: RegistroCorridaRadar): string {
   if (piso.procesos > 0) {
     partes.push(`bajo el piso de ${fmtMoney(piso.piso_cop)}: `
       + `${piso.procesos} (${fmtMoney(piso.valor_total)})`)
+  }
+  const nv = r.nacieron_vencidas
+  if (nv && nv.procesos > 0) {
+    partes.push(`nacieron vencidos (cierre pasado al ${nv.dia_corrida}), `
+      + `no creados: ${nv.procesos} (${fmtMoney(nv.valor_total)})`)
   }
   const rff = r.refresco_fuera_de_filtro
   if (rff && (rff.refrescados > 0 || rff.no_creados > 0)) {
@@ -1118,10 +1185,17 @@ export function avanzarEstadoRadar(
 export function cuantosCrearia(
   reporte: Pick<ReporteIngestaSecop, 'registros'>,
   existentes: ReadonlySet<string>,
+  hoyIso: string,
 ): number {
   let n = 0
   for (const r of reporte.registros) {
-    if (!existentes.has(r.meta.doc_id) && !bajoElPiso(r.doc.presupuesto_oficial)) n++
+    if (existentes.has(r.meta.doc_id)) continue
+    if (bajoElPiso(r.doc.presupuesto_oficial)) continue
+    // Las MISMAS exclusiones que `planearEscritura`, y en el mismo orden: si
+    // las dos cuentas se separan, la guarda de volumen decide con un número
+    // que no es el que se va a escribir. Hay una prueba que las compara.
+    if (naceVencido(r.doc.cronograma.cierre, hoyIso)) continue
+    n++
   }
   return n
 }
