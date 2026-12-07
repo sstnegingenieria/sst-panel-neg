@@ -1478,7 +1478,7 @@ export interface SnapshotProyecto {
    *  AUSENTE en proyectos previos ⇒ NIT (migración perezosa del cliente). */
   cliente_tipo_identificacion?: 'nit' | 'cc'
   /** dic-2026 — el cliente tenía la identificación EN TRÁMITE al nacer el
-   *  proyecto: los PDFs imprimen «Identificación en trámite». true o AUSENTE. */
+   *  proyecto: los PDFs imprimen «<TIPO>: En trámite» (sin tipo: «IDENTIFICACIÓN»). true o AUSENTE. */
   cliente_identificacion_pendiente?: true
   asunto: string
   contacto?: string

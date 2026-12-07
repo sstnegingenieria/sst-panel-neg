@@ -141,7 +141,7 @@ export async function generarPdfCorte(
     y -= 20
 
     // ── Tarjeta de datos: SEIS campos en fila (2 × 3) ──
-    // dic-2026: rótulo por tipo (NIT / C.C.) e «Identificación en trámite».
+    // dic-2026: rótulo por tipo (NIT / C.C.); pendiente → «En trámite».
     // Celda fija de la cuadrícula: sin dato sigue saliendo «—».
     const ident = identificacionPdf({
       numero: corte.cliente_nit, tipo: corte.cliente_tipo_identificacion,

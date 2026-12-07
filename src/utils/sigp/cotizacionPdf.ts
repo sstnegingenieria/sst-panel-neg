@@ -74,7 +74,7 @@ export interface DatosPdfCotizacion {
   clienteNit?: string
   /** dic-2026: rótulo de la identificación (ausente ⇒ NIT, migración perezosa). */
   clienteTipoIdentificacion?: string
-  /** dic-2026: marca `identificacion_pendiente` → «Identificación en trámite». */
+  /** dic-2026: marca `identificacion_pendiente` → «<TIPO>: En trámite» (sin tipo: «IDENTIFICACIÓN»). */
   clienteIdentificacionPendiente?: boolean
   contacto?: string              // "Nombre · correo/teléfono"
   fechaEmision: Date
@@ -325,8 +325,8 @@ export async function generarPdfCotizacion(datos: DatosPdfCotizacion, assets: As
   {
     const vence = new Date(datos.fechaEmision.getTime() + datos.validezDias * 86_400_000)
     type Fila = { ico: string; etiqueta: string; valor: string; destacada?: boolean }
-    // dic-2026: rótulo por tipo (NIT / C.C. / C.E.) y «Identificación en
-    // trámite» con la marca pendiente (antes la fila se omitía).
+    // dic-2026: rótulo por tipo (NIT / C.C. / C.E.); con la marca pendiente
+    // la celda dice «En trámite» (antes la fila se omitía).
     const ident = identificacionPdf({
       numero: datos.clienteNit, tipo: datos.clienteTipoIdentificacion, pendiente: datos.clienteIdentificacionPendiente,
     })
