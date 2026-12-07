@@ -722,6 +722,8 @@ con el léxico de NEG; 2 con léxico fuerte de telecom; 9 llevan `4322xx`.** Los
 código» es un cambio de criterio del radar (código del panel, build y
 despliegue de `radar`), **no es parte de este documento**.
 
+*Esta medición se amplió el 7-dic-2026 (instrucción 14): contra el catálogo completo que el radar acepta, con el desglose de legítimo y ruido y la respuesta a IDIGER, en la §9.6.*
+
 ### 9.4 Lo que NO se pudo medir, y lo dudoso
 
 * **Cómo empareja el feed de SECOP II** (principal, adicionales, clase,
@@ -743,6 +745,25 @@ despliegue de `radar`), **no es parte de este documento**.
 * Sobre «estar en los 15 de SECOP»: ninguno de los códigos `43xx` está entre
   ellos, bajo cualquiera de los dos supuestos (exacto o por clase).
 
+* **(Instrucción 14) «Legítimo» no se midió: se aproximó.** No se leyó ningún
+  pliego. El 22 % de §9.6 es un piso mecánico (el texto coincide con el léxico
+  de NEG o con telecom fuerte); la lectura a ojo de una muestra sugiere que es
+  bajo. Ver la definición y su límite en §9.6.
+* **(Instrucción 14) «Torre real» por subcódigo es léxico, no lectura.** La
+  columna «estricto» de §9.7 (telecomunicaciones, antena, o torre con una
+  palabra de contexto de telecom) es una regla de la medición. Dos casos se
+  leyeron a mano y el léxico se equivocó en ambos sentidos: ver §9.7.
+* **(Instrucción 14) Un secundario del catálogo no demuestra que el proceso sea
+  de NEG.** Solo demuestra que una de las clases que el radar acepta aparece
+  en la lista de códigos. Si el feed de SECOP II empareja o no por secundarios
+  sigue sin poderse medir (§9.0).
+* **(Instrucción 14) Lo que cuesta construirlo** (código del radar, pruebas,
+  despliegue de `radar`, y el efecto sobre las alertas ya emitidas) **no se
+  midió**: aquí solo está el volumen que entraría.
+* **(Instrucción 14) Las cifras de «histórico»** mezclan periodos con otro
+  territorio y con otras modalidades de ingesta; sirven para ver si una señal
+  de la ventana es estable, no para dimensionar.
+
 ### 9.5 Cómo se recalcula
 
 ```
@@ -755,6 +776,257 @@ Desde la raíz de `sst-panel-web`. Corre
 vigente: no reimplementa el criterio. Tarda de 2 a 5 minutos y sale a la red.
 Imprime controles, el caso FONDIGER, y cada cifra con su denominador; la prueba
 **falla** si alguna cosecha queda truncada.
+
+La instrucción 14 añadió una segunda prueba al mismo archivo, `instrucción 14 —
+secundarios y subcódigos 4322xx` (§9.6 a §9.8). El **comando es el mismo**; para
+correr solo la nueva:
+
+```
+npx vitest run --config vitest.telecom-43.config.ts -t "instrucción 14"
+```
+
+Tarda unos 2 minutos. Cosecha tres veces el territorio y el país (base de
+43.905 procesos, secundarios del catálogo, código 43 de la ventana, histórico
+`4322xx`), compara cada cosecha con `count(*)` y además **falla** si el conteo
+de «extras» en territorio sale distinto desde la base completa que desde la
+cosecha por secundarios (control cruzado). El catálogo se importa de
+`secopMapeo.ts` (`FAMILIAS_RUP_NEG`, `CLASES_CON_ADJUDICACION_NEG`) y el
+veredicto hipotético sale de `clasificarProceso()`: no se reimplementa.
+
+
+### 9.6 El costo de leer los códigos secundarios, medido
+
+*Instrucción 14, medido el 7-dic-2026. Misma ventana (365 días desde el
+7-dic-2025), 4 modalidades, léxico v1.1. Territorio = Bogotá, Cundinamarca,
+Boyacá y Antioquia. Unidad: id del proceso.*
+
+**Qué se simuló.** Para cada proceso cuyo principal NO entra hoy, se miró si
+alguno de sus códigos **secundarios** cae en lo que el radar ya acepta
+(`FAMILIAS_RUP_NEG`: `7210`, `7215`, `8110`; `CLASES_CON_ADJUDICACION_NEG`:
+`301717`, `311628`, `831018`) y se le pasó ese código al `clasificarProceso()`
+real, con su territorio. «Extra» = hoy no entra y entraría. Un proceso sin
+principal y con texto que coincide ya entra hoy y no cuenta como extra.
+Control: el conteo de extras en territorio da **174** tanto desde la base
+completa (43.905 procesos) como desde la cosecha por secundarios.
+
+| | país | territorio NEG |
+|---|---|---|
+| procesos con algún secundario del catálogo | 886 | 385 |
+| …de ellos el radar ya persiste por el principal | n/m | 211 (54,8 %) |
+| **procesos extra al año** | **371** | **174** |
+| …sobre el piso de $20 M | 318 | **147** |
+| …bajo el piso / sin valor | 52 / 1 | 26 / 1 |
+| …≥ $20 M y ≤ $600 M · > $600 M | 276 · 42 | 117 · 30 |
+| referencias distintas (entidad + número) | 347 | 160 |
+| aumento sobre lo que el radar persiste hoy en territorio (6.238) | n/m | +2,8 % |
+
+*n/m = no medido para el país.* Los 174 entran con señal `codigo_en_familia`
+160, `codigo_en_clase_sin_texto` 10 y `codigo_en_clase_con_texto` 4. Por el
+secundario que los trae: `721015` 53, `721515` 17, `811015` 13, `311628` 11,
+`721029` 10, `721516` 9; el resto, de a pocos. Por familia del **principal**
+(lo que el radar hoy ve y descarta): `4619` 15, `8010` 10, `3912` 7, `7214` 7,
+`3911` 7, `4010` 6, `7212` 5, `2711` 5. El aumento es de unos 0,5 procesos por
+día, en su mayoría con un principal de otra familia (la clase válida solo
+aparece en la lista de secundarios).
+
+**Cómo se define «legítimo» (es un juicio, no un dato).** Un extra es
+**legítimo** si el texto de su objeto coincide con el léxico de NEG sin veto
+(`descartado_con_texto_coincidente`) o con el léxico fuerte de telecom de esta
+medición. Es un criterio **mecánico y conservador**: no leyó pliegos y deja
+fuera todo lo que NEG podría querer pero que el léxico no nombra. **Ruido** =
+ni lo uno ni lo otro. No significa «no es de NEG».
+
+| | extra | legítimo | ruido |
+|---|---|---|---|
+| territorio, todos | 174 | 37 (21,3 %) | 137 (78,7 %) |
+| territorio, ≥ $20 M | 147 | 33 (22,4 %) | 114 (77,6 %) |
+| país, todos | 371 | 83 (22,4 %) | 288 (77,6 %) |
+
+De los 37 legítimos en territorio, 35 lo son por el léxico de NEG y 2 por telecom
+fuerte. **De esos 2, uno es FONDIGER y el otro es un falso positivo del léxico**
+(«ascensores de la Torre B» de un edificio). Es decir: **leer secundarios trae
+exactamente 1 proceso de telecom de verdad al año en territorio**, y es el
+caso que motivó la medición. Con algún código `4322xx` hay 10 de los 174; los
+otros 9 no se leyeron uno a uno (uno de los que se ven es de puntos de red).
+
+**Una lectura a ojo, que es una muestra y no un dato.** Se leyeron las 38
+primeras filas «ruido» (territorio, ≥ $20 M, orden por id). Unas 10 parecen
+trabajo que NEG podría hacer aunque el léxico no lo nombre: red eléctrica de
+media tensión, alcantarillado y plantas de tratamiento, pozos, puntos de
+anclaje para trabajo en alturas, vivienda, pavimento. El resto es
+mantenimiento de aire acondicionado y extintores, gases medicinales,
+mobiliario, logística y papelería. Con esa lectura el «legítimo» estaría
+entre **~22 % (piso mecánico) y ~40 %**, con n = 38 y sin leer ningún pliego:
+**no usarlo como cifra, solo como orden de magnitud.**
+
+**IDIGER `FONDIGER-SA-MC-003-2026`, las dos fases.** Consultados los dos ids:
+
+| id | principal | secundarios | hoy | leyendo secundarios |
+|---|---|---|---|---|
+| `CO1.REQ.11216558` (23-oct) | `43222600` | ninguno | no | **NO** |
+| `CO1.REQ.11452254` (1-dic) | `72141100` | `43221700`, `43222600`, `43222900`, `72103300` | no | **SÍ** (`codigo_en_familia`, por `72103300`, familia `7210`) |
+
+* **Fase 2: sí**, y solo porque `72103300` está entre los secundarios.
+* **Fase 1: no.** No tiene secundarios; su único código es `43222600`, que no
+  está en el catálogo. **Leer secundarios no la recupera por ninguna vía.**
+  Para ver la fase 1 haría falta añadir `43222600` como código del radar, que
+  tiene 61 procesos al año con 4 de torre real (6,6 %), ver §9.7.
+* Los dos son Bogotá, selección abreviada de menor cuantía, $472.816.570.
+  Con la lectura de secundarios el radar vería el proceso al publicarse la
+  fase 2, el 1-dic-2026; la fase 1 (23-oct) queda perdida.
+
+**Contradicciones con lo escrito antes** (no se borran las cifras viejas; se
+marcan aquí):
+
+* §9.3 daba 161 procesos no persistidos hoy (solo `7210`, `7215`, `8110`).
+  Con el catálogo completo (tres familias **y** tres clases) son **174** en
+  territorio; 14 de ellos entran por una de las tres clases (por el primer
+  secundario reconocido). 161 + 14 no cuadra exacto con 174 y **no se auditó
+  la diferencia** (otra fecha de corte, y las clases pueden compartir proceso).
+* §9.3 dice «32 coinciden con el léxico de NEG» y «2 con léxico fuerte de
+  telecom» (sobre 161). Aquí son 35 y 2 (sobre 174); de esos 2, uno es el
+  falso positivo de «Torre B». Si el «2» de §9.3 era el mismo caso, entonces
+  telecom real era 1 también allí: **no se verificó**.
+
+### 9.7 Subcódigo por subcódigo de la clase 4322
+
+*Procesos con algún `4322xx` en la ventana: 385 (país, 4 modalidades), de los
+que 26 tienen léxico fuerte de telecom: **reproduce §9.1 (385 y 26)**. Hay 72
+subcódigos distintos; un proceso puede llevar varios, así que las filas no
+suman 385.*
+
+**Definiciones.** «Procesos/año» = con ese código en **cualquier** posición,
+país, ventana. «De torre real» = léxico «estricto» (telecomunicaciones, antena,
+o torre acompañada de una palabra de contexto de telecom: autosoportada,
+venteada, celosía, radio, celular, comunicaciones, fibra…). Es **una regla
+léxica, no lectura de pliegos**. «% señal» = estricto ÷ procesos/año.
+«Histórico» = desde siempre, 4 modalidades, país. «Principal» = el código es
+el principal del proceso. «Recupera» = si **solo ese código** se añadiera
+(a nivel de código, mirando solo el principal) cuántos procesos de territorio,
+≥ $20 M y no persistidos hoy entrarían, y cuántos de ellos de torre real.
+
+| código | nombre | procesos/año | territorio | torre real | % señal (año) | torre real / histórico | ¿principal? año (país/terr.) · histórico | recupera (principal) |
+|---|---|---|---|---|---|---|---|---|
+| `43222600` | Equipo de servicio de red | 61 | 41 | 4 | 6,6 % | 14 de 429 (3,3 %) | sí · 45/27 · 411 | 22 (1 de torre) |
+| `43221700` | Equipo fijo de red y componentes | 46 | 31 | 8 | 17,4 % | 26 de 267 (9,7 %) | sí · 36/22 · 257 | 19 (4) |
+| `43223300` | Dispositivos de conectividad / Datacom | 34 | 25 | 1 | 2,9 % | 5 de 173 (2,9 %) | sí · 26/18 · 165 | 18 (1) |
+| `43222500` | Equipo de seguridad de red | 33 | 29 | 0 | 0 % | 1 de 221 | sí · 29/25 · 217 | 25 (0) |
+| `43221722` | Equipo fijo de red y componentes | 17 | 11 | 0 | 0 % | 1 de 66 | sí · 12/9 · 61 | 5 (0) |
+| `43222501` | Equipo de seguridad de red | 17 | 10 | 0 | 0 % | 0 de 156 | sí · 15/10 · 154 | 7 (0) |
+| `43221706` | Equipo fijo de red y componentes | 14 | 9 | 2 | 14,3 % | 10 de 66 (15,2 %) | sí · 13/8 · 65 | 8 (2) |
+| `43222609` | Equipo de servicio de red | 13 | 7 | 0 | 0 % | 3 de 63 | sí · 11/6 · 61 | 6 (0) |
+| `43221500` | Gestión de llamadas | 12 | 10 | 0 | 0 % | 1 de 73 | sí · 11/9 · 72 | 8 (0) |
+| `43221701` | Equipo fijo de red y componentes | 10 | 10 | 0 | 0 % | 0 de 32 | sí · 10/10 · 32 | 7 (0) |
+| `43222606` | Equipo de servicio de red | 9 | 1 | 1 | 11,1 % | 1 de 31 | sí · 9/1 · 31 | 1 (0) |
+| `43222800` | Equipo de telefonía | 9 | 7 | 0 | 0 % | 1 de 73 | sí · 7/5 · 71 | 4 (0) |
+| `43222612` | Equipo de servicio de red | 11 | 4 | 0 | 0 % | 0 de 45 | sí · 5/1 · 38 | 1 (0) |
+| `43223303` | Dispositivos de conectividad / Datacom | 8 | 4 | 0 | 0 % | 0 de 44 | sí · 7/4 · 43 | 4 (0) |
+| `43221721` | Equipo fijo de red y componentes | 8 | 3 | 0 | 0 % | 3 de 75 | sí · 7/2 · 73 | 2 (0) |
+| `43221800` | Dispositivos de red óptica | 7 | 5 | 0 | 0 % | 2 de 35 | sí · 3/2 · 31 | 2 (0) |
+| **`43222903`** | **Accesorios de equipo de telefonía** | **6** | **4** | **4** | **66,7 %** (fuerte: 6 de 6) | **29 de 37 (78,4 %)** | **sí · 6/4 · 37** | **4 (4)** |
+| `43223100` | Infraestructura de redes móviles y digitales | 5 | 3 | 0 | 0 % | 1 de 51 | sí · 4/2 · 50 | 2 (0) |
+| `43221712` | Equipo fijo de red y componentes | 5 | 3 | 2 | 40,0 % | 7 de 19 (36,8 %) | sí · 5/3 · 19 | 3 (0) |
+| `43222817` | Equipo de telefonía | 4 | 1 | 0 | 0 % | 7 de 21 (33,3 %) | sí · 4/1 · 20 | 0 (0) |
+| `43222900` | Accesorios de equipo de telefonía | 3 | 2 | 1 | 33,3 % | 5 de 14 (35,7 %) | **sí** · 1/**0** · 12 | 0 (0) |
+| `43221709` | Equipo fijo de red y componentes | 2 | 1 | 1 | 50,0 % | 2 de 7 (28,6 %) | sí · 1/1 · 6 | 1 (1) |
+| `43223340` | Dispositivos de conectividad / Datacom | 2 | 2 | 2 | 100 % | 2 de 8 (25,0 %) | sí · 2/2 · 8 | 2 (2) |
+| `43221729` | Equipo fijo de red y componentes | 1 | 0 | 0 | 0 % | 5 de 10 (50,0 %) | sí · 0/0 · 9 | 0 (0) |
+| otros 48 subcódigos | (varias clases) | 83 en total | 52 | 0 | 0 % | 26 de 546 (4,8 %) | sí · 65 · 528 (suma) | n/m por código |
+
+*(Los 48 restantes no se desglosan aquí: tienen 4 procesos o menos y ninguno
+de torre real en la ventana; el desglose uno por uno de los 72 sale en la
+medición. 65 de los 72 subcódigos aparecen como principal en la ventana y 71
+en el histórico: **casi todos los `4322xx` se usan como código principal**, así
+que añadir cualquiera de ellos sí cambia qué entra.)*
+
+**Lo que el desglose dice, por código.**
+
+* **`43222903`** es el único con señal alta **y** volumen en el histórico. Ver §9.8
+  para la corrección de la cifra «6 de 6».
+* **`43222900`: NO es cierto que «nunca aparece como principal».** Aparece:
+  1 proceso en la ventana (país, 4 modalidades; 10 con todas las modalidades),
+  12 en el histórico (país, 4 modalidades) y 51 filas en todo el dataset; en la ventana los
+  últimos son cableado/fibra, tablets y convenios de ligas deportivas. **Lo
+  que sí es cierto:** en territorio, ventana y 4 modalidades da **0**. Por eso
+  añadirlo no recupera nada hoy, pero no porque sea siempre secundario.
+* **`43222600`** (el principal de la fase 1 de FONDIGER) es el subcódigo más
+  grande de la clase: 61 procesos al año con 4 de torre real (6,6 %); de los 22
+  que recuperaría en territorio ≥ $20 M, **1** es de torre (el propio
+  FONDIGER).
+* **`43221700`** y **`43221706`** traen antenas (satelital, direccionales) pero
+  mezcladas con routers y switches: 17,4 % y 14,3 % en la ventana, 9,7 % y
+  15,2 % en el histórico.
+* **`43223340`, `43221709`, `43221712`, `43222900`** tienen 50–100 % o 33–40 %
+  en la ventana, pero con 2 a 5 procesos al año; en el histórico caen a
+  25–37 %. No es señal estable: es n pequeño.
+
+**Dos casos leídos a mano, donde el léxico se equivocó.**
+
+* `43223340` = «laboratorio de transmisión digital, herramienta de
+  telecomunicaciones» (Boyacá, $146 M, **un mismo objeto en dos ids**,
+  dotación de laboratorio educativo). El léxico dice 100 % torre real; **no es
+  torre ni obra de NEG**.
+* `43222903` en Guainía (SENA, 2 ids de 1 referencia): «traslado, adecuación y
+  puesta en funcionamiento de la **torre de alturas** del centro ambiental»: es
+  una torre de entrenamiento de trabajo en alturas, no de comunicaciones. El
+  léxico estricto la deja fuera (correcto); el léxico fuerte la cuenta.
+
+### 9.8 El menú que queda
+
+*No decide el alcance: pone el número al lado. La decisión es de Giovanny.*
+
+**Ratificar `43222903` como «añadir», con una corrección.**
+
+| medida | cifra |
+|---|---|
+| ventana, país | 6 procesos (3 referencias); léxico fuerte 6 de 6 |
+| ventana, territorio NEG | 4 ids (2 referencias), 4 de 4 de torre real, 4 de 4 ≥ $20 M, ninguno persistido hoy |
+| histórico, país | 37 procesos, 29 de torre real (78,4 %); 31 en territorio, 26 de torre real |
+| aparece como principal | sí: 37 de 37 en el histórico (nunca solo como secundario) |
+
+* **Confirmado: 4 de 4 en territorio en la ventana.**
+* **Corregido: «6 de 6 son torres de comunicaciones» no se sostiene.** Son 6
+  de 6 con léxico «torre», pero **2 ids (1 referencia, SENA Guainía, fuera de
+  territorio) son una torre de alturas**, no de telecom. Torres de
+  comunicaciones: 4 de 6 en el país (66,7 %) y 29 de 37 en el histórico (78,4
+  %). Sigue siendo la mayor señal de toda la clase.
+* Volumen: 4 procesos al año en territorio (**2 referencias**). Se añade por
+  precisión, no por volumen.
+
+**Candidatos nuevos con señal ≥ 50 %: ninguno que aguante.** Con el criterio
+«≥ 50 % de torre real en la ventana» pasan tres códigos, pero ninguno es
+robusto:
+
+| código | ventana | histórico | por qué se marca como dudoso |
+|---|---|---|---|
+| `43223340` | 2 de 2 (100 %) | 2 de 8 (25 %) | los 2 son el mismo objeto de dotación de laboratorio: falso positivo del léxico, ver §9.7 |
+| `43221709` | 1 de 2 (50 %) | 2 de 7 (28,6 %) | n = 2; un proceso de mástiles y antenas de aeropuerto ($600 M) y otro de material didáctico |
+| `43222903` | 4 de 6 (66,7 %) | 29 de 37 (78,4 %) | **este sí aguanta** |
+| `43221729` | 0 de 1 | 5 de 10 (50 %) | solo en el histórico, 0 torres reales en la ventana: no recupera nada hoy |
+
+También por encima de 50 % en el histórico y con n muy pequeño: `43221703`
+(3 de 6), sin torre real en la ventana. **Se marcan, no se recomiendan.**
+
+**Descartados con su cifra** (señal de torre real en la ventana · en el
+histórico): `43222600` 6,6 % · 3,3 %; `43221700` 17,4 % · 9,7 %; `43221706`
+14,3 % · 15,2 %; `43223300` 2,9 % · 2,9 %; `43221712` 40 % (n = 5) · 36,8 %;
+`43222900` 33,3 % (n = 3) · 35,7 %; `43222817` 0 % · 33,3 %; el resto de la
+clase, 0 % a 15 %. **Ninguno pasa de 50 % con un volumen que lo justifique.**
+
+**Lo que cuesta cada vía, medido.**
+
+| vía | extra al año (territorio) | ≥ $20 M | de telecom real |
+|---|---|---|---|
+| leer secundarios del catálogo (§9.6) | 174 | 147 | 1 (FONDIGER fase 2) |
+| añadir `43222903` (a nivel de código) | 4 | 4 | 4 |
+| añadir `43222600` | 22 | 22 | 1 |
+| añadir `43221700` | 19 | 19 | 4 |
+| clase `4322` entera, por principal (cifra de §9.1, no recalculada) | 209 | 183 | 16 con léxico fuerte (no «estricto») |
+
+La relación señal/ruido de cada fila es la que está al lado: la decisión de
+cuál asumir es de Giovanny. Lo que esta medición **no** dice es cuántas de las
+torres de `43222903` y de los `43221700` son compras que NEG podría suministrar
+(equipo) y cuántas obra: eso exige leer los pliegos.
 
 ---
 

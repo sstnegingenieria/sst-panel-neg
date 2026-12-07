@@ -32,6 +32,7 @@ import { describe, it, expect } from 'vitest'
 import { createHash } from 'node:crypto'
 import {
   ingerirSecop, sePersiste, PISO_PRESUPUESTO_COP, bajoElPiso, type FilaSecop,
+  clasificarProceso, origenCodigoNeg, FAMILIAS_RUP_NEG, CLASES_CON_ADJUDICACION_NEG,
 } from '../../src/utils/sigp/secopMapeo'
 import {
   TERMINOS_NEG, NEGATIVOS_NEG, VOCABULARIO_NEG_VERSION, normalizarObjeto,
@@ -382,6 +383,147 @@ describe('telecom / familia 43 — medición', () => {
       p(`    7214 por código (principal, territorio): ${contar(R.filter(x => x.enTerritorio && x.principal?.startsWith('7214')), x => x.principal ?? '').slice(0, 10).map(([c, n]) => `${c} ${n}`).join(' · ')}`)
     }
     p(`  nombre 72141100: ${nom.get('72141100') ?? '(sin nombre en PAA)'} · clase 721411: ${nom.get('721411') ?? '(sin nombre)'} · familia 7214: ${nom.get('7214') ?? '(sin nombre)'}`)
+    p('════════════════════════════════════════════════════════')
+    console.log('\n' + L.join('\n') + '\n')
+  }, 900_000)
+})
+
+// ── Instrucción 14: secundarios, subcódigos 4322xx ──────────────────────────
+// «Estricto» = torre/telecom de verdad según el TEXTO: telecomunicaciones o
+// antena, o «torre» acompañada de una palabra de contexto de telecom. Es una
+// aproximación léxica de la medición (un juicio), no un dato de SECOP.
+const CONTEXTO_TORRE = /(TELECOM|ANTENA|AUTOSOPORT|VENTEAD|ARRIOSTR|CELOSIA|RADIO|CELULAR|COMUNICACION|FIBRA|MICROONDA|OPERADOR)/
+const textoDe = (f: FilaSecop) => normalizarObjeto(`${String(f.nombre_del_procedimiento ?? '')} ${String(f.descripci_n_del_procedimiento ?? '')}`)
+const esEstricto = (txt: string) =>
+  /\bTELECOMUNICACIONES?\b/.test(txt) || /\bANTENAS?\b/.test(txt) || (/\bTORRES?\b/.test(txt) && CONTEXTO_TORRE.test(txt))
+/** Prefijo SoQL de un código del catálogo del radar en categorias_adicionales (con y sin punto tras V1). */
+const patSec = (cod: string) => { const r = cod.replace(/^V1\.?/, ''); return [`categorias_adicionales like '%V1${r}%'`, `categorias_adicionales like '%V1.${r}%'`] }
+const catalogoRadar = [...FAMILIAS_RUP_NEG, ...CLASES_CON_ADJUDICACION_NEG]
+const recon = (c: string) => origenCodigoNeg('V1.' + c) !== null
+
+describe('instrucción 14 — secundarios y subcódigos 4322xx', () => {
+  it('9.6 / 9.7 / 9.8', async () => {
+    const ahora = new Date()
+    const desde = new Date(ahora.getTime() - DIAS_VENTANA * 86_400_000).toISOString().slice(0, 10)
+    const L: string[] = []
+    const p = (s = '') => { L.push(s) }
+    const opciones = { terminos: TERMINOS_NEG, negativos: NEGATIVOS_NEG, vocabulario_version: VOCABULARIO_NEG_VERSION }
+    const MOD = clausulaIn('modalidad_de_contratacion', MODALIDADES_INGESTA)
+    const VENT = `fecha_de_publicacion_del >= '${desde}T00:00:00'`
+    const TERR = clausulaIn('departamento_entidad', DEPARTAMENTOS_INGESTA)
+
+    p('════════ INSTRUCCIÓN 14 — SECUNDARIOS Y SUBCÓDIGOS 4322xx ════════')
+    p(`Medición: ${ahora.toISOString()} · ventana publicación >= ${desde} (${DIAS_VENTANA} días) · léxico NEG ${VOCABULARIO_NEG_VERSION}`)
+    p(`Catálogo que el radar acepta (importado, no copiado): ${catalogoRadar.join(', ')}`)
+
+    // Mapa id -> texto crudo, para el léxico «estricto».
+    const textos = new Map<string, string>()
+    const registrar = (filas: FilaSecop[]) => { for (const f of filas) { const id = String(f.id_del_proceso ?? ''); if (id && !textos.has(id)) textos.set(id, textoDe(f)) } }
+    const hipotetico = (x: Proc) => {
+      const rec = x.codigos.filter(c => c !== x.principal && recon(c))
+      if (!rec.length) return { rec, ok: false, senal: '' }
+      const h = clasificarProceso('V1.' + rec[0], x.doc.objeto, TERMINOS_NEG, { departamento: x.doc.entidad.departamento }, NEGATIVOS_NEG)
+      return { rec, ok: SENALES_OK.has(h.senal_previa ?? h.senal), senal: h.senal_previa ?? h.senal }
+    }
+    /** Extra = hoy NO entra (ni sin territorio) y SÍ entraría mirando los secundarios. */
+    const esExtra = (x: Proc) => !x.capturadoSinTerritorio && hipotetico(x).ok
+    const legitimo = (x: Proc) => x.c.descartado_con_texto_coincidente || x.fuerte.length > 0
+
+    // ── Controles de formato ────────────────────────────────────────────────
+    p('\n── Controles ──')
+    const conPunto = await conteoTotal(`${VENT} AND ${MOD} AND categorias_adicionales like '%V1.7%'`)
+    const sinPunto = await conteoTotal(`${VENT} AND ${MOD} AND categorias_adicionales like '%V17%'`)
+    p(`  formato de categorias_adicionales (filas, ventana): con punto «V1.7…» ${conPunto} · sin punto «V17…» ${sinPunto} (se consultan las dos formas)`)
+
+    // ── (1) Base: todo el territorio, ventana, 4 modalidades ────────────────
+    const filasB = await traer(`${VENT} AND ${MOD} AND ${TERR}`)
+    registrar(filasB)
+    const B = procesar(filasB, opciones)
+    p(`Base territorio (ventana, 4 modalidades, ${DEPARTAMENTOS_INGESTA.join('+')}): ${filasB.length} filas · ${B.length} procesos tras ingerirSecop() · el radar persiste hoy ${B.filter(x => x.capturado).length} (${pct(B.filter(x => x.capturado).length, B.length)})`)
+    const clausulaSec = catalogoRadar.flatMap(patSec).join(' OR ')
+    const filasS = await traer(`${VENT} AND ${MOD} AND (${clausulaSec})`)
+    registrar(filasS)
+    const S = procesar(filasS, opciones)
+    const ST = S.filter(x => x.enTerritorio)
+    p(`Cosecha por secundarios del catálogo (todo el país): ${filasS.length} filas · ${S.length} procesos · en territorio ${ST.length}`)
+
+    const extraP = S.filter(esExtra)
+    const extraT = extraP.filter(x => x.enTerritorio)
+    const extraBT = B.filter(esExtra)
+    p(`Control cruzado: extras en territorio desde la cosecha por secundarios ${extraT.length} · desde la base completa ${extraBT.length}`)
+    expect(extraBT.length).toBe(extraT.length)
+
+    const bloqueExtra = (nombre: string, E: Proc[]) => {
+      const sp = E.filter(sobrePiso), sv = E.filter(sinValor), bp = E.filter(x => bajoElPiso(x.doc.presupuesto_oficial))
+      const lg = E.filter(legitimo), lgP = sp.filter(legitimo)
+      const lgLex = E.filter(x => x.c.descartado_con_texto_coincidente), lgTel = E.filter(x => x.fuerte.length > 0)
+      p(`  [${nombre}] procesos extra: ${E.length} · ≥$20M: ${sp.length} · bajo el piso: ${bp.length} · sin valor: ${sv.length} · referencias distintas: ${refsDistintas(E)}`)
+      p(`     legítimos (léxico NEG o telecom fuerte): ${frac(lg.length, E.length)} · de los ≥$20M: ${frac(lgP.length, sp.length)} · ruido: ${frac(E.length - lg.length, E.length)}`)
+      p(`     (léxico NEG ${lgLex.length} · telecom fuerte ${lgTel.length} · ambos ${E.filter(x => x.c.descartado_con_texto_coincidente && x.fuerte.length > 0).length})`)
+      p(`     ≥$20M ≤$600M: ${sp.filter(x => x.doc.presupuesto_oficial <= TOPE_PERFIL).length} · >$600M: ${sp.filter(x => x.doc.presupuesto_oficial > TOPE_PERFIL).length}`)
+    }
+    p('\n── (1) Leer secundarios contra el catálogo que el radar YA acepta ──')
+    p(`Procesos con algún secundario del catálogo: país ${S.length}, territorio ${ST.length}. De ellos, el radar ya persiste por el principal (territorio): ${frac(ST.filter(x => x.capturado).length, ST.length)}`)
+    bloqueExtra('PAÍS', extraP)
+    bloqueExtra('TERRITORIO NEG', extraT)
+    const extraTP = extraT.filter(sobrePiso)
+    p(`  Aumento sobre lo persistido hoy en territorio: +${extraT.length} sobre ${B.filter(x => x.capturado).length} (${pct(extraT.length, B.filter(x => x.capturado).length)}); solo ≥$20M: +${extraTP.length}`)
+    p(`  Extra por señal hipotética: ${contar(extraT, x => hipotetico(x).senal).map(([k, n]) => `${k} ${n}`).join(' · ')}`)
+    p(`  Extra por código secundario que lo trae (primero reconocido): ${contar(extraT, x => hipotetico(x).rec[0].slice(0, 6)).map(([k, n]) => `${k} ${n}`).join(' · ')}`)
+    p(`  Extra por familia del principal (4 dígitos): ${contar(extraT, x => (x.principal ?? 'sin principal').slice(0, 4)).slice(0, 20).map(([k, n]) => `${k} ${n}`).join(' · ')}`)
+    p(`  Extra con principal sin código (null): ${extraT.filter(x => x.principal === null).length}`)
+    p(`  De los extra en territorio: con algún 4322xx ${extraT.filter(tieneTelecom43).length} · con telecom fuerte ${extraT.filter(x => x.fuerte.length > 0).length} · con telecom estricto ${extraT.filter(x => esEstricto(textos.get(x.id) ?? '')).length}`)
+    p('  Muestra de RUIDO (territorio, ≥$20M, sin léxico NEG ni telecom), hasta 40:')
+    for (const x of extraTP.filter(x => !legitimo(x)).slice(0, 40)) p(`    · ${linea(x)}`)
+    p('  Muestra de LEGÍTIMOS (territorio, ≥$20M), hasta 25:')
+    for (const x of extraTP.filter(legitimo).slice(0, 25)) p(`    · ${linea(x)}`)
+
+    // ── IDIGER ──────────────────────────────────────────────────────────────
+    p(`\n── IDIGER ${REFERENCIA_PATRON}: las dos fases ──`)
+    const filasId = await traer(`id_del_proceso in(${['CO1.REQ.11216558', 'CO1.REQ.11452254'].map(literalSoql).join(',')})`)
+    registrar(filasId)
+    const ID = procesar(filasId, opciones)
+    expect(ID.length).toBe(2)
+    for (const x of ID) {
+      const h = hipotetico(x)
+      p(`  ${x.id} · publicado ${x.doc.cronograma.publicacion ?? 'n/d'} · principal ${x.principal} · secundarios [${x.codigos.filter(c => c !== x.principal).join(',') || 'ninguno'}] · hoy: ${x.c.veredicto} (${x.c.senal}) · leyendo secundarios: ${h.ok ? 'SÍ (' + h.senal + ' por ' + h.rec.join(',') + ')' : 'NO'} · ${x.doc.entidad.departamento} · ${cop(x.doc.presupuesto_oficial)}`)
+      const catPrinc = recon(x.principal ?? '')
+      p(`     principal en catálogo: ${catPrinc ? 'sí' : 'no'} · secundarios en catálogo: [${x.codigos.filter(c => c !== x.principal && recon(c)).join(',') || 'ninguno'}] · 4322xx en algún código: [${x.codigos.filter(c => c.startsWith('4322')).join(',') || 'ninguno'}]`)
+    }
+
+    // ── (2) Subcódigos 4322xx ───────────────────────────────────────────────
+    p('\n── (2) Subcódigos 4322xx, uno por uno ──')
+    const filasV = await traer(`(starts_with(codigo_principal_de_categoria,'V1.43') OR categorias_adicionales like '%V143%') AND ${VENT} AND ${MOD}`)
+    registrar(filasV)
+    const V = procesar(filasV, opciones)
+    const filasH = await traer(`(starts_with(codigo_principal_de_categoria,'V1.4322') OR categorias_adicionales like '%V14322%') AND ${MOD}`)
+    registrar(filasH)
+    const H = procesar(filasH, opciones)
+    p(`Cosecha ventana (código 43 en cualquier posición): ${filasV.length} filas · ${V.length} procesos · histórico 4322xx: ${filasH.length} filas · ${H.length} procesos`)
+    const est = (x: Proc) => esEstricto(textos.get(x.id) ?? '')
+    const v4322 = V.filter(tieneTelecom43)
+    p(`Procesos con algún 4322xx en la ventana: ${v4322.length} · con léxico fuerte ${v4322.filter(x => x.fuerte.length > 0).length} · estricto ${v4322.filter(est).length}`)
+    const subcods = [...new Set(v4322.flatMap(x => x.codigos.filter(c => c.startsWith('4322'))))]
+    const sub = (X: Proc[], c: string) => X.filter(x => x.codigos.includes(c))
+    const nom = await nombres(subcods)
+    p('Columnas: código · nombre · procesos/año (país) · territorio · fuerte · estricto · %fuerte · %estricto · PRINCIPAL año (país/territorio) · PRINCIPAL histórico (país) · histórico total (país) · histórico estricto · [leer solo el principal] recupera territorio ≥$20M (no persistidos hoy) · [leyendo cualquier posición] recupera territorio ≥$20M')
+    const filasTabla: { c: string; n: number; est: number; fue: number; nH: number; estH: number }[] = []
+    for (const c of subcods.sort((a, b) => sub(v4322, b).length - sub(v4322, a).length)) {
+      const X = sub(v4322, c), XT = X.filter(x => x.enTerritorio)
+      const XH = sub(H, c)
+      const pr = X.filter(x => x.principal === c), prH = XH.filter(x => x.principal === c)
+      const recP = pr.filter(x => x.enTerritorio && sobrePiso(x) && !x.capturado)
+      const recA = X.filter(x => x.enTerritorio && sobrePiso(x) && !x.capturado)
+      p(`  ${c} · ${nom.get(c) ?? nom.get(c.slice(0, 6)) ?? '(sin nombre)'} · ${X.length} · ${XT.length} · ${X.filter(x => x.fuerte.length > 0).length} · ${X.filter(est).length} · ${pct(X.filter(x => x.fuerte.length > 0).length, X.length)} · ${pct(X.filter(est).length, X.length)} · principal ${pr.length}/${pr.filter(x => x.enTerritorio).length} · principal hist ${prH.length} · hist ${XH.length} (estricto ${XH.filter(est).length}) · recupera(principal) ${recP.length} (estricto ${recP.filter(est).length}) · recupera(cualquiera) ${recA.length} (estricto ${recA.filter(est).length})`)
+      filasTabla.push({ c, n: X.length, est: X.filter(est).length, fue: X.filter(x => x.fuerte.length > 0).length, nH: XH.length, estH: XH.filter(est).length })
+    }
+    for (const c of ['43222903', ...filasTabla.filter(f => f.n >= 1 && f.est / f.n >= 0.5).map(f => f.c)].filter((v, i, a) => a.indexOf(v) === i)) {
+      const X = sub(v4322, c), XH = sub(H, c)
+      p(`  Detalle ${c}: ventana país ${X.length} (estricto ${X.filter(est).length}, fuerte ${X.filter(x => x.fuerte.length > 0).length}) · ventana territorio ${X.filter(x => x.enTerritorio).length} (estricto ${X.filter(x => x.enTerritorio && est(x)).length}) · histórico país ${XH.length} (estricto ${XH.filter(est).length}) · histórico territorio ${XH.filter(x => x.enTerritorio).length} (estricto ${XH.filter(x => x.enTerritorio && est(x)).length})`)
+      for (const x of X.slice(0, 12)) p(`     · ${linea(x)}`)
+    }
+    p('  Procesos 4322xx con léxico fuerte en la ventana (hasta 60), para juzgar «torre real» a mano:')
+    for (const x of v4322.filter(x => x.fuerte.length > 0).slice(0, 60)) p(`    · ${est(x) ? '[E]' : '[ ]'} ${linea(x)}`)
     p('════════════════════════════════════════════════════════')
     console.log('\n' + L.join('\n') + '\n')
   }, 900_000)
