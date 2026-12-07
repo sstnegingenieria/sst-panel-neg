@@ -184,11 +184,17 @@ describe('la obligación de cierre, día por día', () => {
   })
 
   it('viernes 4: el FESTIVO corre el umbral un día antes que el conteo lunes–viernes', async () => {
-    // El conteo plano (`diasHabilesEntre`, lunes–viernes sin festivos) ve 4
-    // días hasta el 10 y NO avisaría. El criterio de licitación, que resta el
-    // festivo del 8, ve 3 y avisa. La diferencia es exactamente un día — y es
-    // el día en que todavía se puede hacer algo.
-    expect(diasHabilesEntre('2026-12-04', '2026-12-10')).toBe(4)
+    // El conteo plano (lunes–viernes SIN festivos) ve 4 días hasta el 10 y NO
+    // avisaría. El criterio de licitación, que resta el festivo del 8, ve 3 y
+    // avisa. La diferencia es exactamente un día — y es el día en que todavía
+    // se puede hacer algo.
+    // (Desde ceeef6b `diasHabilesEntre` YA conoce los festivos: dejó de ser
+    // el conteo plano que esta prueba usaba como contraste. El plano se
+    // cuenta aquí a mano, y `diasHabilesEntre` debe coincidir con la corrida.)
+    const lunesAViernes = ['2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10']
+      .filter((d) => { const w = new Date(`${d}T12:00:00Z`).getUTCDay(); return w >= 1 && w <= 5 }).length
+    expect(lunesAViernes).toBe(4)
+    expect(diasHabilesEntre('2026-12-04', '2026-12-10')).toBe(3)
     expect((await avisosDe('catam'))[0].dias_habiles_utiles).toBe(3)
 
     // Y el umbral quedó donde debe: un día más allá todavía no avisa.
