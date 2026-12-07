@@ -148,6 +148,23 @@ export function partir(texto: string, font: PDFFont, size: number, maxAncho: num
   return lineas
 }
 
+/**
+ * Celda de CÓDIGO de las tablas de ítems (cotización, OC, preliquidación,
+ * corte). Los códigos reales no tienen espacios (p. ej. CCPIPM10565001) y
+ * medidos en una sola línea desbordan su columna y pisan la DESCRIPCIÓN. Aquí
+ * se parten POR CARÁCTER dentro de `anchoUtil` (ancho de la columna menos su
+ * aire), sin reducir la fuente: la fila crece, la columna no. Con espacios
+ * parte por palabra (contrato de `partir`). Vacío → `vacio` (una línea, p. ej.
+ * «—») o ninguna línea si `vacio` es ''.
+ */
+export function lineasCodigo(
+  codigo: string | null | undefined, font: PDFFont, size: number, anchoUtil: number, vacio = '',
+): string[] {
+  const c = (codigo ?? '').trim()
+  if (!c) return vacio ? [vacio] : []
+  return partir(c, font, size, anchoUtil)
+}
+
 /** Máximo `max` líneas; la última termina en … si el texto sigue. */
 export function partirMax(texto: string, font: PDFFont, size: number, maxAncho: number, max: number): string[] {
   const lineas = partir(texto, font, size, maxAncho)
@@ -412,7 +429,12 @@ export async function generarPdfCotizacion(datos: DatosPdfCotizacion, assets: As
     const lineas = partirMax(it.descripcion, fR, FT_CUERPO, wDesc - 12, 40)
     // Matriz→NEG: la etiqueta del factor ocupa un renglón extra bajo la descripción
     const hFactor = it.valor_matriz !== undefined && it.factor_etiqueta ? 8.5 : 0
-    return { lineas, hFactor, h: lineas.length * LH_CUERPO + hFactor + PAD_FILA }
+    // hotfix dic-2026: el CÓDIGO se parte dentro de su columna (antes, en una
+    // sola línea, invadía la descripción); la fila crece al mayor de los dos.
+    const codLineas = lineasCodigo(it.codigo, fS, 7, col.cod - 6, '—')
+    const hDesc = lineas.length * LH_CUERPO + hFactor + PAD_FILA
+    const hCod = codLineas.length * LH_CUERPO + PAD_FILA
+    return { lineas, codLineas, hFactor, h: Math.max(hDesc, hCod) }
   }
   const H_ENC_GRUPO = 26   // 10 de aire + 16 del renglón con regla (antes 37)
 
@@ -446,7 +468,7 @@ export async function generarPdfCotizacion(datos: DatosPdfCotizacion, assets: As
 
     let fila = 0
     for (const it of itemsG) {
-      const { lineas, hFactor, h: hFila } = filaDe(it)
+      const { lineas, codLineas, hFactor, h: hFila } = filaDe(it)
       if (y - hFila < MARGEN_INF) { nuevaPagina(); encabezadoTabla(); encabezadoGrupo(g, true) }
       if (fila % 2 === 1)
         page.drawRectangle({ x: MARGEN, y: y - hFila + 3, width: CONTENIDO, height: hFila, color: ZEBRA })
@@ -455,8 +477,9 @@ export async function generarPdfCotizacion(datos: DatosPdfCotizacion, assets: As
       // centro de la fila (baseline = centro − 0.35·size, mitad de la versal).
       const cFila = y + 3 - hFila / 2
       const base = (n: number, size: number) => cFila - 0.35 * size + ((n - 1) * LH_CUERPO + hFactor) / 2
-      const cod = it.codigo || '—'
-      page.drawText(cod, { x: xCod + col.cod / 2 - fS.widthOfTextAtSize(cod, 7) / 2, y: base(1, 7), size: 7, font: fS, color: GRIS_MEDIO })
+      const yCod = cFila - 0.35 * 7 + ((codLineas.length - 1) * LH_CUERPO) / 2
+      codLineas.forEach((c, i) =>
+        page.drawText(c, { x: xCod + col.cod / 2 - fS.widthOfTextAtSize(c, 7) / 2, y: yCod - i * LH_CUERPO, size: 7, font: fS, color: GRIS_MEDIO }))
       const yDesc = base(lineas.length, FT_CUERPO)
       lineas.forEach((l, i) => page.drawText(l, { x: xDesc + 4, y: yDesc - i * LH_CUERPO, size: FT_CUERPO, font: fR, color: TINTA }))
       // Matriz→NEG: factor aplicado, en gris bajo la descripción (referencia)
