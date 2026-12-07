@@ -7,14 +7,62 @@
 // componentes se digitan aquí (montos en pesos enteros) y el margen queda en
 // solo lectura. Aviso NO bloqueante si el IVA ≠ 19 % de su base gravable con
 // tolerancia de $1. Toda la matemática sale de desgloseFactura.ts.
+//
+// dic-2026 — RESPONSABLE DE IVA de la contraparte: lookup perezoso por
+// identificación (`proveedores/{normalizarIdentificacion(contratista_documento)}`,
+// decisión de Giovanny). Lectura PUNTUAL al abrir (getDoc, no onSnapshot);
+// sin documento, sin doc o lectura fallida ⇒ desconocido (como antes, en
+// silencio). Matriz en `politicaModalidadPorIva`: «No» preselecciona sin_iva
+// (editable); «Sí» obliga a elegir entre iva_total y aiu, sin default.
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { doc, getDoc } from 'firebase/firestore'
+import { db } from '../../../firebase/config'
 import InputExpresion from '../cotizaciones/InputExpresion'
 import { fmtMoney, fmtMoneyO, fmtNum } from '../../../utils/sigp/formato'
 import {
   MODALIDADES_FACTURA, MODALIDAD_FACTURA_LABEL, CAMPOS_FACTURA, CAMPO_FACTURA_LABEL,
-  derivarFactura, avisoIvaDe, TASA_IVA,
+  derivarFactura, avisoIvaDe, TASA_IVA, politicaModalidadPorIva, idProveedorDeDocumento,
 } from '../../../types/sigp/desgloseFactura'
 import type { ModalidadFactura, ComponentesFactura, CampoFactura } from '../../../types/sigp/desgloseFactura'
+import { responsableIvaDe } from '../../../types/sigp/proveedor'
+
+interface ContraparteIva {
+  /** true cuando terminó la lectura (con o sin resultado). */
+  listo: boolean
+  /** Se encontró un proveedor con esa identificación. */
+  encontrado: boolean
+  razonSocial?: string
+  responsable?: boolean
+}
+
+/** Lookup puntual del proveedor homónimo del contratista (por identificación). */
+function useContraparteIva(documento: string | null | undefined): ContraparteIva {
+  const id = idProveedorDeDocumento(documento)
+  const [estado, setEstado] = useState<ContraparteIva>({ listo: id === null, encontrado: false })
+  useEffect(() => {
+    let vivo = true
+    if (!id) { setEstado({ listo: true, encontrado: false }); return }
+    setEstado({ listo: false, encontrado: false })
+    void (async () => {
+      try {
+        const s = await getDoc(doc(db, 'proveedores', id))
+        if (!vivo) return
+        if (!s.exists()) { setEstado({ listo: true, encontrado: false }); return }
+        const d = s.data()
+        setEstado({
+          listo: true, encontrado: true,
+          razonSocial: typeof d.razon_social === 'string' ? d.razon_social : undefined,
+          responsable: responsableIvaDe(d),
+        })
+      } catch {
+        if (vivo) setEstado({ listo: true, encontrado: false })   // degradación silenciosa
+      }
+    })()
+    return () => { vivo = false }
+  }, [id])
+  return estado
+}
 
 interface Props {
   /** Nombre del grupo de radios (único por formulario). */
@@ -27,11 +75,27 @@ interface Props {
   anticipoPct?: number
   /** Campo del valor único en sin_iva (lo pinta el caller con su palanca). */
   campoSinIva: ReactNode
+  /** dic-2026 — documento (NIT/cédula) del contratista de la preliquidación:
+   *  eslabón al `responsable_iva` del proveedor con la misma identificación. */
+  contratistaDocumento?: string | null
 }
 
 export default function EditorDesgloseFactura({
   nombre, modalidad, onModalidad, componentes, onComponentes, anticipoPct, campoSinIva,
+  contratistaDocumento,
 }: Props) {
+  const contraparte = useContraparteIva(contratistaDocumento)
+  const politica = politicaModalidadPorIva(contraparte.listo ? contraparte.responsable : undefined)
+  // Preselección (solo «No» y solo si aún NO hay elección — nunca pisa una
+  // modalidad ya elegida o congelada). Una vez por documento.
+  const preseleccionado = useRef<string | null>(null)
+  const claveDoc = idProveedorDeDocumento(contratistaDocumento) ?? ''
+  useEffect(() => {
+    if (!contraparte.listo || !politica.preseleccion) return
+    if (preseleccionado.current === claveDoc) return
+    preseleccionado.current = claveDoc
+    if (modalidad === undefined) onModalidad(politica.preseleccion)
+  }, [contraparte.listo, politica.preseleccion, claveDoc]) // eslint-disable-line react-hooks/exhaustive-deps
   const d = derivarFactura(modalidad, componentes)
   const aviso = avisoIvaDe(modalidad, componentes)
   const anticipo = d.total_con_iva !== null && anticipoPct !== undefined && Number.isFinite(anticipoPct)
@@ -45,15 +109,37 @@ export default function EditorDesgloseFactura({
           ¿Cómo factura el contratista? <span className="text-red-500">*</span>
         </legend>
         <div className="mt-1.5 flex flex-col sm:flex-row sm:flex-wrap gap-x-4 gap-y-1.5">
-          {MODALIDADES_FACTURA.map(m => (
-            <label key={m} className="inline-flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-              <input type="radio" name={nombre} value={m} checked={modalidad === m}
-                onChange={() => onModalidad(m)}
-                className="accent-brand-600" />
-              {MODALIDAD_FACTURA_LABEL[m]}
-            </label>
-          ))}
+          {MODALIDADES_FACTURA.map(m => {
+            // «Sí» responsable: sin_iva no es elegible (salvo que YA esté
+            // elegida — corrección de un registro previo: aviso, no bloqueo).
+            const bloqueada = !politica.permitidas.includes(m) && modalidad !== m
+            return (
+              <label key={m} className={`inline-flex items-center gap-2 text-sm ${bloqueada ? 'text-gray-400 cursor-not-allowed' : 'text-gray-700 cursor-pointer'}`}>
+                <input type="radio" name={nombre} value={m} checked={modalidad === m}
+                  onChange={() => onModalidad(m)} disabled={bloqueada}
+                  className="accent-brand-600" />
+                {MODALIDAD_FACTURA_LABEL[m]}
+              </label>
+            )
+          })}
         </div>
+        {contraparte.listo && contraparte.encontrado && contraparte.responsable === false && (
+          <p className="mt-1 text-xs text-gray-600" data-responsable-iva="no">
+            Proveedor {contraparte.razonSocial ? `«${contraparte.razonSocial}» ` : ''}registrado como NO responsable de IVA
+            — se preselecciona «Sin IVA» (puedes cambiarlo).
+          </p>
+        )}
+        {contraparte.listo && contraparte.encontrado && contraparte.responsable === true && (
+          <p className="mt-1 text-xs text-gray-600" data-responsable-iva="si">
+            Proveedor {contraparte.razonSocial ? `«${contraparte.razonSocial}» ` : ''}registrado como RESPONSABLE de IVA
+            — elige entre IVA sobre el total y AIU.
+          </p>
+        )}
+        {contraparte.listo && contraparte.responsable === true && modalidad === 'sin_iva' && (
+          <p className="mt-1 text-xs text-amber-700">
+            ⚠ El proveedor está registrado como responsable de IVA y esta preliquidación dice «Sin IVA» — verifica la factura.
+          </p>
+        )}
         {!modalidad && (
           <p className="mt-1 text-xs text-amber-700">Elige la modalidad de factura — es obligatoria y no tiene valor por defecto.</p>
         )}
