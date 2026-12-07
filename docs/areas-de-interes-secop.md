@@ -653,11 +653,23 @@ es como decide el radar):
   suman una fracción pequeña.
 * **`43222900` nunca aparece como código principal.** Solo se ve como secundario
   (como en FONDIGER). Añadirlo a `FAMILIAS_RUP_NEG` no capturaría nada hoy.
+  > ⚠ **CORREGIDO el 7-dic-2026 (instrucción 14): esta afirmación es falsa como
+  > está escrita.** `43222900` **sí** aparece como principal —1 proceso en la
+  > ventana (país, 4 modalidades), 12 en el histórico, 51 filas en todo el
+  > dataset—. Lo cierto es el acotado: en **territorio**, ventana y 4
+  > modalidades da **0**, y por eso la conclusión («no capturaría nada hoy») se
+  > sostiene. La cifra vieja no se borra; ver §9.7.
 * **`43222903` «Accesorios de equipo de telefonía» es el único código donde la
   señal es limpia:** 6 de 6 procesos con ese principal (todo el país) son
   torres de comunicaciones. En territorio: 4 ids, ≥ $20 M, **2 referencias**
   (el volumen es bajo). Es candidato **a nivel de código** por precisión, no por
   volumen.
+  > ⚠ **CORREGIDO el 7-dic-2026 (instrucción 14): «6 de 6 son torres de
+  > comunicaciones» no se sostiene.** Son 6 de 6 con la palabra «torre», pero 2
+  > ids (1 referencia, SENA Guainía, fuera de territorio) son una **torre de
+  > alturas** de entrenamiento. Torres de comunicaciones: **4 de 6** en el país.
+  > Lo que sí se confirmó es **4 de 4 en territorio**, que es lo que sostiene la
+  > recomendación. Ver §9.7 y §9.8.
 * `43221700` «Equipo fijo de red y componentes» (22 en territorio, 5 con léxico
   fuerte) y `43222600` «Equipo de servicio de red» (27; 1) son mixtos: traen
   antenas junto con enrutadores y switches. Tienen ruido alto.
