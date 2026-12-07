@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { PDFFont } from 'pdf-lib'
-import { partir, partirMax } from '../cotizacionPdf'
+import { partir, partirMax, lineasCodigo } from '../cotizacionPdf'
 
 // Fuente determinística: ancho = caracteres × tamaño (1 char = `size` puntos).
 // Con size 10 y maxAncho 100 caben exactamente 10 caracteres por línea.
@@ -48,5 +48,36 @@ describe('partirMax — tope de líneas con "…" defensivo (tarjeta CLIENTE del
     const lineas = partirMax(nombre, fuente, 10, 200, 2)
     expect(lineas).toHaveLength(2)
     expect(lineas[1].endsWith('…')).toBe(true)
+  })
+})
+
+describe('lineasCodigo — celda de CÓDIGO (hotfix: no invadir la descripción)', () => {
+  // 1 char = 10 pt; anchoUtil 70 → 7 caracteres por línea
+  it('sin espacios: parte POR CARÁCTER y cada línea cabe', () => {
+    const ls = lineasCodigo('CCPIPM10565001', fuente, 10, 70)
+    expect(ls).toEqual(['CCPIPM1', '0565001'])
+    for (const l of ls) expect(fuente.widthOfTextAtSize(l, 10)).toBeLessThanOrEqual(70)
+  })
+
+  it('25 caracteres sin espacios: 4 líneas, no se pierde ni se agrega nada', () => {
+    const cod = 'ABCDEFGHIJKLMNOPQRSTUVWXY'
+    const ls = lineasCodigo(cod, fuente, 10, 70)
+    expect(ls).toHaveLength(4)
+    expect(ls.join('')).toBe(cod)
+    for (const l of ls) expect(fuente.widthOfTextAtSize(l, 10)).toBeLessThanOrEqual(70)
+  })
+
+  it('con espacios: parte por palabra', () => {
+    expect(lineasCodigo('AB CD EF GH', fuente, 10, 70)).toEqual(['AB CD', 'EF GH'])
+  })
+
+  it('código corto: una sola línea (fila de alto histórico)', () => {
+    expect(lineasCodigo('3.5.18', fuente, 10, 70)).toEqual(['3.5.18'])
+  })
+
+  it('vacío / null / espacios: sin líneas, o el marcador pedido', () => {
+    expect(lineasCodigo('', fuente, 10, 70)).toEqual([])
+    expect(lineasCodigo(undefined, fuente, 10, 70)).toEqual([])
+    expect(lineasCodigo('   ', fuente, 10, 70, '—')).toEqual(['—'])
   })
 })

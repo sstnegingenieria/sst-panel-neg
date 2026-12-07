@@ -13,7 +13,7 @@
 // plazo y anticipo % — irían vacíos, y un campo vacío invita a llenarse.
 import { PDFDocument, PDFFont, PDFPage, rgb } from 'pdf-lib'
 import fontkit from '@pdf-lib/fontkit'
-import { partir, cargarAssetsPdf } from './cotizacionPdf'
+import { partir, lineasCodigo, cargarAssetsPdf } from './cotizacionPdf'
 import { CORTE_OBRA as ISO } from './isoControl'
 import { fmtNum } from './formato'
 import type { CorteObra } from '../../types/sigp/corteObra'
@@ -259,12 +259,16 @@ export async function generarPdfCorte(
       // dejó de ser columna-pastilla para liberar ancho a las tres columnas
       // de ejecutado — misma información, un renglón que ya existía).
       const lineas = partir(it.descripcion, fR, 6.8, wDesc)
-      const hFila = (Math.max(1, lineas.length) + 1) * 9 + 8   // +1: línea de estado+%
+      // hotfix dic-2026: el código se parte por carácter dentro de su columna
+      // (antes se truncaba a 8 y aun así invadía la descripción).
+      const codLineas = lineasCodigo(it.codigo, fS, 6.2, xDesc - (MARGEN + 2) - 2)
+      const hFila = Math.max((Math.max(1, lineas.length) + 1) * 9 + 8, codLineas.length * 7.6 + 8)   // +1: línea de estado+%
       asegurar(hFila + 4)
       if (fila % 2 === 1)
         page.drawRectangle({ x: MARGEN, y: y - hFila + 3, width: CONTENIDO, height: hFila, color: ZEBRA })
       const yTop = y - 8
-      if (it.codigo) page.drawText(it.codigo.slice(0, 8), { x: MARGEN + 2, y: yTop, size: 6.2, font: fS, color: GRIS_MEDIO })
+      codLineas.forEach((c, i) =>
+        page.drawText(c, { x: MARGEN + 2, y: yTop - i * 7.6, size: 6.2, font: fS, color: GRIS_MEDIO }))
       lineas.forEach((l, i) => page.drawText(l, { x: xDesc, y: yTop - i * 9, size: 6.8, font: fR, color: TINTA }))
       const colorEstado = it.estado === 'ejecutado' ? VERDE : it.estado === 'en_ejecucion' ? AMBAR : GRIS_MEDIO
       page.drawText(`${ESTADO_LBL[it.estado]} · ${fmtNum(it.pct)}%`, { x: xDesc, y: yTop - lineas.length * 9, size: 5.8, font: fS, color: colorEstado })
