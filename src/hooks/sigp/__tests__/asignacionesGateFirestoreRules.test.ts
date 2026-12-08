@@ -508,10 +508,20 @@ describe('G. [F1] Nacimiento en `liquidada` acotado', () => {
 // ═══════════════ I. Parte B (28-oct) — PAGOS del saldo ═══════════════
 
 describe('I. pagos_saldo: lista append-only, impuestos por regla, B5', () => {
+  // `fecha_registro` NO puede ser Timestamp.now(): la regla exige
+  // `fecha_registro <= request.time` y el reloj del servidor (JVM del
+  // emulador) y el del cliente (Node) difieren en unos ms — medido: un
+  // timestamp escrito a +0 ms del reloj del cliente es DENEGADO en ~20 % de
+  // los writes. Con "ahora" justo en el borde, el caso positivo fallaba al
+  // azar con PERMISSION_DENIED (I1, I4…; no tiene nada que ver con los
+  // triggers de functions). Se firma 30 s en el pasado: dentro de la ventana
+  // (request.time − 5 min, request.time] con holgura de sobra en AMBOS
+  // extremos, determinista. Los casos negativos (I3: −1 h) pasan su propio
+  // valor y siguen cayendo fuera de la ventana.
   const pagoValido = (uid: string, extra: Record<string, unknown> = {}) => ({
     fecha: Timestamp.now(), valor: 350_000, medio: 'transferencia',
     comprobante_url: 'https://x/c.pdf', registrado_por: uid,
-    fecha_registro: Timestamp.now(), ...extra,
+    fecha_registro: Timestamp.fromMillis(Date.now() - 30_000), ...extra,
   })
   const liquidadaDoc = (pagos: Record<string, unknown>[] = []) => asigContratista({
     estado: 'liquidada', liquidacion: liquidarPatch('marcela').liquidacion,
