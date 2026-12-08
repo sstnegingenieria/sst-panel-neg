@@ -1215,6 +1215,63 @@ service cloud.firestore {
                        .data.get('sst_gate', {}).get('estado', '') == 'al_dia');
         }
 
+        // ── Pagos del saldo: HORA DE REGISTRO DEL SERVIDOR (dic-2026) ──
+        // Hallazgo del PR #321: `fecha_registro` la ponía el RELOJ DEL CLIENTE
+        // dentro del elemento del array (un elemento de array no admite
+        // serverTimestamp()) y la regla exigía `<= request.time` — un PC con
+        // el reloj unos segundos ADELANTADO no podía registrar pagos. Ahora
+        // el instante de registro vive FUERA del array, en el mapa
+        // `pagos_saldo_registro` ({ "<índice>": serverTimestamp() }) — en un
+        // mapa sí cabe el sentinel — y la regla exige igualdad EXACTA con
+        // request.time: ni adelantado ni atrasado, y nadie lo inventa. El
+        // mapa es append-only como la lista (su clave nueva = el índice del
+        // pago nuevo; lo existente intacto).
+        // La fecha REAL del pago (la declara el usuario — una consignación de
+        // ayer se digita hoy) es un DÍA DE CALENDARIO, `fecha_pago`
+        // 'AAAA-MM-DD', jamás futuro POR DÍA en hora de Colombia (UTC−5 sin
+        // DST); `fecha` (Timestamp, lo leen la UI y los cálculos) queda
+        // ANCLADO a las 12:00 de Bogotá (17:00Z) de ese día — coherencia
+        // exigida aquí.
+        function mediodiaHoyBogota() {
+          let b = request.time - duration.value(5, 'h');
+          return timestamp.date(b.year(), b.month(), b.day()) + duration.value(17, 'h');
+        }
+        function pagoSaldoComun(p) {
+          return p is map
+              && p.get('registrado_por', '') == request.auth.uid
+              && p.get('comprobante_url', '') != ''
+              && p.get('valor', 0) > 0
+              // fecha real vieja (>24 h) → el registro_posterior NO se oculta
+              && (p.get('fecha', request.time) > request.time - duration.value(24, 'h')
+                  || p.get('registro_posterior', false) == true);
+        }
+        function pagoSaldoHoraServidor(p, n) {
+          let mapaN = request.resource.data.get('pagos_saldo_registro', {});
+          let mapaV = resource.data.get('pagos_saldo_registro', {});
+          let k = string(n);
+          let dia = p.get('fecha_pago', '');
+          return !('fecha_registro' in p)
+              && mapaN is map
+              && !(k in mapaV)
+              && mapaN.diff(mapaV).affectedKeys() == [k].toSet()
+              && mapaN[k] == request.time
+              && dia is string
+              && dia.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+              && p.get('fecha', null) == timestamp.date(int(dia.split('-')[0]), int(dia.split('-')[1]), int(dia.split('-')[2])) + duration.value(17, 'h')
+              && p.get('fecha', null) <= mediodiaHoyBogota();
+        }
+        // ⚠ TRANSICIÓN (FASE 1) — forma VIEJA del panel (fecha_registro del
+        // cliente en el elemento, ventana de 5 min). Solo para pestañas del
+        // panel viejo abiertas durante el despliegue. RETIRAR en la FASE 2
+        // (ver PR): queda la forma de hora del servidor como única vía.
+        function pagoSaldoFormaVieja(p) {
+          return !('fecha_pago' in p)
+              && request.resource.data.get('pagos_saldo_registro', {}) == resource.data.get('pagos_saldo_registro', {})
+              && p.get('fecha_registro', timestamp.date(2000, 1, 1)) <= request.time
+              && p.get('fecha_registro', timestamp.date(2000, 1, 1)) > request.time - duration.value(5, 'm')
+              && p.get('fecha', request.time) < request.time + duration.value(1, 'd');
+        }
+
         // CREATE — tres nacimientos, cada uno con su guardia:
         // (a) REGISTRO HISTÓRICO retroactivo (condición Giovanny 03-sep):
         //     afirmar "se pagó por fuera del panel" es una DECLARACIÓN DE
@@ -1314,6 +1371,8 @@ service cloud.firestore {
             // gestor — misma igualdad exacta que los giros.
             && (resource.data.get('pagos_saldo', [])
                 == request.resource.data.get('pagos_saldo', []))
+            && (resource.data.get('pagos_saldo_registro', {})
+                == request.resource.data.get('pagos_saldo_registro', {}))
             // [B5] tras liquidada, los gestores no editan NADA (la vía
             // post-liquidación es de gerencia y solo reembolsos + pagos).
             && resource.data.get('estado', '') != 'liquidada'
@@ -1329,7 +1388,7 @@ service cloud.firestore {
           (isAuthed()
             && rolActual() in ['gerencia_administrativa', 'admin', 'gerencia_general', 'gestion_integral']
             && request.resource.data.diff(resource.data).affectedKeys()
-                 .hasOnly(['estado', 'preliquidacion', 'liquidacion', 'pagos_saldo', 'compras_reembolsos', 'solicitudes_anticipo', 'historial', 'fecha_actualizacion'])
+                 .hasOnly(['estado', 'preliquidacion', 'liquidacion', 'pagos_saldo', 'pagos_saldo_registro', 'compras_reembolsos', 'solicitudes_anticipo', 'historial', 'fecha_actualizacion'])
             && avalSstParaLiquidar()
             // [B5 — 28-oct] TRAS liquidada: solo gerencia_administrativa y
             // admin (GI y GG salen de esa rama — hoy podían reescribirla),
@@ -1341,36 +1400,32 @@ service cloud.firestore {
             && (resource.data.get('estado', '') != 'liquidada'
                 || (rolActual() in ['gerencia_administrativa', 'admin']
                     && request.resource.data.diff(resource.data).affectedKeys()
-                         .hasOnly(['pagos_saldo', 'liquidacion', 'compras_reembolsos', 'historial', 'fecha_actualizacion'])
+                         .hasOnly(['pagos_saldo', 'pagos_saldo_registro', 'liquidacion', 'compras_reembolsos', 'historial', 'fecha_actualizacion'])
                     && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['liquidacion'])
                         || resource.data.get('pagos_saldo', []).size() == 0)))
             // [B1–B4 — 28-oct] la LISTA de pagos del saldo: solo GA/admin,
             // solo sobre liquidada, append-only (jamás encoge), y el pago
             // NUEVO llega con los impuestos DE REGLA [B3]: firmado por quien
-            // escribe, fecha_registro pegada al reloj del servidor (±5 min —
-            // un elemento de array no admite serverTimestamp()), la fecha
-            // real jamás futura, comprobante y valor obligatorios [B2], y si
-            // la fecha real es vieja (>24 h) el registro_posterior NO se
-            // puede ocultar. Correcciones/anulaciones (tamaño igual) quedan
-            // acotadas por rol+estado; su traza la imponen los builders.
-            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['pagos_saldo'])
+            // escribe, comprobante y valor obligatorios [B2], si la fecha
+            // real es vieja (>24 h) el registro_posterior NO se oculta, y
+            // (dic-2026) la HORA DE REGISTRO es la del SERVIDOR — mapa
+            // `pagos_saldo_registro` == request.time — con la fecha real como
+            // día de calendario no futuro en Bogotá (pagoSaldoHoraServidor;
+            // la forma vieja solo durante la transición, pagoSaldoFormaVieja).
+            // Correcciones/anulaciones (tamaño igual) quedan acotadas por
+            // rol+estado — su traza la imponen los builders — y NO tocan el
+            // mapa de registro (la hora de registro jamás se reescribe).
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['pagos_saldo', 'pagos_saldo_registro'])
                 || (rolActual() in ['gerencia_administrativa', 'admin']
                     && resource.data.get('estado', '') == 'liquidada'
                     && request.resource.data.get('pagos_saldo', []).size() >= resource.data.get('pagos_saldo', []).size()
-                    && (request.resource.data.get('pagos_saldo', []).size() == resource.data.get('pagos_saldo', []).size()
+                    && ((request.resource.data.get('pagos_saldo', []).size() == resource.data.get('pagos_saldo', []).size()
+                         && request.resource.data.get('pagos_saldo_registro', {}) == resource.data.get('pagos_saldo_registro', {}))
                         || (request.resource.data.get('pagos_saldo', []).size() == resource.data.get('pagos_saldo', []).size() + 1
-                            && request.resource.data.get('pagos_saldo', [])[request.resource.data.get('pagos_saldo', []).size() - 1].get('registrado_por', '') == request.auth.uid
-                            && request.resource.data.get('pagos_saldo', [])[request.resource.data.get('pagos_saldo', []).size() - 1].get('fecha_registro', timestamp.date(2000, 1, 1)) <= request.time
-                            && request.resource.data.get('pagos_saldo', [])[request.resource.data.get('pagos_saldo', []).size() - 1].get('fecha_registro', timestamp.date(2000, 1, 1)) > request.time - duration.value(5, 'm')
-                            // "jamás un pago futuro" con holgura de 1 día: la UI ancla la
-                            // fecha a las 12:00 LOCALES del día — un pago de HOY registrado
-                            // en la mañana no es futuro (lo atrapó el E2E a las 8 AM); el
-                            // día exacto lo impone el builder, esto es el tope duro.
-                            && request.resource.data.get('pagos_saldo', [])[request.resource.data.get('pagos_saldo', []).size() - 1].get('fecha', request.time) < request.time + duration.value(1, 'd')
-                            && request.resource.data.get('pagos_saldo', [])[request.resource.data.get('pagos_saldo', []).size() - 1].get('comprobante_url', '') != ''
-                            && request.resource.data.get('pagos_saldo', [])[request.resource.data.get('pagos_saldo', []).size() - 1].get('valor', 0) > 0
-                            && (request.resource.data.get('pagos_saldo', [])[request.resource.data.get('pagos_saldo', []).size() - 1].get('fecha', request.time) > request.time - duration.value(24, 'h')
-                                || request.resource.data.get('pagos_saldo', [])[request.resource.data.get('pagos_saldo', []).size() - 1].get('registro_posterior', false) == true)))))
+                            && pagoSaldoComun(request.resource.data.get('pagos_saldo', [])[resource.data.get('pagos_saldo', []).size()])
+                            && (pagoSaldoHoraServidor(request.resource.data.get('pagos_saldo', [])[resource.data.get('pagos_saldo', []).size()],
+                                                      resource.data.get('pagos_saldo', []).size())
+                                || pagoSaldoFormaVieja(request.resource.data.get('pagos_saldo', [])[resource.data.get('pagos_saldo', []).size()]))))))
             // C2 (28-oct, anticipos múltiples): GIRAR, CORREGIR y ANULAR
             // anticipos es SOLO de gerencia_administrativa + admin — quien
             // avala no paga: gestion_integral (escribe el gate SST y aprueba
