@@ -347,3 +347,163 @@ desplegado hay que decidir qué hacer con los 16 ya escritos.
   ventana del universo consultado. Un año distinto daría números distintos.
 - **Nada de esto mide si un proceso traído se habría GANADO.** Recall es
   «¿lo habríamos visto?», no «¿nos habría servido?».
+
+---
+
+## 8. Distribución de valor de lo que el competidor GANA — para calibrar el tope
+
+*Medido el 08-dic-2026 contra `p6dx-8zbt` (procesos) y `jbjy-vk9h` (contratos).
+Recalculable con `scripts/sigp/distribucion-valor-competidor.mjs`.*
+
+Giovanny subió hoy el tope de valor de las áreas de interés de SECOP II de
+**$600M a $5.000M**, con el objetivo explícito de «llegar al nivel de SOLTEC y
+más». Esta sección ancla ese tope a dato medido, no a intuición.
+
+### 8.1 · Las tres cifras, porque el tope no se compara contra la que uno cree
+
+El tope de las áreas de interés es un filtro del **portal de SECOP II**, y el
+portal lo compara contra el **valor publicado del proceso** (`precio_base`), no
+contra lo que el proceso termina adjudicando ni contra lo que se firma. Así que
+hay tres distribuciones distintas, y la que manda para el tope es la primera.
+
+| | n | mínimo | mediana | promedio | **máximo** | suma |
+|---|---:|---:|---:|---:|---:|---:|
+| **`precio_base`** del proceso ganado | 59 | $ 0 | $ 86.190.283 | $ 243.842.533 | **$ 1.700.000.000** | $ 14.386.709.423 |
+| **adjudicado** (`valor_total_adjudicacion`) | 59 | $ 860.000 | $ 82.823.780 | $ 230.899.507 | **$ 1.700.000.000** | $ 13.623.070.884 |
+| **firmado** (`valor_del_contrato`) | 62 | $ 5.122.950 | $ 122.421.510 | $ 326.727.747 | **$ 3.438.027.475** | $ 20.257.120.302 |
+
+El `precio_base` en $0 es una fila sola, y es la basura ya documentada en
+`secopMapeo.ts` (trampa 8), no un proceso gratis.
+
+El universo son los procesos con `nombre_del_proveedor` exactamente igual al del
+competidor (59) y los contratos con `proveedor_adjudicado` igual (62). La
+reconciliación de noviembre reportó **58** procesos adjudicados por $13.553M
+porque emparejó por NIT más nombre corroborado; acá el emparejamiento es por
+nombre exacto y entra un proceso más (~$70M de diferencia). **Las dos cifras son
+correctas** — distinto emparejamiento, no distinto hecho. Rango temporal:
+adjudicaciones de 2017-04-21 a 2026-07-28, firmas de 2018-11-19 a 2026-08-01.
+
+### 8.2 · Bandas de valor
+
+| banda | adjudicado (n / %) | firmado (n / %) |
+|---|---:|---:|
+| ≤ $600M | 53 · **89,8 %** | 51 · **82,3 %** |
+| $600M – $1.000M | 4 · 6,8 % | 8 · 12,9 % |
+| $1.000M – $2.000M | 2 · 3,4 % | 1 · 1,6 % |
+| $2.000M – $5.000M | 0 · 0,0 % | 2 · 3,2 % |
+| **> $5.000M** | **0 · 0,0 %** | **0 · 0,0 %** |
+
+Cuantiles del lado firmado, que es el más completo: p50 $120.000.000 ·
+p75 $391.398.386 · p90 $661.001.048 · p95 $765.158.903 · p99 $3.438.027.475.
+
+### 8.3 · La respuesta directa a la pregunta
+
+> *¿El tope de $5.000M cubre todo lo que el competidor gana, o gana contratos
+> por encima de $5.000M?*
+
+**Lo cubre todo. Cero contratos por encima de $5.000M, en las tres
+distribuciones.** No hay nada que subir ni que quitar por este motivo.
+
+El tope queda **1,45 veces por encima del contrato más grande que el competidor
+ha firmado** ($3.438.027.475) y **2,94 veces por encima del proceso más grande
+que ha ganado** ($1.700.000.000). Dicho de otro modo: con $5.000M el objetivo de
+«llegar al nivel de SOLTEC y más» ya está cumplido con holgura, y se habría
+cumplido también con un tope de **$3.500M**.
+
+Por cobertura de valor, no de conteo:
+
+| tope | adjudicado | firmado |
+|---|---|---|
+| $600M | 89,8 % de los procesos · **57,0 % del valor** | 82,3 % · **36,9 % del valor** |
+| $1.000M | 96,6 % · 77,7 % del valor | 95,2 % · 63,3 % del valor |
+| **$5.000M** | **100 % · 100 %** | **100 % · 100 %** |
+
+Ahí está el argumento real de la subida: el tope viejo de $600M dejaba pasar casi
+nueve de cada diez procesos del competidor **en conteo**, pero solo **el 37 % de
+su plata**. Lo que el tope viejo escondía no era «muchos procesos»: era **los
+pocos grandes, que son donde está la facturación**.
+
+### 8.4 · El contrato más grande no lo tapaba el tope — lo tapan el territorio y la modalidad
+
+El mayor contrato del competidor, **$3.438.027.475** firmado el 29-jul-2026 con
+CACOM-4, es **Licitación pública Obra Pública en Tolima**. El radar no lo ve, y
+el tope no tiene nada que ver:
+
+- **Tolima no está en `DEPARTAMENTOS_NEG`** (Bogotá, Cundinamarca, Boyacá,
+  Antioquia).
+- **«Licitación pública» no está en `MODALIDADES_INGESTA`** (mínima cuantía,
+  menor cuantía con y sin manifestación, régimen especial con ofertas).
+
+Dos puertas independientes, y ninguna es el valor. Es 2,3 veces el siguiente
+contrato del competidor y el 17 % de todo lo que ha firmado en su historia. Si
+la meta es «el nivel de SOLTEC y más», **subir el tope no alcanza para la pieza
+más grande de SOLTEC**: eso sería decisión de territorio y de modalidad, que es
+otra conversación y no es esta.
+
+### 8.5 · Lo que cuesta la subida, para que la decisión tenga las dos caras
+
+En el universo del radar —las tres familias, los cuatro departamentos, las
+cuatro modalidades— en los 12 meses del 08-dic-2025 al 08-dic-2026:
+
+| banda de `precio_base` | procesos en 12 meses |
+|---|---:|
+| > $1M y ≤ $600M (lo que ya entraba) | **5.290** |
+| **> $600M y ≤ $5.000M (lo que agrega la subida)** | **686** |
+| > $5.000M (lo que seguiría afuera) | 57 |
+
+La subida agrega **686 procesos al año, +13,0 %** sobre los 5.290 que ya
+entraban. Esa cifra es **antes del léxico**: para los correos del portal de
+SECOP II es el número de alertas extra tal cual (unas 57 más al mes), porque el
+portal no tiene léxico; para la cola de Karen el léxico la reduce después, y
+cuánto no se midió acá.
+
+Quitar el tope del todo agregaría **57 más** (+1,1 %), y son los que por tamaño
+difícilmente son de una MiPyme.
+
+### 8.6 · La brecha de facturación, como contexto (cifras ya medidas, no recalculadas)
+
+De `docs/reconciliacion-competidor.md` (medición de noviembre, PR #302), sin
+volver a medirlas:
+
+| | competidor | NEG | brecha |
+|---|---:|---:|---:|
+| histórico FIRMADO | $ 20.257.120.302 (62) | $ 1.683.399.411 (23) | **12,0 ×** |
+| histórico ADJUDICADO | $ 13.553.188.210 (58) | $ 1.176.447.833 (24) | 11,5 × |
+| ventana 12 m FIRMADO | $ 7.615.612.078 (9) | $ 117.509.163 (2) | **64,8 ×** |
+| ventana 12 m ADJUDICADO | $ 3.361.228.906 (7) | $ 104.944.350 (2) | 32,0 × |
+
+Las razones por las que ADJUDICADO y FIRMADO no coinciden —conjunto, campo,
+reloj y cobertura distintos— están en esa misma medición y no se repiten acá.
+Las brechas son aritmética sobre esas cifras citadas.
+
+### 8.7 · La recomendación, con número
+
+**Dejar el tope en $5.000M.** Cubre el 100 % de lo que el competidor gana con
+45 % de margen sobre su contrato más grande, y cuesta 686 procesos al año
+(+13,0 %) en el universo del portal.
+
+Lo que **no** se recomienda, y por qué:
+
+- **Quitar el tope**: agrega 57 procesos al año que por tamaño no son de una
+  MiPyme, y no hay un solo caso del competidor que lo justifique.
+- **Bajarlo a $3.500M**: cubriría igual el 100 % medido, pero el margen sobre el
+  máximo se reduce a 1,8 % y el primer contrato grande del competidor por encima
+  de eso rompería el tope. No vale el ahorro.
+
+**Giovanny decide.** Lo que esta medición entrega es la distribución; el tope es
+decisión de negocio.
+
+### 8.8 · Límites de esta sección
+
+- **El emparejamiento es por nombre exacto**, no por NIT. Lo ganado en consorcio
+  o bajo otra grafía no aparece, y el lado adjudicado es un **piso** por la
+  misma razón ya documentada: el NIT del adjudicado viene vacío en el 52,7 % de
+  las filas adjudicadas del conjunto.
+- **«Lo que gana» no es «lo que factura»**: un contrato firmado puede crecer con
+  adiciones (`ultima_actualizacion` existe como campo) y puede no ejecutarse
+  completo. De los 62 contratos, 26 están terminados, 18 modificados, 10
+  cerrados, 4 en ejecución, 3 aprobados y 1 suspendido.
+- **El tope es del portal, no del código.** Nada de esta sección se implementa:
+  `src/` no se tocó y el radar no tiene tope de valor por arriba.
+- **Los 686 son del universo sin léxico.** No son 686 filas que lleguen a la
+  bandeja.
