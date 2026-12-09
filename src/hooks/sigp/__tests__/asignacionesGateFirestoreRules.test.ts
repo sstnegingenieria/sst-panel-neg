@@ -37,6 +37,8 @@ import {
 } from '@firebase/rules-unit-testing'
 import { doc, setDoc, getDoc, updateDoc, writeBatch, arrayUnion, serverTimestamp, Timestamp } from 'firebase/firestore'
 import { expect } from 'vitest'
+import { patchRegistrarPagoSaldo } from '../../../types/sigp/asignacion'
+import type { AsignacionContratista } from '../../../types/sigp/asignacion'
 
 const TIMEOUT = 30_000
 
@@ -583,6 +585,35 @@ describe('I. pagos_saldo: lista append-only, impuestos por regla, B5', () => {
     expect(registro).toBeGreaterThan(antes - 5_000)
     expect(registro).toBeLessThan(despues + 5_000)
     expect(d.pagos_saldo?.[0]).not.toHaveProperty('fecha_registro')
+  }, TIMEOUT)
+
+  it('I1a2. RELOJ DEL CLIENTE ADELANTADO o ATRASADO (±10 min): el builder REAL del panel arma el pago y queda con la hora del SERVIDOR', async () => {
+    for (const desfase of [+10 * 60_000, -10 * 60_000]) {
+      await sembrarLiquidada()
+      const relojCliente = Timestamp.fromMillis(Date.now() + desfase)
+      const a = { id: 'a1', ...liquidadaDoc() } as unknown as AsignacionContratista
+      // fecha real = AYER en Bogotá: válida con cualquier desfase < 12 h
+      // (sin borde de medianoche que rozar — determinista)
+      const r = patchRegistrarPagoSaldo(a, {
+        fecha_pago: ayerBog(), valor: 350_000, medio: 'transferencia', comprobante_url: 'https://x/c.pdf',
+      }, 'marcela', relojCliente, 'Marcela')!
+      expect(r).not.toBeNull()
+      const antes = Date.now()
+      await assertSucceeds(updateDoc(doc(db('marcela'), ASIG(P1)), {
+        ...r.sub, [r.campoRegistro]: serverTimestamp(),
+        historial: arrayUnion({ ...r.entradaHistorial }),
+      }))
+      const despues = Date.now()
+      const d = await leer()
+      const registro = d.pagos_saldo_registro?.['0']?.toMillis() ?? NaN
+      // el sello es la hora del servidor (±5 s del reloj real), no la del
+      // cliente desfasado 10 minutos
+      expect(registro).toBeGreaterThan(antes - 5_000)
+      expect(registro).toBeLessThan(despues + 5_000)
+      expect(Math.abs(registro - relojCliente.toMillis())).toBeGreaterThan(5 * 60_000)
+      expect(d.pagos_saldo?.[0]).not.toHaveProperty('fecha_registro')
+      expect(d.pagos_saldo?.[0]?.registro_posterior).toBe(true)
+    }
   }, TIMEOUT)
 
   it('I1b. intento de FIJAR otra hora de registro → denegado (Timestamp pasado, futuro, o fecha_registro en el elemento)', async () => {

@@ -7,7 +7,7 @@ import { Timestamp } from 'firebase/firestore'
 import {
   pagosSaldoDe, pagosSaldoVivosDe, totalPagadoSaldoDe, saldoPagadoDe, saldoRestanteDe,
   esRegistroPosterior, patchRegistrarPagoSaldo, patchCorregirPagoSaldo,
-  resumenAsignacionesDe,
+  resumenAsignacionesDe, diaBogota, mediodiaBogotaMs, campoRegistroPagoSaldo, fechaRegistroPagoSaldoDe,
 } from '../asignacion'
 import type { AsignacionContratista, PagoSaldo } from '../asignacion'
 import { puedeCerrarseProyecto } from '../proyecto'
@@ -63,7 +63,7 @@ describe('esRegistroPosterior [B3/R8] — por día calendario, no por hora', () 
 })
 
 describe('patchRegistrarPagoSaldo [B1][B2]', () => {
-  const datos = { fecha: ts('2026-10-28T12:00:00'), valor: 350_000, medio: 'transferencia' as const, comprobante_url: 'https://x/c.pdf' }
+  const datos = { fecha_pago: '2026-10-28', valor: 350_000, medio: 'transferencia' as const, comprobante_url: 'https://x/c.pdf' }
 
   it('registra sobre liquidada: append, totales, SALDO PAGADO en el historial', () => {
     const r = patchRegistrarPagoSaldo(liquidada(), datos, 'marcela', HOY, 'Marcela')!
@@ -84,28 +84,83 @@ describe('patchRegistrarPagoSaldo [B1][B2]', () => {
     expect(r2.completo).toBe(true)
   })
   it('[R8] fecha real anterior → registro_posterior DERIVADO (no lo decide el caller)', () => {
-    const r = patchRegistrarPagoSaldo(liquidada(), { ...datos, fecha: ts('2026-09-30T12:00:00') }, 'marcela', HOY)!
+    const r = patchRegistrarPagoSaldo(liquidada(), { ...datos, fecha_pago: '2026-09-30' }, 'marcela', HOY)!
     expect(r.posterior).toBe(true)
     expect(r.sub.pagos_saldo![0].registro_posterior).toBe(true)
     expect(r.entradaHistorial.motivo).toContain('registro POSTERIOR')
   })
   it('[B3] fecha de HOY anclada a mediodía con registro en la MAÑANA → NO es futura (caso 8 AM del E2E)', () => {
-    const r = patchRegistrarPagoSaldo(liquidada(), { ...datos, fecha: ts('2026-10-28T12:00:00') }, 'marcela', ts('2026-10-28T08:00:00'))
+    const r = patchRegistrarPagoSaldo(liquidada(), { ...datos, fecha_pago: '2026-10-28' }, 'marcela', ts('2026-10-28T13:00:00Z'))
     expect(r).not.toBeNull()
     expect(r!.posterior).toBe(false)
   })
   it('rehúsa: sin comprobante [B2], valor ≤ 0, fecha FUTURA [B3], no-liquidada, directa, saldo ≤ 0', () => {
     expect(patchRegistrarPagoSaldo(liquidada(), { ...datos, comprobante_url: '' }, 'm', HOY)).toBeNull()
     expect(patchRegistrarPagoSaldo(liquidada(), { ...datos, valor: 0 }, 'm', HOY)).toBeNull()
-    expect(patchRegistrarPagoSaldo(liquidada(), { ...datos, fecha: ts('2026-11-01T12:00:00') }, 'm', HOY)).toBeNull()
+    expect(patchRegistrarPagoSaldo(liquidada(), { ...datos, fecha_pago: '2026-11-01' }, 'm', HOY)).toBeNull()
     expect(patchRegistrarPagoSaldo(liquidada({ estado: 'anticipo_girado' }), datos, 'm', HOY)).toBeNull()
     expect(patchRegistrarPagoSaldo(liquidada({ tipo: 'administracion_directa' }), datos, 'm', HOY)).toBeNull()
     const sinSaldo = liquidada({ liquidacion: { ...liquidada().liquidacion!, saldo_final: 0 } })
     expect(patchRegistrarPagoSaldo(sinSaldo, datos, 'm', HOY)).toBeNull()
   })
+  it('[dic-2026] hora de REGISTRO del servidor: el pago NO lleva fecha_registro; el caller sella `pagos_saldo_registro.<índice>`', () => {
+    const r = patchRegistrarPagoSaldo(liquidada(), datos, 'marcela', HOY)!
+    expect(r.sub.pagos_saldo![0]).not.toHaveProperty('fecha_registro')
+    expect(r.indice).toBe(0)
+    expect(r.campoRegistro).toBe('pagos_saldo_registro.0')
+    const conUno = liquidada({ pagos_saldo: [pago(100_000)] })
+    const r2 = patchRegistrarPagoSaldo(conUno, { ...datos, valor: 100_000 }, 'marcela', HOY)!
+    expect(r2.indice).toBe(1)
+    expect(r2.campoRegistro).toBe(campoRegistroPagoSaldo(1))
+  })
+  it('[dic-2026] la fecha real es un DÍA de calendario: `fecha_pago` + `fecha` anclada a las 12:00 de Bogotá (17:00Z)', () => {
+    const r = patchRegistrarPagoSaldo(liquidada(), { ...datos, fecha_pago: '2026-10-27' }, 'marcela', HOY)!
+    const p = r.sub.pagos_saldo![0]
+    expect(p.fecha_pago).toBe('2026-10-27')
+    expect(p.fecha.toDate().toISOString()).toBe('2026-10-27T17:00:00.000Z')
+    expect(p.registro_posterior).toBe(true)
+  })
+  it('[dic-2026] día inválido o mal formado → rehúsa', () => {
+    expect(patchRegistrarPagoSaldo(liquidada(), { ...datos, fecha_pago: '2026-02-30' }, 'm', HOY)).toBeNull()
+    expect(patchRegistrarPagoSaldo(liquidada(), { ...datos, fecha_pago: '28/10/2026' }, 'm', HOY)).toBeNull()
+    expect(patchRegistrarPagoSaldo(liquidada(), { ...datos, fecha_pago: '' }, 'm', HOY)).toBeNull()
+  })
+  it('[dic-2026] "no futuro" por día de BOGOTÁ, no por día UTC ni por la zona del PC (borde de medianoche)', () => {
+    // 23:30 del 28 en Bogotá = 04:30Z del 29: en UTC ya es 29, en Colombia no
+    const casiMedianoche = ts('2026-10-29T04:30:00Z')
+    expect(patchRegistrarPagoSaldo(liquidada(), { ...datos, fecha_pago: '2026-10-29' }, 'm', casiMedianoche)).toBeNull()
+    const hoy = patchRegistrarPagoSaldo(liquidada(), { ...datos, fecha_pago: '2026-10-28' }, 'm', casiMedianoche)!
+    expect(hoy.posterior).toBe(false)
+    // 00:00 del 29 en Bogotá = 05:00Z: el 29 ya es hoy y el 28 pasa a "registrado después"
+    const medianoche = ts('2026-10-29T05:00:00Z')
+    expect(patchRegistrarPagoSaldo(liquidada(), { ...datos, fecha_pago: '2026-10-29' }, 'm', medianoche)).not.toBeNull()
+    expect(patchRegistrarPagoSaldo(liquidada(), { ...datos, fecha_pago: '2026-10-28' }, 'm', medianoche)!.posterior).toBe(true)
+  })
   it('pagar POR ENCIMA del saldo no se bloquea — queda dicho', () => {
     const r = patchRegistrarPagoSaldo(liquidada(), { ...datos, valor: 400_000 }, 'marcela', HOY)!
     expect(r.entradaHistorial.motivo).toContain('POR ENCIMA del saldo')
+  })
+})
+
+describe('día de Bogotá y hora de registro (dic-2026)', () => {
+  it('diaBogota: UTC−5 fijo — 04:59Z es el día anterior, 05:00Z el día nuevo', () => {
+    expect(diaBogota(Date.parse('2026-12-09T04:59:59Z'))).toBe('2026-12-08')
+    expect(diaBogota(Date.parse('2026-12-09T05:00:00Z'))).toBe('2026-12-09')
+  })
+  it('mediodiaBogotaMs: 17:00Z del día; NaN si no es un día real', () => {
+    expect(new Date(mediodiaBogotaMs('2026-12-08')).toISOString()).toBe('2026-12-08T17:00:00.000Z')
+    expect(mediodiaBogotaMs('2026-13-01')).toBeNaN()
+    expect(mediodiaBogotaMs('2026-02-29')).toBeNaN()
+  })
+  it('fechaRegistroPagoSaldoDe: el sello del SERVIDOR gana; los pagos viejos caen a su fecha_registro de cliente', () => {
+    const servidor = ts('2026-12-08T15:00:00Z')
+    const a = liquidada({
+      pagos_saldo: [pago(100_000), pago(50_000, { fecha_registro: undefined })],
+      pagos_saldo_registro: { '1': servidor },
+    })
+    expect(fechaRegistroPagoSaldoDe(a, 0)).toEqual(HOY)
+    expect(fechaRegistroPagoSaldoDe(a, 1)).toEqual(servidor)
+    expect(fechaRegistroPagoSaldoDe(a, 2)).toBeUndefined()
   })
 })
 
