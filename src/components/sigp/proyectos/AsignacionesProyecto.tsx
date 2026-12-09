@@ -14,7 +14,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
-  collection, getDocs, getDoc, doc, updateDoc, arrayUnion, deleteField, Timestamp, query, where,
+  collection, getDocs, getDoc, doc, updateDoc, arrayUnion, deleteField, serverTimestamp, Timestamp, query, where,
 } from 'firebase/firestore'
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage'
 import { db, storage } from '../../../firebase/config'
@@ -31,7 +31,7 @@ import {
   girosDe, girosVivosDe, anticipoTotalDe, hayAnticipoGirado,
   patchSolicitarAnticipo, patchDevolverSolicitudAnticipo, patchReenviarSolicitudAnticipo,
   patchGirarDesdeSolicitud, solicitudesAnticipoDe, solicitudAnticipoVivaDe,
-  patchRegistrarPagoSaldo, patchCorregirPagoSaldo, pagosSaldoDe,
+  patchRegistrarPagoSaldo, patchCorregirPagoSaldo, pagosSaldoDe, diaBogota,
   totalPagadoSaldoDe, saldoPagadoDe, saldoRestanteDe,
   patchCorregirPreliquidacion, patchCorregirAnticipo, patchLiquidarAsignacion, patchAgregarReembolso, valorAlcanceDe,
   tipoDe, patchMarcarAdministracionDirecta, patchEstimarDirecta, patchCerrarDirecta,
@@ -668,7 +668,9 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
   const [pagoSoporte, setPagoSoporte] = useState<File | null>(null)
   const abrirPago = (a: AsignacionContratista) => {
     setPagoValor(Math.max(0, Math.round(saldoRestanteDe(a))) || undefined)
-    setPagoFecha(new Date().toISOString().slice(0, 10))
+    // Hoy en hora de COLOMBIA (antes: día UTC — después de las 7 p. m. el
+    // formulario proponía MAÑANA y el registro fallaba como "fecha futura").
+    setPagoFecha(diaBogota(Date.now()))
     setPagoMedio('transferencia')
     setPagoSoporte(null)
     setPagoTarget(a)
@@ -684,15 +686,16 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
       const nombre = `${Date.now()}-${pagoSoporte.name}`.replace(/[^\w.\-]/g, '_')
       const snap = await uploadBytes(ref(storage, `proyectos/${proyecto.id}/pagos_saldo/${target.id}/${nombre}`), pagoSoporte)
       const r = patchRegistrarPagoSaldo(target, {
-        fecha: Timestamp.fromDate(new Date(`${pagoFecha}T12:00:00`)),
+        fecha_pago: pagoFecha,
         valor: pagoValor, medio: pagoMedio,
         comprobante_url: await getDownloadURL(snap.ref), comprobante_nombre: pagoSoporte.name,
       }, user?.uid ?? '', ahora, user?.nombre)
       if (!r) { toast('El pago se registra sobre una liquidación con saldo, con comprobante y sin fecha futura', 'error'); return }
       const trasPatch = vigentes.map(x => x.id === target.id
         ? { ...x, ...r.sub, historial: [...x.historial, conAutor(r.entradaHistorial, user?.uid, user?.nombre)] } as AsignacionContratista : x)
+      // La hora de REGISTRO la sella el servidor (la regla exige == request.time).
       await escribirAsignacion(proyecto.id, proyecto.snapshot, target.id,
-        { ...r.sub, historial: arrayUnion(conAutor(r.entradaHistorial, user?.uid, user?.nombre)) }, trasPatch)
+        { ...r.sub, [r.campoRegistro]: serverTimestamp(), historial: arrayUnion(conAutor(r.entradaHistorial, user?.uid, user?.nombre)) }, trasPatch)
       toast(`Pago del saldo registrado — ${fmtMoney(pagoValor)} · pagado ${fmtMoney(r.totalPagado)} de ${fmtMoney(t.liquidacion?.saldo_final ?? 0)}`
         + (r.completo ? ' · SALDO PAGADO ✓' : '') + (r.posterior ? ' · registrado después' : ''))
       setPagoTarget(null)
@@ -2500,7 +2503,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
               </label>
               <label className="block text-sm">
                 <span className="font-medium text-gray-700">Fecha REAL del pago <span className="text-red-500">*</span></span>
-                <input type="date" value={pagoFecha} max={new Date().toISOString().slice(0, 10)}
+                <input type="date" value={pagoFecha} max={diaBogota(Date.now())}
                   onChange={e => setPagoFecha(e.target.value)}
                   className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-300" />
               </label>
