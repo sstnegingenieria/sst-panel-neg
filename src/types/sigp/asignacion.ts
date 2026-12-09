@@ -25,7 +25,7 @@
 // Convención: campos Firestore en snake_case español; builders PUROS que
 // devuelven el patch exacto (o null / lanzan) — la UI no improvisa writes.
 
-import type { Timestamp } from 'firebase/firestore'
+import { Timestamp } from 'firebase/firestore'
 import type {
   AlcanceGrupo, CompraReembolso, RetencionLiquidacion, ModalidadContratista,
   Proyecto, EstadoProyecto, AnticipoGirado, CorreccionGiro, ResumenAsignaciones,
@@ -217,15 +217,28 @@ const textoSobreAcordado = (suma: number, acordado: number): string =>
 // paga de una, pero acabamos de pagar el error del campo único con el
 // anticipo. Mismo tratamiento que los giros [B4]: append-only, anulación por
 // marcador, corrección con traza solo-crecer. Los impuestos de quién/cuándo
-// son DE REGLA [B3]: registrado_por == auth.uid, fecha_registro pegada al
-// reloj del servidor, jamás un pago futuro, y `registro_posterior` DERIVADO.
+// son DE REGLA [B3]: registrado_por == auth.uid, hora de registro DEL
+// SERVIDOR, jamás un pago futuro, y `registro_posterior` DERIVADO.
+//
+// Dic-2026 (hallazgo del PR #321 — un PC con el reloj adelantado no podía
+// registrar pagos): la hora de REGISTRO ya no la pone el cliente. Un elemento
+// de array no admite serverTimestamp(), así que vive FUERA de la lista, en el
+// mapa `pagos_saldo_registro` { "<índice>": serverTimestamp() } de la
+// asignación — la regla exige == request.time. La fecha REAL del pago (la
+// declara el usuario: una consignación de ayer se digita hoy) es un DÍA DE
+// CALENDARIO (`fecha_pago` 'AAAA-MM-DD', no futuro en hora de Colombia) y
+// `fecha` queda anclada a las 12:00 de Bogotá de ese día.
 
 export const MEDIOS_PAGO_SALDO = ['transferencia', 'consignacion', 'cheque', 'otro'] as const
 export type MedioPagoSaldo = (typeof MEDIOS_PAGO_SALDO)[number]
 
 export interface PagoSaldo {
-  /** Fecha REAL del pago [R8] — puede ser pasada (registro posterior). */
+  /** Fecha REAL del pago [R8] — puede ser pasada (registro posterior).
+   *  Desde dic-2026: 12:00 de Bogotá (17:00Z) del día `fecha_pago`. */
   fecha: Timestamp
+  /** Día de calendario REAL del pago, 'AAAA-MM-DD' en hora de Colombia
+   *  (dic-2026). Ausente en los pagos anteriores (solo `fecha`). */
+  fecha_pago?: string
   valor: number
   medio: MedioPagoSaldo
   /** [B2] OBLIGATORIO — y en el registro posterior es cuando MÁS se necesita. */
@@ -233,8 +246,11 @@ export interface PagoSaldo {
   comprobante_nombre?: string
   registrado_por: string
   por_nombre?: string
-  /** Momento del registro — la regla la pega al reloj del servidor [B3]. */
-  fecha_registro: Timestamp
+  /** LEGADO (pagos anteriores a dic-2026): momento del registro según el
+   *  reloj del CLIENTE. Los pagos nuevos NO lo llevan (la regla lo rechaza):
+   *  su hora de registro es la del servidor, en `pagos_saldo_registro`.
+   *  Leer siempre con fechaRegistroPagoSaldoDe. */
+  fecha_registro?: Timestamp
   /** DERIVADO [B3/R8]: la fecha real es anterior al día del registro — chip
    *  "registrado después" (rótulo honesto, no castigo). Jamás lo decide el
    *  usuario: lo deriva el builder y la regla exige la coherencia. */
@@ -273,50 +289,77 @@ export const saldoRestanteDe = (
 /** [B3] registro posterior = la fecha REAL es de un día ANTERIOR al del
  *  registro (día calendario local — la hora no convierte en "posterior" un
  *  pago de esta mañana). */
-const diaLocal = (t: Timestamp): string => {
-  const d = t.toDate()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+// Colombia: UTC−5 fijo, sin horario de verano — el día no depende de la
+// zona horaria configurada en el PC (la regla hace la misma cuenta).
+const OFFSET_BOGOTA_MS = 5 * 3_600_000
+/** Día de calendario en Bogotá ('AAAA-MM-DD') de un instante. */
+export const diaBogota = (ms: number): string =>
+  new Date(ms - OFFSET_BOGOTA_MS).toISOString().slice(0, 10)
+/** 12:00 de Bogotá (= 17:00Z) del día 'AAAA-MM-DD' — el ancla de `fecha`.
+ *  NaN si el texto no es un día de calendario válido. */
+export const mediodiaBogotaMs = (dia: string): number => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) return NaN
+  const ms = Date.parse(`${dia}T17:00:00Z`)
+  return !Number.isNaN(ms) && diaBogota(ms) === dia ? ms : NaN
 }
+const diaDe = (t: Timestamp): string => diaBogota(t.toMillis())
 export const esRegistroPosterior = (fecha: Timestamp, fechaRegistro: Timestamp): boolean =>
-  diaLocal(fecha) < diaLocal(fechaRegistro)
+  diaDe(fecha) < diaDe(fechaRegistro)
+
+/** Campo (ruta con punto, para update) del sello de servidor del pago `i`. */
+export const campoRegistroPagoSaldo = (i: number): string => `pagos_saldo_registro.${i}`
+
+/** Hora de REGISTRO del pago `i`: la del servidor (mapa) y, para los pagos
+ *  anteriores a dic-2026, la del cliente que traía el elemento. */
+export const fechaRegistroPagoSaldoDe = (
+  a: Pick<AsignacionContratista, 'pagos_saldo' | 'pagos_saldo_registro'>, i: number,
+): Timestamp | undefined =>
+  a.pagos_saldo_registro?.[String(i)] ?? a.pagos_saldo?.[i]?.fecha_registro
 
 /** Registrar UN pago del saldo [B1][B2][R8] — SOLO sobre `liquidada` de
  *  contratista, con comprobante y valor > 0. No cambia estados: el pago es
- *  el hecho final DENTRO de `liquidada`. */
+ *  el hecho final DENTRO de `liquidada`.
+ *  `ahora` es el reloj del CLIENTE y solo sirve para lo DERIVADO (día de hoy
+ *  para "no futuro" y registro_posterior, fecha del historial): la hora de
+ *  registro la sella el servidor — el caller agrega
+ *  `[campoRegistro]: serverTimestamp()` al MISMO update. */
 export function patchRegistrarPagoSaldo(
   a: AsignacionContratista,
-  datos: { fecha: Timestamp; valor: number; medio: MedioPagoSaldo; comprobante_url: string; comprobante_nombre?: string },
+  datos: { fecha_pago: string; valor: number; medio: MedioPagoSaldo; comprobante_url: string; comprobante_nombre?: string },
   uid: string,
-  fechaRegistro: Timestamp,
+  ahora: Timestamp,
   porNombre?: string,
-): { sub: Partial<AsignacionContratista>; entradaHistorial: EntradaHistorialAsignacion; totalPagado: number; restante: number; completo: boolean; posterior: boolean } | null {
+): { sub: Partial<AsignacionContratista>; campoRegistro: string; indice: number; entradaHistorial: EntradaHistorialAsignacion; totalPagado: number; restante: number; completo: boolean; posterior: boolean } | null {
   if (a.estado !== 'liquidada' || !a.liquidacion) return null
   if (!(a.liquidacion.saldo_final > 0)) return null   // sin saldo no hay qué pagar (incluye sobre-giro a favor de NEG)
   if (tipoDe(a) === 'administracion_directa') return null
   if (!(datos.valor > 0) || !datos.comprobante_url || !MEDIOS_PAGO_SALDO.includes(datos.medio)) return null
-  // Jamás un pago futuro [B3] — por DÍA calendario, como esRegistroPosterior:
-  // la UI ancla la fecha a las 12:00 del día, así que un pago de HOY
-  // registrado en la mañana NO es futuro (lo atrapó el E2E a las 8 AM).
-  if (diaLocal(datos.fecha) > diaLocal(fechaRegistro)) return null
-  const posterior = esRegistroPosterior(datos.fecha, fechaRegistro)
+  // Jamás un pago futuro [B3] — por DÍA de calendario en Bogotá (la regla
+  // hace la misma cuenta con request.time).
+  const mediodia = mediodiaBogotaMs(datos.fecha_pago)
+  if (Number.isNaN(mediodia)) return null
+  if (datos.fecha_pago > diaDe(ahora)) return null
+  const fecha = Timestamp.fromMillis(mediodia)
+  const posterior = esRegistroPosterior(fecha, ahora)
   const pago: PagoSaldo = {
-    fecha: datos.fecha, valor: datos.valor, medio: datos.medio,
+    fecha, fecha_pago: datos.fecha_pago, valor: datos.valor, medio: datos.medio,
     comprobante_url: datos.comprobante_url,
     ...(datos.comprobante_nombre ? { comprobante_nombre: datos.comprobante_nombre } : {}),
     registrado_por: uid,
     ...(porNombre?.trim() ? { por_nombre: porNombre.trim() } : {}),
-    fecha_registro: fechaRegistro,
     ...(posterior ? { registro_posterior: true } : {}),
   }
+  const indice = pagosSaldoDe(a).length
   const pagos = [...pagosSaldoDe(a), pago]
   const totalPagado = pagos.filter(p => !p.anulado).reduce((s, p) => s + (p.valor || 0), 0)
   const saldo = a.liquidacion.saldo_final
   const restante = saldo - totalPagado
   const completo = restante <= 0
   return {
-    sub: { pagos_saldo: pagos, fecha_actualizacion: fechaRegistro },
+    sub: { pagos_saldo: pagos, fecha_actualizacion: ahora },
+    campoRegistro: campoRegistroPagoSaldo(indice), indice,
     totalPagado, restante, completo, posterior,
-    entradaHistorial: entrada('liquidada', 'liquidada', uid, fechaRegistro,
+    entradaHistorial: entrada('liquidada', 'liquidada', uid, ahora,
       `Pago del saldo registrado — ${datos.valor} (${datos.medio}) · pagado ${totalPagado} de ${saldo}` +
       (completo ? ' · SALDO PAGADO' : ` · restante ${restante}`) +
       (totalPagado > saldo ? ' · ⚠ pagado POR ENCIMA del saldo — visible, se reconcilia' : '') +
@@ -490,6 +533,10 @@ export interface AsignacionContratista {
    *  fecha_registro los impone la regla [B3]; un pago no se sobrescribe
    *  [B4]. Ver PagoSaldo. */
   pagos_saldo?: PagoSaldo[]
+  /** Dic-2026: hora de REGISTRO de cada pago del saldo, sellada por el
+   *  SERVIDOR (serverTimestamp — no cabe dentro del array). Clave = índice
+   *  del pago en `pagos_saldo`; append-only y == request.time por regla. */
+  pagos_saldo_registro?: Record<string, Timestamp>
   /** Parte D (31-oct): SOLICITUDES de anticipo adicional — el giro adicional
    *  pasa a DOS pasos con dos personas: Proyectos SOLICITA (monto propuesto,
    *  motivo de la insuficiencia y el soporte DEL CONTRATISTA) y Gerencia
