@@ -212,6 +212,9 @@ export interface CorteObra {
   // cotización + firma del emisor — el documento sale a un cliente del
   // Estado y la forma importa.
   cliente_nit?: string
+  /** dic-2026 — congelados del snapshot del proyecto para el rótulo del PDF. */
+  cliente_tipo_identificacion?: 'nit' | 'cc'
+  cliente_identificacion_pendiente?: true
   /** Persona nombrada del lado del cliente (contacto del snapshot/cliente). */
   contacto?: string
   /** Referencias de CONTRATO del cliente (p. ej. SENA: CO1.PCCNTR.9961018 ·
@@ -383,6 +386,8 @@ export function construirCorte(args: {
       proyecto_consecutivo: proyecto.consecutivo,
       cliente: proyecto.snapshot.cliente,
       ...(proyecto.snapshot.cliente_nit ? { cliente_nit: proyecto.snapshot.cliente_nit } : {}),
+      ...(proyecto.snapshot.cliente_tipo_identificacion ? { cliente_tipo_identificacion: proyecto.snapshot.cliente_tipo_identificacion } : {}),
+      ...(proyecto.snapshot.cliente_identificacion_pendiente === true ? { cliente_identificacion_pendiente: true as const } : {}),
       ...(proyecto.snapshot.contacto ? { contacto: proyecto.snapshot.contacto } : {}),
       ...(args.contratoReferencias?.length ? { contrato_referencias: args.contratoReferencias } : {}),
       moneda: 'COP',

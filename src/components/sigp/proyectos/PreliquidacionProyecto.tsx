@@ -598,6 +598,7 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
             ))}
           </div>
           <EditorDesgloseFactura nombre="definir-modalidad-factura-padre"
+            contratistaDocumento={proyecto.asignacion?.contratista_documento}
             modalidad={modFactura} onModalidad={setModFactura}
             componentes={compsFactura} onComponentes={setCompsFactura}
             anticipoPct={pctValido ? pctNum : undefined}
@@ -884,6 +885,7 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
               <span className="font-normal"> — ajuste en ejecución: no frena el proyecto; se reconoce en la LIQUIDACIÓN por Gerencia Administrativa</span>}
           </p>
           <EditorDesgloseFactura nombre="corregir-modalidad-factura-padre"
+            contratistaDocumento={proyecto.asignacion?.contratista_documento}
             modalidad={corrModFactura} onModalidad={setCorrModFactura}
             componentes={corrCompsFactura} onComponentes={setCorrCompsFactura}
             anticipoPct={corrPctValido ? corrPctNum : undefined}

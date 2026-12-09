@@ -614,6 +614,8 @@ export default function CotizacionDetalleSigp() {
         asunto: asunto.trim() || cotizacion.asunto || '',
         clienteNombre: cliente?.nombre ?? cotizacion.prospecto_nombre ?? '—',
         clienteNit: cliente?.nit,
+        clienteTipoIdentificacion: cliente?.tipo_identificacion,
+        clienteIdentificacionPendiente: cliente?.identificacion_pendiente === true,
         contacto,
         fechaEmision,
         validezDias: v.condiciones?.validez_dias ?? 30,

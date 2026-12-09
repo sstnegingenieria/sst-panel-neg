@@ -106,6 +106,9 @@ export interface CronogramaObra {
   titulo: string
   cliente: string
   cliente_nit?: string
+  /** dic-2026 — congelados del snapshot del proyecto para el rótulo del PDF. */
+  cliente_tipo_identificacion?: 'nit' | 'cc'
+  cliente_identificacion_pendiente?: true
   /** Quien ejecuta frente al cliente (cabecera "Contratista: NEG…"). */
   contratista: string
   cotizacion_consecutivo?: string
@@ -277,6 +280,8 @@ export function construirCronograma(params: {
       titulo: proyecto.snapshot.asunto,
       cliente: proyecto.snapshot.cliente,
       ...(proyecto.snapshot.cliente_nit ? { cliente_nit: proyecto.snapshot.cliente_nit } : {}),
+      ...(proyecto.snapshot.cliente_tipo_identificacion ? { cliente_tipo_identificacion: proyecto.snapshot.cliente_tipo_identificacion } : {}),
+      ...(proyecto.snapshot.cliente_identificacion_pendiente === true ? { cliente_identificacion_pendiente: true as const } : {}),
       contratista: params.contratista?.trim() || 'NEG Ingeniería S.A.S. BIC',
       ...(proyecto.cotizacion_consecutivo ? { cotizacion_consecutivo: proyecto.cotizacion_consecutivo } : {}),
       ...(proyecto.cotizacion_version ? { cotizacion_version_medida: proyecto.cotizacion_version } : {}),

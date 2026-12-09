@@ -73,7 +73,7 @@ describe('lineasFilaOC — el código no invade la descripción', () => {
 describe('generarPdfOrdenCompra — descripción larga de punta a punta', () => {
   const base = {
     consecutivo: 'OC-2026-999', proyectoConsecutivo: 'PRY-2026-001', fecha: new Date(2026, 11, 2),
-    proveedor: { razonSocial: 'TOXEMENT S.A.', identificacion: '8600902223' },
+    proveedor: { razonSocial: 'TOXEMENT S.A.', identificacion: '8600902223', tipoIdentificacion: 'nit' },
     valorTotal: 0, firmante: { nombre: 'Prueba' },
   }
   const linea = (descripcion: string, codigo?: string): LineaOrdenCompra =>

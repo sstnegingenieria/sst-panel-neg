@@ -112,6 +112,7 @@ export function construirSnapshotPreventivo(
   precio: PrecioPreventivo,
   clienteNombre?: string,
   clienteNit?: string,
+  clienteIdent?: { tipo?: string | null; pendiente?: boolean | null },
 ): import('./proyecto').SnapshotProyecto {
   const renglon = `Mantenimiento preventivo ${INTENSIDAD_LABEL[p.intensidad].toLowerCase()} — ${p.sitio_nombre}`
   return {
@@ -120,6 +121,9 @@ export function construirSnapshotPreventivo(
     // es un marcador neutro (solo alcanzable en históricas con read fallido).
     cliente: clienteNombre ?? solicitud.cliente_nombre ?? solicitud.prospecto_nombre ?? 'Cliente de preventivos',
     ...(clienteNit ? { cliente_nit: clienteNit } : {}),
+    // dic-2026 — mismo criterio que camposIdentClienteSnapshot (proyecto.ts).
+    ...(clienteIdent?.tipo === 'nit' || clienteIdent?.tipo === 'cc' ? { cliente_tipo_identificacion: clienteIdent.tipo } : {}),
+    ...(clienteIdent?.pendiente === true ? { cliente_identificacion_pendiente: true as const } : {}),
     asunto: `${renglon} (${TIPO_SITIO_LABEL[p.tipo_sitio]}${p.es_jungle ? ' · jungle' : ''}${p.es_sai ? ' · SAI' : ''} · ${p.zona})`,
     // Bloque 1 — identificación del sitio: capturada en la solicitud (con
     // autocompletado desde el sitio IHS) o derivada de él como fallback

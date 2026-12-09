@@ -31,10 +31,18 @@
 // guarda el antes y el después (`desglose_antes`/`desglose_despues`) — nada
 // se reescribe hacia atrás.
 //
-// Fuera de alcance (despacho): responsable_iva del proveedor, retenciones y
-// neto a pagar, PDFs.
+// Fuera de alcance (despacho): retenciones y neto a pagar, PDFs.
+//
+// RESPONSABLE DE IVA (dic-2026): el proveedor puede declarar `responsable_iva`
+// (Sí / No / ausente = desconocido). El ESLABÓN contratista ↔ proveedor es un
+// lookup perezoso por identificación (decisión de Giovanny, 02-dic):
+// `proveedores/{normalizarIdentificacion(contratista_documento)}`. Sin
+// documento, sin doc o lectura fallida ⇒ desconocido. La matriz de
+// preselección vive en `politicaModalidadPorIva` (pura, testeada).
 
-export const MODALIDADES_FACTURA = ['sin_iva', 'iva_total', 'aiu'] as const
+import { normalizarIdentificacion } from './proveedor'
+
+export const MODALIDADES_FACTURA =['sin_iva', 'iva_total', 'aiu'] as const
 export type ModalidadFactura = (typeof MODALIDADES_FACTURA)[number]
 
 export const MODALIDAD_FACTURA_LABEL: Record<ModalidadFactura, string> = {
@@ -87,6 +95,35 @@ export const CAMPO_FACTURA_LABEL: Record<CampoFactura, string> = {
   imprevistos: 'Imprevistos (I)',
   utilidad_contratista: 'Utilidad del contratista (U)',
   iva: 'IVA',
+}
+
+// ── Responsable de IVA de la contraparte → modalidad (dic-2026) ──────────────
+
+export interface PoliticaModalidad {
+  /** Modalidad a PRESELECCIONAR (editable) cuando aún no hay elección. */
+  preseleccion?: ModalidadFactura
+  /** Modalidades elegibles. */
+  permitidas: ModalidadFactura[]
+}
+
+/**
+ * Matriz responsable_iva × modalidad:
+ *  - No (false)         → preselecciona `sin_iva` (editable; todas permitidas)
+ *  - Sí (true)          → obliga a elegir entre `iva_total` y `aiu`, SIN default
+ *  - desconocido (undef)→ elección obligatoria sin default, como antes
+ */
+export function politicaModalidadPorIva(responsableIva: boolean | undefined): PoliticaModalidad {
+  if (responsableIva === false) return { preseleccion: 'sin_iva', permitidas: [...MODALIDADES_FACTURA] }
+  if (responsableIva === true) return { permitidas: ['iva_total', 'aiu'] }
+  return { permitidas: [...MODALIDADES_FACTURA] }
+}
+
+/** Id del doc de proveedor para el lookup por identificación (null = no hay
+ *  eslabón posible: sin documento o sin alfanuméricos). Misma normalización
+ *  que el doc id de `proveedores` (`normalizarIdentificacion`). */
+export function idProveedorDeDocumento(documento: string | null | undefined): string | null {
+  const id = normalizarIdentificacion(documento ?? '')
+  return id || null
 }
 
 /** Lo que una preliquidación (padre o asignación) aporta al desglose. */

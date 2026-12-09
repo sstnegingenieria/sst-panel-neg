@@ -2134,6 +2134,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
               del valor único; en IVA/AIU el margen queda en solo lectura. */}
           {definirTarget && (
             <EditorDesgloseFactura nombre="definir-modalidad-factura"
+              contratistaDocumento={definirTarget.contratista_documento}
               modalidad={definirModalidad} onModalidad={setDefinirModalidad}
               componentes={definirComps} onComponentes={setDefinirComps}
               anticipoPct={definirPct ?? 50}
@@ -2672,6 +2673,7 @@ export default function AsignacionesProyecto({ proyecto, puedeGestionar, puedeAp
           </p>
           {corregirTarget && (
             <EditorDesgloseFactura nombre="corregir-modalidad-factura"
+              contratistaDocumento={corregirTarget.contratista_documento}
               modalidad={corregirModalidad} onModalidad={setCorregirModalidad}
               componentes={corregirComps} onComponentes={setCorregirComps}
               anticipoPct={corregirPct ?? corregirTarget.preliquidacion?.anticipo_pct ?? 50}
