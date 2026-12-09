@@ -1,14 +1,35 @@
 # La sesión con la cuenta propietaria — un solo guion, en orden
 
-*Preparado el 4-dic-2026 por la instrucción 05 del buzón. **Nada de este
-documento se ejecutó.** Es la secuencia completa para hacerlo todo de una
-sentada con Giovanny.*
+*Preparado el 4-dic-2026 por la instrucción 05 del buzón. **Revisado el
+8-dic-2026 por la instrucción 20**, con el alcance reducido: el PASO 2 (reglas)
+**ya se ejecutó** y queda como registro, no como tarea. Todo lo demás sigue sin
+ejecutarse. Es la secuencia completa para hacer de una sentada con Giovanny lo
+que falta.*
+
+> ## ⏱ QUÉ FALTA, EN UNA PANTALLA
+>
+> | paso | qué | estado al 8-dic-2026, 23:30 |
+> |---|---|---|
+> | 0 | merges | ⬜ **falta uno: #279**, ya `MERGEABLE`/`CLEAN` |
+> | 1 | crear `avisos-licitacion@` | ⬜ **pendiente** — bloquea el 3 |
+> | 2 | publicar reglas | ✅ **HECHO** (`8d170d7`, 8-dic 19:39 Bogotá) |
+> | 3.0 | censo | ⬜ pendiente, y **puede detener todo lo demás** |
+> | 3 | desplegar codebase `radar` | ⬜ **pendiente** — es lo que pone vivos los puntos 3 y 6 |
+> | 4 | actos 1a/1b/3b/1c | ⬜ pendiente, **necesita #279 mergeado** |
+>
+> Ruta crítica: **1 → 3.0 → 3 → (merge #279) → 4.** Unos 40 minutos si el censo
+> sale sano. El paso 1 va primero porque el 3 se detiene solo si la cuenta no
+> existe.
 
 Este guion **reemplaza** a `docs/sentada-actos-radar.md` como plan del día: ese
 se escribió el 14-nov para una sentada más corta (censo + deploy + cuatro
 actos) y sigue siendo la referencia detallada de cada acto, pero no incluye la
 cuenta de servicio de la obligación ni el turno de reglas. Lo que aquí se
 resume, allá está explicado; donde los dos difieran, manda este.
+
+> ⚠ **`docs/sentada-actos-radar.md` todavía NO está en `main`: llega con #279**,
+> el mismo merge que trae los actos. Si se busca antes de ese merge, no está, y
+> no es un enlace roto. Verificado el 8-dic-2026.
 
 ---
 
@@ -65,17 +86,23 @@ cd "C:\apps\APLICACION SST\sst-panel-web"
 git checkout main && git pull --ff-only
 ```
 
-**Estado al 5-dic-2026: los pasos 1, 2 y 3 ya tienen su código en `main`.**
-Lo verificado contra `origin/main` (`0a861db`), no supuesto:
+**Estado al 8-dic-2026, 23:30: solo falta UN merge, y es el del paso 4.**
+Verificado contra `origin/main` (`711a5e5`), no supuesto:
 
 | para el paso | qué hace falta | estado |
 |---|---|---|
-| 1 y 2 | **#304** `radar/obligacion-cierre` — la cuenta `avisos-licitacion@` en el código, `avisarCierreLicitaciones`, el bloque de `avisos_licitacion` en las reglas y el paso 2-bis de `deploy-funciones.ps1` | ✅ **en `main`** (`3997de3`) |
-| 2 y 3 | **#310** correcciones del radar — piso + cancelaciones + refresco + territorio + festivos | ✅ **en `main`** (`c6612a3`) |
+| 1 y ~~2~~ | **#304** — la cuenta `avisos-licitacion@` en el código, `avisarCierreLicitaciones`, el bloque de `avisos_licitacion` en las reglas, el paso 2-bis de `deploy-funciones.ps1` | ✅ **en `main`** (`3997de3`) |
+| 3 | **#310** correcciones del radar — piso + cancelaciones + refresco + territorio + festivos | ✅ **en `main`** (`c6612a3`) |
 | 3.0 | el censo `scripts/sigp/censo-ventana-radar.mjs` | ✅ **en `main`** desde #283 (3-dic) |
-| 2 | **el PR del semáforo v1.2** — la regla de la cola de gerencia y `SEMAFORO_VERSION = 'v1.2'` | ⬜ **pendiente de merge** |
-| 4.d | **el PR del semáforo v1.2**, otra vez: 1c recalcula a la versión que traiga el bundle | ⬜ **pendiente de merge** |
-| 4 | **`sentada-actos`** (#279) — `functions-radar/acto.mjs` y los cuatro actos `1a/1b/1c/3b` | ⬜ **pendiente de merge** |
+| 3 y 4.d | **#312** semáforo v1.2 — `SEMAFORO_VERSION = 'v1.2'`, la cola de gerencia y su regla | ✅ **en `main`** |
+| 3 | **#303** piso de $20M | ✅ **en `main`**, nunca desplegado |
+| 3 | **#316** «nació vencida» — la cuarta exclusión y el contador `nacieron_vencidas` | ✅ **en `main`** (8-dic) |
+| 3 | **#326** (instrucción 15) — el caso inferido se marca `MANIFESTACION_SIN_CONFIRMAR` en vez de apartarse | ✅ **en `main`** (`711a5e5`, 8-dic) |
+| **4** | **`sentada-actos`** (#279) — `functions-radar/acto.mjs` y los cuatro actos `1a/1b/1c/3b` | ⬜ **FALTA MERGEAR.** Al 8-dic 23:30 está `MERGEABLE`/`CLEAN` con Vercel verde; se arregló su `TS2345` con `fase: null` (instrucción 21) |
+
+> ⚠ **El único merge que falta es #279, y bloquea solo el paso 4.** Los pasos 1,
+> 3.0 y 3 se pueden correr hoy sin tocarlo. Si #279 no se mergea, se hacen 1 y
+> 3 y el paso 4 espera: no hay nada a medias que limpiar.
 
 > **Qué pasó con #304**, porque la lección es de método y no de ese PR: su
 > Vercel estuvo en `failure` tres días porque
@@ -94,18 +121,23 @@ Verificación de que el paso 0 quedó completo:
 
 ```bash
 git log --oneline -1
-ls functions-radar/actos functions-radar/acto.mjs
 ls scripts/sigp/censo-ventana-radar.mjs
 grep -n "avisos-licitacion@" functions-radar/src/obligacion.ts
 grep -n "avisos_licitacion" firestore.rules
 grep -n "cierraRevisionGerencia" firestore.rules
 grep -n "SEMAFORO_VERSION" src/utils/sigp/semaforo.ts
+grep -n "nacioVencida" src/utils/sigp/bandejaLicitaciones.ts
+# y el que puede faltar — si estos dos NO existen, #279 no se mergeó:
+ls functions-radar/actos functions-radar/acto.mjs
 ```
 
-Tiene que listar los cuatro actos, el runner, el censo, la cuenta en el código,
-el bloque de `avisos_licitacion`, el helper `cierraRevisionGerencia()` y la
-versión `v1.2`. Si falta alguno, ese merge no entró y su paso no se puede
-correr.
+Los primeros siete tienen que responder: el censo, la cuenta en el código, el
+bloque de `avisos_licitacion`, el helper `cierraRevisionGerencia()`, la versión
+`v1.2` y la exclusión «nació vencida».
+
+**El último es el que distingue qué se puede correr hoy.** Si `acto.mjs` y
+`actos/` no están, #279 no se mergeó: los pasos 1, 3.0 y 3 van igual, y el
+paso 4 espera.
 
 ---
 
@@ -175,104 +207,84 @@ La primera tabla tiene que traer **una sola fila**, `roles/datastore.user`. Si
 trae `roles/editor` o cualquier otra, **parar**: la cuenta quedó con más
 permiso del que debe y eso se corrige antes de seguir.
 
-### 🔒 CIERRE DEL PASO 1 — obligatorio antes del paso 2
+### 🔒 CIERRE DEL PASO 1 — obligatorio antes del paso 3
 
 ```bash
 gcloud auth revoke --all
 ```
 
+> Decía «antes del paso 2» hasta el 8-dic. Con el paso 2 ya hecho, **el
+> siguiente que abre sesión es el 3**, y es nominal, no propietaria. La regla de
+> fondo no cambió: las dos sesiones nunca abiertas a la vez.
+
 ---
 
-# PASO 2 · EL TURNO DE REGLAS CON SST
+# PASO 2 · EL TURNO DE REGLAS CON SST — ✅ **YA SE HIZO**
 
-### 🔑 SESIÓN NOMINAL DE GIOVANNY · PowerShell
+> **Hecho el 8-dic-2026 a las 19:39 de Bogotá** (`2026-12-09T00:39:26Z`), por
+> Giovanny con su sesión nominal, con `scripts/deploy-reglas.ps1`, verificado
+> **byte-idéntico**. Fila real de `docs/bitacora-deploys.md`:
+>
+> ```
+> | 2026-12-09T00:39:26Z | 8d170d7 | #224 #304 #312 #322 | 5533382c-… | f9496c6a-… | giovanny.montes@negingenieria.com | byte-identica |
+> ```
+>
+> **Este paso ya no se corre.** Queda como registro para que nadie lo repita y
+> para que la verificación de abajo se pueda rehacer en cualquier momento.
 
-**Esto va antes del deploy de funciones, y eso es un cambio respecto de
-`docs/obligacion-cierre-despliegue.md`,** que lo ponía al final porque la regla
-«no tiene ventana que cerrar». Sigue siendo cierto que no es prerequisito de
-nada: `avisos_licitacion` es colección nueva, el bloque solo **concede lectura**
-a quien gestiona licitaciones y **niega toda escritura de cliente**, y hasta que
-se despliegue la cubre el CATCH-ALL, que deniega todo — o sea que el estado
-previo es *más* restrictivo, no menos. La función escribe con Admin SDK, así que
-la obligación **funciona sin la regla**.
+### Qué quedó publicado, y que cubre los dos bloques que faltaban
 
-**El turno lleva DOS bloques nuestros, no uno** (5-dic-2026):
+El deploy llevó cuatro PRs, y entre ellos **los dos** que este guion esperaba:
 
-1. `avisos_licitacion` — la colección nueva de la obligación de cierre (#304).
-   Solo **concede** lectura. El estado previo es más restrictivo.
-2. **La cola de revisión de gerencia** (v1.2) — el helper
-   `cierraRevisionGerencia()` y dos condiciones en el `allow update` de
-   `licitaciones`. Este **RESTRINGE**: hoy cualquier rol del módulo puede
-   escribir `revision_gerencia.revisada_por` y vaciar la cola, porque las dos
-   condiciones viven solo en el patch builder, o sea en el cliente. La regla es
-   lo que hace que dejen de ser una suposición. Probada contra el emulador:
-   `src/hooks/sigp/__tests__/licitacionesFirestoreRules.test.ts`, 73 pruebas,
-   10 de ellas de este bloque.
+| bloque | de dónde | para qué |
+|---|---|---|
+| `avisos_licitacion` | **#304** | la colección de la obligación de cierre (punto 6). Solo **concede** lectura a quien gestiona licitaciones y niega toda escritura de cliente |
+| cola de revisión de gerencia — helper `cierraRevisionGerencia()` + dos condiciones en el `allow update` de `licitaciones` | **#312** (semáforo v1.2) | este **RESTRINGE**: antes cualquier rol del módulo podía escribir `revision_gerencia.revisada_por` y vaciar la cola, porque las condiciones vivían solo en el cliente |
 
-   **Leer la cola no necesita regla nueva**: `gerencia_general` y `admin` ya
-   están dentro de `gestionaLicitaciones()`, que es el `read` de la colección.
-   Verificado en el archivo, no supuesto — la instrucción 07 pedía preparar esa
-   lectura y resultó que ya existía.
+Los otros dos (#224, #322) eran de SST y del módulo, y entraron en el mismo
+turno porque `firestore.rules` **es un solo archivo compartido**: publicar las
+reglas publica también lo que el otro subsistema tenga sin desplegar. Por eso
+este paso siempre necesitó acordar turno, y por eso iba antes del deploy de
+funciones — era el único paso que dependía de otra persona.
 
-Va antes por una razón de agenda, no técnica: **el turno de reglas es el único
-paso que depende de otra persona.** Si SST no está disponible ese día, mejor
-saberlo con la sesión apenas abierta que después de haber desplegado.
+### Verificación, rehacible ahora mismo
+
+Lo que prueba que **no quedó nada por publicar** no es la bitácora sino el diff:
+
+```powershell
+# vacío = las reglas vivas son exactamente las de `main`
+git --no-pager diff 8d170d7..HEAD -- firestore.rules
+```
+
+**Verificado vacío el 8-dic-2026 a las 23:30 contra `main` `711a5e5`.** Es
+decir: ni #316 ni #326 (instrucción 15) agregaron o cambiaron una sola regla —
+los dos son código de panel y de radar, no de Firestore.
+
+```powershell
+Get-Content docs/bitacora-deploys.md -Tail 3
+```
+
+### Si en el futuro hay que volver a publicar reglas
+
+El procedimiento no cambió, y vale la pena tenerlo acá:
 
 > ⛔ **Las reglas se publican SOLO con `scripts/deploy-reglas.ps1`**, nunca con
 > `firebase deploy` directo. El script anexa su fila a
 > `docs/bitacora-deploys.md` con `AppendAllText`; un deploy a mano deja las
 > reglas cambiadas y la bitácora mintiendo.
 
-### 2.a · El diff, antes de pedirle el turno a nadie
-
-**El diff NO es contra `origin/main`.** Los dos bloques ya están (o van a
-estar) en `main` y siguen **sin desplegar**: las reglas vivas son las del último
-deploy, y eso lo dice `docs/bitacora-deploys.md`, no git. Comparar contra `main`
-mostraría cero y daría la sensación falsa de que no hay nada que publicar.
+Y el diff **nunca va contra `origin/main`**: va contra el commit del último
+deploy, leído de la bitácora. Contra `main` mostraría cero y daría la sensación
+falsa de que no hay nada que publicar.
 
 ```powershell
-npx firebase login
-# el commit del ÚLTIMO deploy de reglas, leído de la bitácora
-Get-Content docs/bitacora-deploys.md -Tail 5
-```
-
-Con ese commit en la mano, el diff real de lo que se va a publicar:
-
-```powershell
+Get-Content docs/bitacora-deploys.md -Tail 5   # de ahí sale el commit
 git --no-pager diff <commit-del-ultimo-deploy>..HEAD -- firestore.rules
 ```
 
-Lo que tiene que mostrar: **solo** el bloque de `avisos_licitacion` y el de la
-cola de gerencia (helper `cierraRevisionGerencia()` + las dos condiciones del
-`allow update` de `licitaciones`). Si aparece cualquier otra `match`, **parar** —
-ese es el momento de verlo, no después.
-
-```powershell
-git --no-pager diff <commit-del-ultimo-deploy>..HEAD --stat -- firestore.rules
-```
-
-### 2.b · Acordar el turno con SST y publicar
-
-El turno existe porque `firestore.rules` es **un solo archivo compartido** con
-el subsistema SST: publicar las reglas publica también lo que SST tenga sin
-desplegar. Hay que confirmar con SST que su parte está como ellos la quieren
-antes de apretar.
-
-```powershell
-.\scripts\deploy-reglas.ps1
-```
-
-### Verificación
-
-```powershell
-Get-Content docs/bitacora-deploys.md -Tail 3
-```
-
-La última fila tiene que ser la de hoy, con el commit correcto. Y en la
-consola, Firestore → Rules → la pestaña de historial tiene que mostrar la
-publicación con la hora de hoy.
-
-### 🔒 CIERRE — se puede dejar abierta para el paso 3, que usa la misma sesión
+Si aparece cualquier `match` que no se esperaba, **parar** — ese es el momento
+de verlo, no después. Y hay que confirmar con SST que su parte está como ellos
+la quieren antes de apretar.
 
 ---
 
@@ -280,10 +292,21 @@ publicación con la hora de hoy.
 
 ### 🔑 SESIÓN NOMINAL DE GIOVANNY · PowerShell
 
-Este deploy lleva **tres cosas a la vez**, y conviene saberlo: el piso de
-$20.000.000 (#303, ya en `main` pero **nunca desplegado** — vive en
-`functions-radar/src/index.ts`), las cuatro correcciones de este PR, y la
-función nueva `avisarCierreLicitaciones` (#304).
+**Este es el paso que pone vivos los puntos 3 y 6.** Hasta que no corra, todo
+lo que se mergeó desde el 4-dic existe en `main` y no existe en producción.
+
+Lleva **seis cosas a la vez**, acumuladas porque el codebase `radar` no se
+despliega desde antes del piso. Conviene tener la lista a la vista, porque la
+verificación de después es sobre todas:
+
+| qué | de dónde | qué cambia en la corrida de mañana |
+|---|---|---|
+| piso de $20.000.000 | **#303** | deja de crear documentos bajo el piso. No borra los que ya existen |
+| cuatro correcciones del radar | **#310** | cancelaciones, refresco, territorio, festivos |
+| semáforo **v1.2** | **#312** | el criterio con el que nacen los documentos nuevos. Los que ya existen **no** se mueven solos: eso es el acto 1c del paso 4 |
+| `avisarCierreLicitaciones` | **#304** | la función programada de la obligación de cierre. **Es nueva: hoy no existe en producción** |
+| «nació vencida» | **#316** | cuarta exclusión: no crea documento si el cierre ya había pasado cuando lo detectó. Deja el conteo en `nacieron_vencidas` (~60 por corrida) |
+| `MANIFESTACION_SIN_CONFIRMAR` para el caso inferido | **#326** (instrucción 15) | el proceso cuya manifestación solo se *infiere* cerrada ya no se aparta: se marca y queda trabajable |
 
 > ⚠ **El deploy es por CODEBASE, no por función.** Desplegar `radar`
 > re-despliega también `ingerirRadarSecopManana` e `ingerirRadarSecopTarde`.
@@ -454,12 +477,44 @@ AUTOR_UID=<UID-DE-GIOVANNY> node functions-radar/acto.mjs 3b-duplicados --apply
 **Qué mirar en el plan de 1a:** `quedan con PORTAFOLIO` — es lo que 3b va a
 poder agrupar. Si sale 0, **parar**: sin eso el 3b no tiene nada que hacer.
 
+### Los conteos: qué comparar, y cuál número NO está medido
+
+El dry-run imprime el plan; la pregunta es contra qué compararlo. Lo que **sí**
+está verificado en el código (`radarCorrida.ts` ~905-916):
+
+> **Cada proceso excluido se cuenta en UN solo cubo, no en dos.** El orden es
+> `nacieron_vencidas` primero, piso de $20M después, y cada rama hace
+> `continue`. O sea: un proceso que nació vencido **y** está bajo el piso
+> aparece solo en `nacieron_vencidas`. Por eso al entrar #316 el conteo del
+> piso **baja** — no porque el piso excluya menos, sino porque el otro cubo se
+> queda con parte de lo que antes contaba él.
+
+Eso es el mecanismo. Los números concretos son otra cosa:
+
+| número | de dónde sale | estado |
+|---|---|---|
+| el conteo del piso después de #316 | la corrida | ⚠ la instrucción 20 recuerda «baja a 5». **No lo pude verificar**: no está en ningún documento del repo ni en los resúmenes del buzón |
+| `nacieron_vencidas` por corrida | la corrida | ⚠ la instrucción 20 recuerda «~60». **Tampoco verificado.** Lo medido el 7-dic fue otra cosa: 1.106 de 1.171 candidatos (94,4 %) sobre el **pozo público**, no sobre la colección |
+
+**Así que el número real se lee, no se supone.** Después del primer deploy del
+paso 3, la corrida lo deja escrito:
+
+```bash
+node scripts/sigp/censo-ventana-radar.mjs --llave "C:/apps/APLICACION SST/_credenciales/neg-sst-app-lectura.json"
+```
+
+Y el contador vive en `configuracion/radar_secop`, con `dia_corrida` al lado
+para que el número sea reproducible. Si lo que sale se aleja mucho de lo que se
+esperaba, eso **no** es razón para parar el acto: es razón para mirar el
+`dia_corrida` antes de comparar dos cifras de días distintos.
+
 ### 4.d · El recálculo del semáforo (1c) — ✅ YA SE PUEDE CORRER, con una compuerta
 
 Estuvo comentado hasta el 4-dic porque la instrucción 05 pedía recalcular a
 **v1.2** y la v1.2 no existía: correrlo habría recalculado a v1.1, que no es lo
-pedido, gastando el acto. **La v1.2 ya está construida** (Giovanny aprobó el
-diseño del punto 3 el 4-dic) y entra a `main` en el mismo PR que esta línea.
+pedido, gastando el acto. **La v1.2 ya está en `main`** (#312), y el criterio
+quedó a v1.2 con el merge del 8-dic (#311). La compuerta que queda no es el
+código: es que el **bundle desplegado** también sea v1.2, o sea el paso 3.
 
 **ANTES de correrlo, dos cosas que hay que verificar, no suponer:**
 
@@ -483,6 +538,18 @@ AUTOR_UID=<UID> node functions-radar/acto.mjs 1c-semaforo
 AUTOR_UID=<UID> node functions-radar/acto.mjs 1c-semaforo --apply
 ```
 
+> ⚠ **`acto.mjs` llega con #279, que al 8-dic 23:30 NO está mergeado.** Si el
+> comando responde que no encuentra el archivo, no es un error de ruta: es que
+> falta ese merge (ver paso 0). Nada de este paso 4 se puede correr sin él.
+>
+> Y una consecuencia del arreglo de #279 que conviene saber antes de correrlo:
+> el acto alimenta el motor del semáforo con **`fase: null`** (decisión de
+> Giovanny, 8-dic), para que el recálculo sea atribuible al **criterio** y no a
+> datos nuevos. Eso significa que **1c no estampa el amarillo
+> `MANIFESTACION_SIN_CONFIRMAR` en ningún documento existente**. Tampoco lo
+> apaga. Prenderlo sobre lo que ya está sería un acto aparte, con su propio
+> motivo.
+
 Y cuando se corra, con los ojos abiertos: **1c cambia lo que Karen ve**. Las
 menores cuantías pasan de rojo a amarillo y las que compiten por un cupo
 semanal pasan de 56 a ~111. Eso no es un efecto colateral: **es** el acto.
@@ -496,8 +563,22 @@ pantalla el mismo día:
 - las que tuvieron fase de manifestación y no tienen la fecha anotada suman
   `MANIFESTACION_SIN_CONFIRMAR` — amarillo, porque lo que falta es el **dato**,
   no el proceso;
-- aparecen las dos secciones nuevas de la bandeja del radar: **«Llegaron
-  tarde»** y **«Revisión de gerencia»**, las dos con contador a la vista.
+- aparece **una** sección nueva en la bandeja del radar: **«Revisión de
+  gerencia»**, con contador a la vista. Su subtítulo dice *«Posiblemente se
+  podía y no se hizo»* — el *Posiblemente* es deliberado y es decisión de
+  Giovanny del 8-dic-2026, porque ahí cae también el caso que solo se infiere.
+
+> ⚠ **CORREGIDO el 8-dic-2026.** Esta lista decía que aparecían **dos**
+> secciones nuevas: «Revisión de gerencia» y **«Llegaron tarde»**. La segunda
+> **ya no existe**: la eliminó #326 (instrucción 15) por decisión de Giovanny
+> del 7-dic. El caso que iba ahí —manifestación *inferida* como cerrada— ahora
+> se marca `MANIFESTACION_SIN_CONFIRMAR` y se queda en la bandeja normal,
+> trabajable. **Si Giovanny busca «Llegaron tarde» en pantalla no la va a
+> encontrar, y eso es lo correcto.**
+>
+> Lo que sí hay, y es otra cosa, es el **contador de «No entraron a la cola»**:
+> los que el radar dejó de crear por cierre vencido (#316). Es un contador, no
+> una cola: no hay acción que tomar ahí.
 
 > ⚠ **1c es el ÚNICO acto que mueve el bloque del semáforo.** Está en
 > `CAMPOS_PROTEGIDOS`, así que ninguna corrida del radar lo recalcula sola:
@@ -513,20 +594,99 @@ gcloud auth application-default revoke
 
 ---
 
+## ROLLBACK — qué se puede deshacer, y qué NO
+
+Esto faltaba en el guion y lo pide la instrucción 20. La respuesta honesta es
+que **los tres pasos son distintos**, y el tercero no se deshace.
+
+### Paso 1 — crear la cuenta: ✅ reversible por completo
+
+```bash
+# quitar el rol de proyecto
+gcloud projects remove-iam-policy-binding neg-sst-app   --member="serviceAccount:avisos-licitacion@neg-sst-app.iam.gserviceaccount.com"   --role="roles/datastore.user"
+
+# borrar la cuenta
+gcloud iam service-accounts delete   avisos-licitacion@neg-sst-app.iam.gserviceaccount.com --project=neg-sst-app
+```
+
+No hay datos de por medio: la cuenta es una identidad, no un estado. Si se
+borra con la función ya desplegada, la función queda sin poder arrancar — así
+que el orden del rollback es al revés del de la instalación: primero el paso 3,
+después el 1.
+
+### Paso 3 — desplegar funciones: ✅ reversible, re-desplegando el commit anterior
+
+No hay botón de «volver»: el rollback de Cloud Functions es desplegar otra vez
+desde el commit que estaba vivo. **Lo que lo hace posible es la bitácora**, que
+guarda el commit de cada deploy:
+
+```powershell
+Get-Content docs/bitacora-deploys.md -Tail 5   # de ahí sale el commit anterior
+git checkout <commit-anterior>
+.\scripts\deploy-funciones.ps1 -Codebase radar
+git checkout main
+```
+
+Dos avisos:
+
+- **`avisarCierreLicitaciones` es nueva.** Volver al commit anterior no la
+  «apaga»: la deja desplegada con el código viejo, o falla porque no existía.
+  Para quitarla de verdad hay que borrarla:
+  `gcloud functions delete avisarCierreLicitaciones --gen2 --region=us-central1 --project=neg-sst-app`.
+- **El deploy es por codebase.** Un rollback re-despliega también las dos
+  corridas del radar. Eso es consistente —vuelven al mismo commit— pero hay que
+  verificar las tres después, igual que al instalar.
+
+### Paso 4 — los actos de datos: ⛔ **NO hay rollback**
+
+Esto es lo más importante de esta sección, y conviene leerlo antes de correr el
+primer `--apply`.
+
+Los actos escriben con `lote.update()` campo por campo. **No guardan los
+valores anteriores en ninguna parte, y no hay acto inverso.** Verificado en
+`functions-radar/actos/_comun.ts`: lo que sí hay es `AUTOR_UID` obligatorio y
+una relectura documento por documento que aborta si no coincide. Eso protege
+contra una escritura **incompleta** — no contra una escritura **indeseada**.
+
+Así que el único registro de qué había antes es **lo que imprimió el dry-run**.
+Eso lo convierte en parte del procedimiento, no en un paso opcional:
+
+```bash
+# guardar el plan ANTES de aplicar — es el único rollback que va a existir
+AUTOR_UID=<UID> node functions-radar/acto.mjs 1c-semaforo > _datos/plan-1c-$(date +%Y%m%d-%H%M).txt
+cat _datos/plan-1c-*.txt     # leerlo, y recién entonces decidir
+AUTOR_UID=<UID> node functions-radar/acto.mjs 1c-semaforo --apply
+```
+
+> La frase «cada acto se corre DOS veces» de más arriba no es una formalidad de
+> prudencia: el dry-run es el respaldo. Si se salta, no hay forma de reconstruir
+> qué se cambió.
+
+Una excepción que ayuda: **1c solo mueve el bloque del semáforo**, que está en
+`CAMPOS_PROTEGIDOS`. Si hiciera falta volver atrás el criterio, el camino
+existe —otro acto 1c explícito, a la versión anterior— pero es un acto nuevo
+que **hay que escribir**, no una opción del que ya está.
+
+---
+
 ## RESUMEN DE QUÉ CUENTA USA CADA PASO
 
 | paso | qué hace | credencial | se cierra con |
 |---|---|---|---|
-| 0 | merges en GitHub | — (una persona aprueba) | — |
+| 0 | mergear **#279** en GitHub | — (una persona aprueba) | — |
 | 1 | crear `avisos-licitacion@` + 2 roles | **propietaria** (`gcloud auth login`) | `gcloud auth revoke --all` |
-| 2 | publicar `firestore.rules` | **nominal de Giovanny** (`npx firebase login`) | se deja abierta para el 3 |
+| ~~2~~ | ~~publicar `firestore.rules`~~ | ✅ **hecho el 8-dic** (`8d170d7`) | — |
 | 3.0 | censo (solo lectura) | **llave de lectura** (`--llave`) | no abre nada |
-| 3 | desplegar codebase `radar` | **nominal de Giovanny** | `npx firebase logout` |
+| 3 | desplegar codebase `radar` | **nominal de Giovanny** (`npx firebase login`) | `npx firebase logout` |
 | 4 | actos 1a, 1b, 3b | **propietaria** (`gcloud auth application-default login`) | `gcloud auth application-default revoke` |
-| 4.d | acto 1c a v1.2 | **propietaria** | ⏸ bloqueado: falta el OK del punto 3 |
+| 4.d | acto 1c a v1.2 | **propietaria** | la compuerta es que el paso 3 ya haya desplegado el bundle v1.2 |
 
-**Las dos sesiones nunca abiertas a la vez.** Paso 1 cierra antes del 2. Paso 3
+**Las dos sesiones nunca abiertas a la vez.** Paso 1 cierra antes del 3. Paso 3
 cierra antes del 4.
+
+> Al caer el paso 2, el paso 1 ya **no** cierra «antes del 2» sino antes del 3,
+> y la sesión nominal se abre una sola vez (en el 3) en vez de dos. Es la única
+> consecuencia de secuencia que tuvo el deploy de reglas del 8-dic.
 
 ---
 
@@ -541,8 +701,11 @@ cierra antes del 4.
   pasado cuando lo detectó (cuarta exclusión, mismo patrón que el piso de
   $20M), y la corrida deja el conteo en `nacieron_vencidas` dentro de
   `configuracion/radar_secop`. Pero **no crear no borra**: los que entraron
-  antes de esa regla siguen en la cola, en «Llegaron tarde», y de ahí no los
-  saca el radar. Dos cosas, por separado:
+  antes de esa regla **siguen en la cola**, y de ahí no los saca el radar.
+  (Hasta el 8-dic este renglón decía que estaban en «Llegaron tarde». Esa
+  sección ya no existe —#326, instrucción 15—: ahora se reparten entre «Ya no
+  alcanza» y «Revisión de gerencia» según el tiempo, que es lo que
+  corresponde.) Dos cosas, por separado:
   - La obligación de cierre ya **no les reclama** a gerencia: T0 no se dispara
     cuando el proceso nació vencido (compara `creado_en` con
     `cronograma.cierre`). Eso entró con el código, no hace falta ningún acto.
@@ -559,9 +722,11 @@ cierra antes del 4.
 - **No arregla el binding `run.invoker` si falta.** Lo verifica (paso 3) y lo
   deja anotado. Tocar IAM en medio de un guion de despliegue es cómo se rompen
   las cosas que ya funcionaban.
-- **No despliega la regla de la cola de gerencia por el merge.** Entra a `main`
-  con el PR de la v1.2 y se publica en el paso 2, con el turno de SST. Este
-  repositorio no tiene `.github/workflows`: el único CI es Vercel corriendo
-  `npm run build`, así que mergear no puede publicar reglas ni funciones.
+- **No publica ninguna regla.** Ya no le toca: el turno con SST se hizo el
+  8-dic y la regla de la cola de gerencia quedó viva (`8d170d7`). Y mergear
+  nunca pudo publicarla: este repositorio no tiene `.github/workflows`, el
+  único CI es Vercel corriendo `npm run build`, así que un merge no despliega
+  reglas ni funciones. Verificado el 8-dic: el diff de `firestore.rules` entre
+  el commit del deploy y `main` está **vacío**.
 - **No crea ninguna tarea programada en el equipo de Giovanny** ni deja
   sesiones abiertas.
