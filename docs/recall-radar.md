@@ -34,6 +34,81 @@ cada pérdida, porque arreglar la equivocada no cambia nada:
 
 ---
 
+## 1-bis. La puerta que la inferencia NO puede cerrar
+
+> **Regla de negocio de Giovanny, 7-dic-2026.** La creación del proceso
+> nunca se suprime por inferencia de manifestación; solo el cierre de ofertas
+> vencido al nacer suprime el T0. Ante duda, se crea, se marca
+> `MANIFESTACION_SIN_CONFIRMAR` y se audita.
+
+Las cuatro puertas de arriba son las únicas que deciden si un proceso NACE, y
+ninguna de ellas mira la manifestación de interés. Esta sección existe para
+que eso no se reabra por buena intención: la tentación es real —si la fase
+dice «presentación de oferta» y hubo manifestación antes, *parece* que la
+puerta ya cerró y que crear el documento es ruido— y ceder a ella es
+exactamente el descarte silencioso que el panel no debe hacer.
+
+El principio es de Giovanny: **un proceso donde la manifestación todavía
+podría ser viable no debe salir de la bandeja en silencio.** Tiene que quedar
+visible para que alguien lo audite. Eso manda sobre la inferencia de fase.
+
+### La asimetría, en una línea cada una
+
+| qué se sabe | de dónde sale | qué le pasa al proceso |
+|---|---|---|
+| **Dato duro**: el cierre de ofertas ya estaba vencido cuando el radar lo encontró | `cronograma.cierre` contra `creado_en`, las dos fechas en el documento | No nace, y si ya existe no se le reclama: no hay T0. Es la lógica «nació vencida» |
+| **Inferencia**: la fase sugiere que la manifestación cerró, pero no hay fecha que lo pruebe (`cronograma.manifestacion: null`) | `radar.fase` + `radar.fases_previas` | **Nace igual.** Queda visible en la bandeja, en el grupo que le corresponda, para auditoría |
+
+La diferencia no es de grado: una es una fecha comparada con otra fecha, y la
+otra es un razonamiento sobre el flujo de la menor cuantía. El límite de
+manifestación **no está en datos abiertos** (medido: ausente en el 85,8 % de
+10.421 procesos), así que la inferencia nunca va a poder probar lo que afirma.
+
+### Dónde está esto en el código
+
+- **La puerta del nacimiento no puede ver la manifestación.**
+  `clasificarProceso` en `src/utils/sigp/secopMapeo.ts` recibe
+  `(categoria, objeto, terminos, contexto, negativos)`: ni fase, ni
+  cronograma. No es que no la consulte — es que no la tiene.
+- **El plan de escritura tampoco.** `planearEscritura` en
+  `src/utils/sigp/radarCorrida.ts` tiene dos ramas que no crean: el filtro de
+  familia (los de `soloRefresco`, que refrescan si ya existen y nada más) y el
+  piso de $20M. Ninguna lee `cronograma.manifestacion`, `radar.fase` ni
+  `radar.fases_previas`.
+- **Y la prueba más fuerte es de construcción:** `secopMapeo` escribe
+  `cronograma.manifestacion: null` en **todos** los procesos que nacen del
+  radar, porque esa fecha no existe en la fuente. Si `null` suprimiera la
+  creación, el radar no crearía ni uno.
+- **La inferencia existe, y corre después.** `manifestacionCerrada` —fase de
+  presentación de oferta **y** manifestación entre las fases previas— solo se
+  usa en `clasificarManifestacion` (para elegir en qué grupo se muestra) y en
+  `porQueNoAlcanza` (para la frase de la fila). Las dos corren en el panel,
+  leyendo documentos que ya existen.
+- **Nada sale de la vista.** `repartirRadar` es una partición exhaustiva en
+  cinco grupos —sin fecha, vigentes, no alcanza, llegaron tarde, revisión de
+  gerencia— y los cinco se pintan. Un proceso no puede caer en ninguno.
+
+### El amarillo se levanta solo con la puerta abierta, y eso es deliberado
+
+`MANIFESTACION_SIN_CONFIRMAR` lo estampa `entradaSemaforoSecop` cuando
+`fase === FASE_MANIFESTACION`, o sea cuando la puerta está **abierta ahora**.
+Un proceso que ya pasó a presentación de oferta no levanta ese amarillo: tiene
+su propio grupo, «llegaron tarde», porque pedir la fecha de un proceso que
+nadie pudo alcanzar es trabajo inútil con forma de obligación. Las dos salidas
+siguen abiertas en los dos casos: la compuerta de la fecha bloquea los tres
+estados de compromiso, nunca `en_evaluacion` ni `descartada`.
+
+### El límite de esta verificación, dicho
+
+CATAM —el caso que motivó todo esto— **no puede ejercitar el marcado**. Su
+documento lo escribió una corrida del 13-nov-2026, anterior a la captura de
+fase y portafolio, así que no tiene `radar.fase`: `clasificarManifestacion` le
+devuelve `no_aplica` y se queda en la bandeja normal, trabajable. Visible, que
+es lo que la regla exige; sin marca, porque el dato con el que marcarlo no
+está en el documento. Lo mismo vale para los 32 documentos de la sección 6-bis.
+
+---
+
 ## 2. Las tres fuentes de verdad
 
 ### (a1) Los 23 procesos que NEG ganó en SECOP II
