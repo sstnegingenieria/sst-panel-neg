@@ -534,7 +534,7 @@ export function faltaFechaManifestacion(
  * ¿La manifestación estaba ABIERTA cuando el radar lo encontró?
  *
  * La fase corriente del proceso en ese momento ERA la manifestación. Es la
- * condición que separa «no había nada que hacer» de «se pudo y no se hizo»,
+ * condición que separa «no se pudo» de «posiblemente se podía y no se hizo»,
  * y la única que puede poner un proceso en la cola de gerencia.
  */
 export function manifestacionAbiertaAlDetectar(l: Pick<Licitacion, 'radar'>): boolean {
@@ -714,9 +714,13 @@ export const TEXTO_MANIFESTACION = {
     + 'estaba vencido cuando los encontró. Eso sí es un dato, no una '
     + 'inferencia. Es un contador: no hay acción que tomar aquí.',
   seccion_revision: 'Revisión de gerencia',
+  // 15 (8-dic-2026, decisión de Giovanny) · El texto lleva el POSIBLEMENTE
+  // adelante. Acá cae también el caso inferido —la fase sugiere que la puerta
+  // cerró, sin dato que lo pruebe— así que afirmar «se pudo y no se hizo»
+  // sería afirmar más de lo que se sabe. Sigue sin nombrar a nadie.
   subtitulo_revision:
-    'La manifestación venció sin registro ni descarte. Gerencia revisa y deja '
-    + 'la justificación.',
+    'Posiblemente se podía y no se hizo: la manifestación venció sin registro '
+    + 'ni descarte. Gerencia revisa y deja la justificación.',
   accion_revisada: 'Marcar revisada',
 } as const
 
@@ -777,8 +781,10 @@ export function repartirRadar(
     if (sinFechaEnElOrigen(l)) { sinFecha.push(l); continue }
     // v1.2 · los dos grupos de la manifestación se evalúan ANTES de
     // `porQueNoAlcanza`, porque los dos caían en «ya no alcanza» y ahí la
-    // distinción que importa se perdía: uno es «no se pudo» y el otro es «se
-    // pudo y no se hizo». Un vencido cualquiera sigue yendo a `noAlcanza`.
+    // distinción que importa se perdía: uno es «no se pudo» y el otro es
+    // «posiblemente se podía y no se hizo» — con el POSIBLEMENTE adelante,
+    // porque acá cae también el caso inferido (decisión de Giovanny,
+    // 8-dic-2026). Un vencido cualquiera sigue yendo a `noAlcanza`.
     if (enRevisionDeGerencia(l, hoy)) { revisionGerencia.push(l); continue }
     // 15 (8-dic-2026): acá se desviaba el grupo «llegaron tarde». Ya no
     // existe: el caso inferido sigue de largo y cae en `vigentes` si el

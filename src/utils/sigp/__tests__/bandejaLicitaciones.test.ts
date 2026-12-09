@@ -1262,6 +1262,12 @@ describe('TEXTO_MANIFESTACION — ningún texto de pantalla señala a nadie', ()
   it('la cola habla del PROCESO, no de la persona', () => {
     expect(TEXTO_MANIFESTACION.subtitulo_revision).toContain('venció sin registro')
     expect(TEXTO_MANIFESTACION.seccion_revision).toBe('Revisión de gerencia')
+    // 15 (8-dic-2026, decisión de Giovanny): el POSIBLEMENTE va adelante,
+    // porque acá cae también el caso inferido y «se pudo» afirmaría más de lo
+    // que el dato sostiene. La prueba fija el hedge, no solo la frase.
+    expect(TEXTO_MANIFESTACION.subtitulo_revision)
+      .toContain('Posiblemente se podía y no se hizo')
+    expect(TEXTO_MANIFESTACION.subtitulo_revision).not.toMatch(/se pudo/)
   })
 })
 

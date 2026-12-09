@@ -132,13 +132,23 @@ ofertas vencido al nacer **no se crea**. Dato duro suprime; inferencia marca.
 Las dos salidas siguen abiertas en todos los casos: la compuerta de la fecha
 bloquea los tres estados de compromiso, nunca `en_evaluacion` ni `descartada`.
 
-**Un caso que la instrucción 15 no resuelve, y queda como pregunta para
-Giovanny:** el inferido cuyo **cierre ya pasó** mientras estaba en la cola. Al
-caer el paso que lo desviaba, ese proceso baja la escalera y termina en
-`revision_gerencia` — la cola que dice «se pudo y no se hizo». Es defendible
-(entró vivo, nadie actuó, y ahí la omisión sí es nuestra) y es coherente con
-el caso (d) del #312, que la instrucción manda preservar. Pero **nadie lo
-decidió explícitamente**, así que se declara acá en vez de darlo por obvio.
+**El inferido cuyo cierre ya pasó mientras estaba en la cola — RESUELTO el
+8-dic-2026 por Giovanny.** Al caer el paso que lo desviaba, ese proceso baja la
+escalera y termina en `revision_gerencia`. Se planteó como pregunta porque
+nadie lo había decidido, y la respuesta fue: **se queda en revisión de
+gerencia, pero el texto cambia.**
+
+La cola decía «se pudo y no se hizo». Con el caso inferido adentro eso afirma
+más de lo que se sabe: si la puerta solo se *infiere* cerrada, puede que no se
+hubiera podido. El texto de pantalla pasa a llevar el hedge adelante:
+
+> **«Posiblemente se podía y no se hizo:** la manifestación venció sin registro
+> ni descarte. Gerencia revisa y deja la justificación.»
+
+Sigue sin nombrar a nadie —la regla de siempre: el texto habla del proceso, no
+de la persona— y ahora tampoco afirma una capacidad que no se puede probar. Hay
+una prueba que fija el *Posiblemente* y que rechaza un «se pudo» sin hedge, para
+que no se vuelva a endurecer sin leer esto.
 
 ### El límite de esta verificación, dicho
 
