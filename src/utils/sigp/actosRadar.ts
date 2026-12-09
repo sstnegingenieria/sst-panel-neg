@@ -503,6 +503,18 @@ export function planRecalcularSemaforo<TS>(
     const r = calcularSemaforo(entradaSemaforoSecop({
       modalidad: d.modalidad,
       entidad: { departamento: d.entidad?.departamento ?? '' },
+      // `fase: null`, por decisión de Giovanny del 8-dic-2026, y es lo que
+      // pide el párrafo de arriba: `main` sumó `fase` al adaptador (v1.2) y
+      // acá hay que pasar algo. `d.fase ?? null` sería justamente la «entrada
+      // más rica» que este bloque evita, porque levantaría el amarillo
+      // `manifestacion_sin_confirmar` en unos documentos y no en otros, y el
+      // recálculo dejaría de ser atribuible solo al criterio.
+      //
+      // Consecuencia, dicha: este acto NO estampa ese amarillo en ningún
+      // documento. No lo apaga tampoco —el patch solo mueve lo que cambia—
+      // pero tampoco lo prende. Si algún día se quiere prenderlo sobre lo que
+      // ya existe, es un acto aparte y con su propio motivo.
+      fase: null,
     }))
 
     // Lo que el adaptador ignora se NOMBRA en vez de pasar en silencio.
