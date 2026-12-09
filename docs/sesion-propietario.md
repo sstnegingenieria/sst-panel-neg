@@ -2,24 +2,27 @@
 
 *Preparado el 4-dic-2026 por la instrucción 05 del buzón. **Revisado el
 8-dic-2026 por la instrucción 20**, con el alcance reducido: el PASO 2 (reglas)
-**ya se ejecutó** y queda como registro, no como tarea. Todo lo demás sigue sin
-ejecutarse. Es la secuencia completa para hacer de una sentada con Giovanny lo
-que falta.*
+**ya se ejecutó** y queda como registro, no como tarea. **Actualizado el mismo
+día**, después de que Giovanny mergeara #279 y #327: el PASO 0 también quedó
+completo. Todo lo demás sigue sin ejecutarse. Es la secuencia completa para
+hacer de una sentada con Giovanny lo que falta.*
 
 > ## ⏱ QUÉ FALTA, EN UNA PANTALLA
 >
 > | paso | qué | estado al 8-dic-2026, 23:30 |
 > |---|---|---|
-> | 0 | merges | ⬜ **falta uno: #279**, ya `MERGEABLE`/`CLEAN` |
+> | 0 | merges | ✅ **NO FALTA NINGUNO** — #279 entró el 8-dic (`431dfcb`) |
 > | 1 | crear `avisos-licitacion@` | ⬜ **pendiente** — bloquea el 3 |
 > | 2 | publicar reglas | ✅ **HECHO** (`8d170d7`, 8-dic 19:39 Bogotá) |
 > | 3.0 | censo | ⬜ pendiente, y **puede detener todo lo demás** |
 > | 3 | desplegar codebase `radar` | ⬜ **pendiente** — es lo que pone vivos los puntos 3 y 6 |
-> | 4 | actos 1a/1b/3b/1c | ⬜ pendiente, **necesita #279 mergeado** |
+> | 4 | actos 1a/1b/3b/1c | ⬜ pendiente, **ya desbloqueado** |
 >
-> Ruta crítica: **1 → 3.0 → 3 → (merge #279) → 4.** Unos 40 minutos si el censo
-> sale sano. El paso 1 va primero porque el 3 se detiene solo si la cuenta no
-> existe.
+> Ruta crítica: **1 → 3.0 → 3 → 4.** Unos 40 minutos si el censo sale sano. El
+> paso 1 va primero porque el 3 se detiene solo si la cuenta no existe.
+>
+> **Ya no hay nada que mergear.** `main` = `2a5df45`. Todo lo que este guion
+> despliega y corre está en el repositorio; lo único que falta es correrlo.
 
 Este guion **reemplaza** a `docs/sentada-actos-radar.md` como plan del día: ese
 se escribió el 14-nov para una sentada más corta (censo + deploy + cuatro
@@ -27,9 +30,8 @@ actos) y sigue siendo la referencia detallada de cada acto, pero no incluye la
 cuenta de servicio de la obligación ni el turno de reglas. Lo que aquí se
 resume, allá está explicado; donde los dos difieran, manda este.
 
-> ⚠ **`docs/sentada-actos-radar.md` todavía NO está en `main`: llega con #279**,
-> el mismo merge que trae los actos. Si se busca antes de ese merge, no está, y
-> no es un enlace roto. Verificado el 8-dic-2026.
+> ✅ `docs/sentada-actos-radar.md` **ya está en `main`**: entró con #279 el
+> 8-dic. (Este aviso decía lo contrario hasta ese merge.)
 
 ---
 
@@ -86,8 +88,8 @@ cd "C:\apps\APLICACION SST\sst-panel-web"
 git checkout main && git pull --ff-only
 ```
 
-**Estado al 8-dic-2026, 23:30: solo falta UN merge, y es el del paso 4.**
-Verificado contra `origin/main` (`711a5e5`), no supuesto:
+**Estado al 8-dic-2026: NO FALTA NINGÚN MERGE.** Verificado contra
+`origin/main` (`2a5df45`), no supuesto:
 
 | para el paso | qué hace falta | estado |
 |---|---|---|
@@ -98,11 +100,14 @@ Verificado contra `origin/main` (`711a5e5`), no supuesto:
 | 3 | **#303** piso de $20M | ✅ **en `main`**, nunca desplegado |
 | 3 | **#316** «nació vencida» — la cuarta exclusión y el contador `nacieron_vencidas` | ✅ **en `main`** (8-dic) |
 | 3 | **#326** (instrucción 15) — el caso inferido se marca `MANIFESTACION_SIN_CONFIRMAR` en vez de apartarse | ✅ **en `main`** (`711a5e5`, 8-dic) |
-| **4** | **`sentada-actos`** (#279) — `functions-radar/acto.mjs` y los cuatro actos `1a/1b/1c/3b` | ⬜ **FALTA MERGEAR.** Al 8-dic 23:30 está `MERGEABLE`/`CLEAN` con Vercel verde; se arregló su `TS2345` con `fase: null` (instrucción 21) |
+| 4 | **#279** `sentada-actos` — `functions-radar/acto.mjs` y los cuatro actos `1a/1b/1c/3b` | ✅ **en `main`** (`431dfcb`, 8-dic). Su `TS2345` se arregló con `fase: null` (instrucción 21) |
+| 4 | **#327** este mismo guion, con el paso de reglas ya hecho | ✅ **en `main`** (`2a5df45`, 8-dic) |
 
-> ⚠ **El único merge que falta es #279, y bloquea solo el paso 4.** Los pasos 1,
-> 3.0 y 3 se pueden correr hoy sin tocarlo. Si #279 no se mergea, se hacen 1 y
-> 3 y el paso 4 espera: no hay nada a medias que limpiar.
+> ✅ **El paso 0 está COMPLETO.** Hasta el merge de #279 este bloque avisaba que
+> faltaba ese PR y que el paso 4 estaba bloqueado; ya no. Todo el código que
+> este guion despliega y corre está en `main`, verificado en verde ahí mismo:
+> `tsc` 0, `typecheck:emulator` 0, `functions-radar` 0, `build` 0, suite
+> **139 / 2.830**, emulador **20 / 1.106**.
 
 > **Qué pasó con #304**, porque la lección es de método y no de ese PR: su
 > Vercel estuvo en `failure` tres días porque
@@ -127,17 +132,17 @@ grep -n "avisos_licitacion" firestore.rules
 grep -n "cierraRevisionGerencia" firestore.rules
 grep -n "SEMAFORO_VERSION" src/utils/sigp/semaforo.ts
 grep -n "nacioVencida" src/utils/sigp/bandejaLicitaciones.ts
-# y el que puede faltar — si estos dos NO existen, #279 no se mergeó:
 ls functions-radar/actos functions-radar/acto.mjs
+ls docs/sentada-actos-radar.md
 ```
 
-Los primeros siete tienen que responder: el censo, la cuenta en el código, el
-bloque de `avisos_licitacion`, el helper `cierraRevisionGerencia()`, la versión
-`v1.2` y la exclusión «nació vencida».
+**Los nueve tienen que responder**, y el 8-dic respondieron todos: el censo, la
+cuenta en el código, el bloque de `avisos_licitacion`, el helper
+`cierraRevisionGerencia()`, la versión `v1.2`, la exclusión «nació vencida», el
+runner `acto.mjs`, los cuatro actos y la referencia detallada de cada uno.
 
-**El último es el que distingue qué se puede correr hoy.** Si `acto.mjs` y
-`actos/` no están, #279 no se mergeó: los pasos 1, 3.0 y 3 van igual, y el
-paso 4 espera.
+Si alguno **no** responde, no es un problema de ruta: es que se está en un
+checkout viejo. `git log --oneline -1` tiene que dar `2a5df45` o algo posterior.
 
 ---
 
@@ -538,11 +543,11 @@ AUTOR_UID=<UID> node functions-radar/acto.mjs 1c-semaforo
 AUTOR_UID=<UID> node functions-radar/acto.mjs 1c-semaforo --apply
 ```
 
-> ⚠ **`acto.mjs` llega con #279, que al 8-dic 23:30 NO está mergeado.** Si el
-> comando responde que no encuentra el archivo, no es un error de ruta: es que
-> falta ese merge (ver paso 0). Nada de este paso 4 se puede correr sin él.
+> ✅ **`acto.mjs` ya está en `main`** (#279, `431dfcb`, 8-dic). Si el comando
+> responde que no encuentra el archivo, es un checkout viejo, no un merge que
+> falta: ver la verificación del paso 0.
 >
-> Y una consecuencia del arreglo de #279 que conviene saber antes de correrlo:
+> Una consecuencia del arreglo de #279 que conviene saber antes de correrlo:
 > el acto alimenta el motor del semáforo con **`fase: null`** (decisión de
 > Giovanny, 8-dic), para que el recálculo sea atribuible al **criterio** y no a
 > datos nuevos. Eso significa que **1c no estampa el amarillo
@@ -673,7 +678,7 @@ que **hay que escribir**, no una opción del que ya está.
 
 | paso | qué hace | credencial | se cierra con |
 |---|---|---|---|
-| 0 | mergear **#279** en GitHub | — (una persona aprueba) | — |
+| ~~0~~ | ~~mergear #279~~ | ✅ **hecho el 8-dic** (`431dfcb`) | — |
 | 1 | crear `avisos-licitacion@` + 2 roles | **propietaria** (`gcloud auth login`) | `gcloud auth revoke --all` |
 | ~~2~~ | ~~publicar `firestore.rules`~~ | ✅ **hecho el 8-dic** (`8d170d7`) | — |
 | 3.0 | censo (solo lectura) | **llave de lectura** (`--llave`) | no abre nada |
