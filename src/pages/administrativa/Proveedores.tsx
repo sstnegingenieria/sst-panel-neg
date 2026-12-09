@@ -14,7 +14,7 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
 import type { ChangeEvent } from 'react'
 import {
-  runTransaction, doc, getDoc, getDocs, collection, updateDoc, Timestamp,
+  runTransaction, doc, getDoc, getDocs, collection, updateDoc, Timestamp, deleteField,
 } from 'firebase/firestore'
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage'
 import { db, storage } from '../../firebase/config'
@@ -30,11 +30,16 @@ import {
   TIPOS_CUENTA, TIPO_CUENTA_LABEL,
   ESTADO_PROVEEDOR_LABEL, ESTADO_PROVEEDOR_COLOR,
   normalizarIdentificacion, validarProveedorNuevo,
+  contactosDe, payloadContactos, mismosContactos, errorContacto,
+  OPCIONES_RESPONSABLE_IVA, RESPONSABLE_IVA_LABEL,
+  responsableIvaDe, opcionResponsableIva, valorResponsableIva,
 } from '../../types/sigp/proveedor'
 import type {
   Proveedor, DatosBancariosProveedor, ContactoLookup,
   TipoIdentificacion, TipoPersona, TipoCuenta,
+  ContactoProveedor, OpcionResponsableIva,
 } from '../../types/sigp/proveedor'
+import ContactosProveedorEditor from '../../components/sigp/proveedores/ContactosProveedorEditor'
 
 const MAX_ARCHIVO_BYTES = 10 * 1024 * 1024
 
@@ -90,8 +95,11 @@ export default function Proveedores() {
       .filter(p => !q ||
         p.razon_social.toLowerCase().includes(q) ||
         p.identificacion.toLowerCase().includes(q) ||
-        p.contacto.nombre.toLowerCase().includes(q) ||
-        p.contacto.correo.toLowerCase().includes(q))
+        // dic-2026: busca en TODOS los contactos (migración perezosa)
+        contactosDe(p).some(c =>
+          c.nombre.toLowerCase().includes(q) ||
+          c.correo.toLowerCase().includes(q) ||
+          (c.ciudad ?? '').toLowerCase().includes(q)))
       .sort((a, b) => a.razon_social.localeCompare(b.razon_social, 'es', { sensitivity: 'base' }))
   }, [proveedores, busqueda, filtroEstado])
 
@@ -126,6 +134,8 @@ export default function Proveedores() {
   const [contactoNombre, setContactoNombre] = useState('')
   const [telefono, setTelefono] = useState('')
   const [correo, setCorreo] = useState('')
+  const [ciudad, setCiudad] = useState('')
+  const [responsableIva, setResponsableIva] = useState<OpcionResponsableIva>('sin_confirmar')
   const [banco, setBanco] = useState('')
   const [tipoCuenta, setTipoCuenta] = useState<TipoCuenta>('ahorros')
   const [numeroCuenta, setNumeroCuenta] = useState('')
@@ -135,7 +145,8 @@ export default function Proveedores() {
 
   const resetCrear = () => {
     setTipoIdentificacion('nit'); setIdentificacion(''); setTipoPersona('juridica')
-    setRazonSocial(''); setContactoNombre(''); setTelefono(''); setCorreo('')
+    setRazonSocial(''); setContactoNombre(''); setTelefono(''); setCorreo(''); setCiudad('')
+    setResponsableIva('sin_confirmar')
     setBanco(''); setTipoCuenta('ahorros'); setNumeroCuenta('')
     setRutFile(null); setCertFile(null); setMostrarSugerencias(false)
   }
@@ -212,11 +223,10 @@ export default function Proveedores() {
           tipo_persona: tipoPersona,
           razon_social: razonSocial.trim(),
           rut_url: rutUrl,
-          contacto: {
-            nombre: contactoNombre.trim(),
-            telefono: telefono.trim(),
-            correo: correo.trim(),
-          },
+          // dic-2026: lista materializada desde el alta + su espejo derivado.
+          ...payloadContactos([{ nombre: contactoNombre, telefono, correo, ciudad }]),
+          // «Sin confirmar» = AUSENTE (jamás se escribe un default).
+          ...(valorResponsableIva(responsableIva) !== null ? { responsable_iva: valorResponsableIva(responsableIva) } : {}),
           estado: 'activo',
           creado_por: user?.uid ?? '',
           fecha_creacion: ahora,
@@ -245,34 +255,56 @@ export default function Proveedores() {
   const [editTarget, setEditTarget] = useState<Proveedor | null>(null)
   const [editTipoPersona, setEditTipoPersona] = useState<TipoPersona>('juridica')
   const [editRazonSocial, setEditRazonSocial] = useState('')
-  const [editContactoNombre, setEditContactoNombre] = useState('')
-  const [editTelefono, setEditTelefono] = useState('')
-  const [editCorreo, setEditCorreo] = useState('')
+  const [editContactos, setEditContactos] = useState<ContactoProveedor[]>([])
+  const [editResponsableIva, setEditResponsableIva] = useState<OpcionResponsableIva>('sin_confirmar')
+  const [editRutFile, setEditRutFile] = useState<File | null>(null)
   const [guardandoEdit, setGuardandoEdit] = useState(false)
 
   const abrirEditar = (p: Proveedor) => {
     setEditTarget(p)
     setEditTipoPersona(p.tipo_persona)
     setEditRazonSocial(p.razon_social)
-    setEditContactoNombre(p.contacto.nombre)
-    setEditTelefono(p.contacto.telefono)
-    setEditCorreo(p.contacto.correo)
+    // Migración perezosa: el contacto singular se LEE como el primero.
+    setEditContactos(contactosDe(p))
+    setEditResponsableIva(opcionResponsableIva(responsableIvaDe(p)))
+    setEditRutFile(null)
   }
 
+  const erroresContactosEdit = editContactos.some(c => errorContacto(c) !== null)
+
   const guardarEdicion = async () => {
-    if (!editTarget || !editRazonSocial.trim()) return
+    if (!editTarget || !editRazonSocial.trim() || erroresContactosEdit) return
     setGuardandoEdit(true)
     try {
-      await updateDoc(doc(db, 'proveedores', editTarget.id), {
+      const patch: Record<string, unknown> = {
         tipo_persona: editTipoPersona,
         razon_social: editRazonSocial.trim(),
-        contacto: {
-          nombre: editContactoNombre.trim(),
-          telefono: editTelefono.trim(),
-          correo: editCorreo.trim(),
-        },
         fecha_actualizacion: Timestamp.now(),
-      })
+      }
+      // dic-2026 — el doc materializa contactos[] SOLO cuando sus contactos
+      // cambian (migración perezosa); el espejo `contacto` se reescribe con él.
+      if (!mismosContactos(editContactos, contactosDe(editTarget))) {
+        Object.assign(patch, payloadContactos(editContactos))
+      }
+      // responsable_iva: Sí/No → booleano; «Sin confirmar» → AUSENTE
+      // (deleteField solo si había valor). Sin cambio → no se toca.
+      const rivaAntes = responsableIvaDe(editTarget)
+      const rivaNuevo = valorResponsableIva(editResponsableIva)
+      if ((rivaNuevo ?? undefined) !== rivaAntes) {
+        patch.responsable_iva = rivaNuevo === null ? deleteField() : rivaNuevo
+      }
+      if (editRutFile) {
+        // Cargar/Reemplazar RUT — misma ruta y patrón del alta (huérfano en
+        // Storage si el update falla = inofensivo, criterio LPU).
+        const rutRef = ref(storage, `proveedores/${editTarget.id}/rut/${crypto.randomUUID()}.${extensionDe(editRutFile)}`)
+        await uploadBytes(rutRef, editRutFile)
+        patch.rut_url = await getDownloadURL(rutRef)
+        // Las marcas de la carga masiva son pendientes-de-resolver: el RUT
+        // llegó, así que SE ELIMINAN (nunca quedan en false).
+        if (editTarget.carga_masiva?.pendiente_rut) patch['carga_masiva.pendiente_rut'] = deleteField()
+        if (editTarget.carga_masiva?.rut_sin_verificar) patch['carga_masiva.rut_sin_verificar'] = deleteField()
+      }
+      await updateDoc(doc(db, 'proveedores', editTarget.id), patch)
       toast('Proveedor actualizado')
       setEditTarget(null)
       await load()
@@ -407,14 +439,32 @@ export default function Proveedores() {
             )}
             {!loading && filtrados.map(p => (
               <tr key={p.id} className="border-b border-gray-100 hover:bg-gray-50">
-                <td className="py-3 px-4 font-medium text-gray-800">{p.razon_social}</td>
+                <td className="py-3 px-4 font-medium text-gray-800">
+                  {p.razon_social}
+                  {p.carga_masiva?.por_validar && (
+                    <span title={p.carga_masiva.por_validar}
+                      className="ml-2 inline-flex px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 cursor-help">
+                      ⚠ por validar
+                    </span>
+                  )}
+                </td>
                 <td className="py-3 px-4 text-gray-700">
                   <span className="text-[11px] uppercase text-gray-400">{TIPO_IDENTIFICACION_LABEL[p.tipo_identificacion]}</span>
                   <span className="block font-mono">{p.identificacion}</span>
+                  {responsableIvaDe(p) !== undefined && (
+                    <span className="text-[10px] text-gray-500">Resp. IVA: {RESPONSABLE_IVA_LABEL[opcionResponsableIva(responsableIvaDe(p))]}</span>
+                  )}
                 </td>
                 <td className="py-3 px-4 text-gray-700">
-                  <span>{p.contacto.nombre || '—'}</span>
-                  {p.contacto.correo && <span className="block text-xs text-gray-400">{p.contacto.correo}</span>}
+                  {(() => {
+                    const cs = contactosDe(p)
+                    const c0 = cs[0]
+                    return <>
+                      <span>{c0?.nombre || '—'}{c0?.ciudad && <span className="text-xs text-gray-400"> · {c0.ciudad}</span>}</span>
+                      {c0?.correo && <span className="block text-xs text-gray-400">{c0.correo}</span>}
+                      {cs.length > 1 && <span className="block text-[11px] text-brand-700">+{cs.length - 1} contacto{cs.length > 2 ? 's' : ''} más</span>}
+                    </>
+                  })()}
                 </td>
                 <td className="py-3 px-4">
                   <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-semibold ${ESTADO_PROVEEDOR_COLOR[p.estado]}`}>
@@ -423,8 +473,21 @@ export default function Proveedores() {
                 </td>
                 <td className="py-3 px-4">
                   {p.rut_url ? (
-                    <a href={p.rut_url} target="_blank" rel="noreferrer"
-                      className="text-brand-700 underline underline-offset-2 text-xs font-medium">RUT</a>
+                    <span className="inline-flex items-center gap-1.5">
+                      <a href={p.rut_url} target="_blank" rel="noreferrer"
+                        className="text-brand-700 underline underline-offset-2 text-xs font-medium">RUT</a>
+                      {p.carga_masiva?.rut_sin_verificar && (
+                        <span title="RUT emparejado por NOMBRE en la carga masiva (PDF escaneado — el NIT no se pudo verificar contra el contenido). Confirmarlo o reemplazarlo desde Editar."
+                          className="inline-flex px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 cursor-help">
+                          sin verificar
+                        </span>
+                      )}
+                    </span>
+                  ) : p.carga_masiva?.pendiente_rut ? (
+                    <span title="Cargado desde la maestra sin RUT — subirlo desde Editar quita esta marca."
+                      className="inline-flex px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 cursor-help">
+                      pendiente
+                    </span>
                   ) : <span className="text-gray-300 text-xs">—</span>}
                 </td>
                 {puedeGestionar && (
@@ -511,7 +574,14 @@ export default function Proveedores() {
             </div>
             <TextField label="Teléfono" value={telefono} onChange={setTelefono} placeholder="Teléfono de contacto" />
           </div>
-          <TextField label="Correo" value={correo} onChange={setCorreo} placeholder="correo@proveedor.com" type="email" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <TextField label="Correo" value={correo} onChange={setCorreo} placeholder="correo@proveedor.com" type="email" />
+            <TextField label="Ciudad o zona del contacto" value={ciudad} onChange={setCiudad} placeholder="Ej: Bogotá" />
+          </div>
+          <p className="text-xs text-gray-400">Más contactos (un asesor por ciudad, etc.) se agregan desde Editar.</p>
+          <SelectField label="¿Responsable de IVA?" value={responsableIva}
+            onChange={v => setResponsableIva(v as OpcionResponsableIva)}
+            options={OPCIONES_RESPONSABLE_IVA.map(o => ({ value: o, label: RESPONSABLE_IVA_LABEL[o] }))} />
 
           {/* Bancario */}
           <div className="border-t border-gray-100 pt-4 space-y-3">
@@ -551,7 +621,7 @@ export default function Proveedores() {
         onClose={() => setEditTarget(null)}
         actions={[
           { label: 'Cancelar', onClick: () => setEditTarget(null), variant: 'secondary' },
-          { label: guardandoEdit ? 'Guardando…' : 'Guardar cambios', onClick: guardarEdicion, variant: 'primary', loading: guardandoEdit },
+          { label: guardandoEdit ? 'Guardando…' : 'Guardar cambios', onClick: guardarEdicion, variant: 'primary', loading: guardandoEdit, disabled: erroresContactosEdit },
         ]}
       >
         <div className="space-y-3">
@@ -562,11 +632,31 @@ export default function Proveedores() {
             onChange={v => setEditTipoPersona(v as TipoPersona)} required
             options={TIPOS_PERSONA.map(t => ({ value: t, label: TIPO_PERSONA_LABEL[t] }))} />
           <TextField label="Razón social" value={editRazonSocial} onChange={setEditRazonSocial} required />
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <TextField label="Nombre de contacto" value={editContactoNombre} onChange={setEditContactoNombre} />
-            <TextField label="Teléfono" value={editTelefono} onChange={setEditTelefono} />
+          <SelectField label="¿Responsable de IVA?" value={editResponsableIva}
+            onChange={v => setEditResponsableIva(v as OpcionResponsableIva)}
+            options={OPCIONES_RESPONSABLE_IVA.map(o => ({ value: o, label: RESPONSABLE_IVA_LABEL[o] }))} />
+          <ContactosProveedorEditor contactos={editContactos} onChange={setEditContactos} />
+
+          {/* RUT — cargar el faltante o reemplazar el vigente */}
+          <div className="border-t border-gray-100 pt-3">
+            <label className="block text-sm">
+              <span className="font-medium text-gray-700">
+                {editTarget?.rut_url ? 'Reemplazar RUT (opcional)' : 'Cargar RUT'}
+              </span>
+              <input type="file" accept=".pdf,image/*" onChange={onArchivo(setEditRutFile)}
+                className="mt-1 block w-full text-sm text-gray-600 file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:bg-brand-50 file:text-brand-700 file:text-sm file:font-medium hover:file:bg-brand-100" />
+            </label>
+            {editTarget?.carga_masiva?.pendiente_rut && (
+              <p className="text-xs text-amber-700 mt-1">
+                Este proveedor quedó pendiente de RUT en la carga masiva — al subirlo, la marca se quita sola.
+              </p>
+            )}
+            {editTarget?.carga_masiva?.rut_sin_verificar && (
+              <p className="text-xs text-amber-700 mt-1">
+                El RUT actual se emparejó por nombre (sin verificar por NIT) — reemplazarlo quita la marca.
+              </p>
+            )}
           </div>
-          <TextField label="Correo" value={editCorreo} onChange={setEditCorreo} type="email" />
         </div>
       </Modal>
 

@@ -1,0 +1,20 @@
+{
+  // Tipado de la batería de emulador que `tsconfig.json` excluye a propósito.
+  //
+  // Esa prueba corre la Cloud Function REAL con el Admin SDK, así que importa
+  // `functions-radar/src/*`. Sus dependencias (`firebase-admin`,
+  // `firebase-functions`) viven en `functions-radar/node_modules`, que la
+  // instalación de la raíz no tiene — por eso el `tsc` del build no puede
+  // verla, y por eso este archivo existe aparte.
+  //
+  // Correrlo:  npm run typecheck:emulator
+  // Requisito: cd functions-radar && npm ci   (lo mismo que ya exige
+  //            `npm run test:emulator`). Sin eso falla, y debe fallar: es la
+  //            señal de que faltan las dependencias, no un error del código.
+  "extends": "./tsconfig.json",
+  "include": [
+    "src/hooks/sigp/__tests__/obligacionCierreEmulador.test.ts",
+    "functions-radar/src"
+  ],
+  "exclude": []
+}

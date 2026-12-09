@@ -25,7 +25,7 @@
 // Convención: campos Firestore en snake_case español; builders PUROS que
 // devuelven el patch exacto (o null / lanzan) — la UI no improvisa writes.
 
-import type { Timestamp } from 'firebase/firestore'
+import { Timestamp } from 'firebase/firestore'
 import type {
   AlcanceGrupo, CompraReembolso, RetencionLiquidacion, ModalidadContratista,
   Proyecto, EstadoProyecto, AnticipoGirado, CorreccionGiro, ResumenAsignaciones,
@@ -33,6 +33,10 @@ import type {
   CierreAnticipado, TipoCierreAnticipado,
 } from './proyecto'
 import { modalidadDe, totalComprasReembolsos, anticipoValorDe, promedioEvaluacion, esPuntajeValido, CRITERIOS_EVALUACION } from './proyecto'
+import {
+  construirFactura, trazaFacturaDe, cambioFactura, textoFactura, totalConIvaDe, avisoIvaDe,
+} from './desgloseFactura'
+import type { ModalidadFactura, DesgloseFactura, ComponentesFactura, TrazaFactura } from './desgloseFactura'
 
 // ── Máquina de la asignación ─────────────────────────────────────────────────
 
@@ -132,8 +136,15 @@ export interface PreliquidacionAsignacion {
    *  átomos sobre una migrada (condición A: si la base cambió, el rótulo
    *  cambia con ella; `legacy` queda solo como PROCEDENCIA del badge). */
   base_margen?: BaseMargenAsignacion
+  /** Costo de NEG con el contratista = base ANTES de IVA del desglose de
+   *  factura (02-dic). */
   valor_contratista: number
+  /** % de anticipo — sobre el TOTAL CON IVA del desglose (02-dic). */
   anticipo_pct: number
+  /** Desglose IVA/AIU (02-dic): ausente ⇒ 'sin_iva' (migración perezosa). */
+  modalidad_factura?: ModalidadFactura
+  /** Copia congelada de componentes + derivados (desgloseFactura.ts). */
+  desglose_factura?: DesgloseFactura
   observaciones?: Record<string, string>
   definida_por: string
   fecha_definicion: Timestamp
@@ -189,6 +200,13 @@ export const hayAnticipoGirado = (pre: PreConGiros): boolean =>
 export const giroSobreAcordado = (valorContratista: number, sumaGirada: number): boolean =>
   sumaGirada > valorContratista
 
+/** Valor ACORDADO total contra el que se avisa el sobre-giro (02-dic): lo
+ *  RECONOCIDO al contratista = total con IVA del desglose. En sin_iva y en
+ *  históricos es valor_contratista, como siempre. Sin desglose derivable
+ *  (doc malformado) cae a valor_contratista — es solo el umbral de un AVISO. */
+export const acordadoDe = (pre: Pick<PreliquidacionAsignacion, 'valor_contratista' | 'modalidad_factura' | 'desglose_factura'>): number =>
+  totalConIvaDe(pre) ?? pre.valor_contratista
+
 const textoSobreAcordado = (suma: number, acordado: number): string =>
   ` · ⚠ GIRO SOBRE EL VALOR ACORDADO — Σ girado (${suma}) supera el valor acordado (${acordado}); registrado con las dos cifras a la vista`
 
@@ -199,15 +217,28 @@ const textoSobreAcordado = (suma: number, acordado: number): string =>
 // paga de una, pero acabamos de pagar el error del campo único con el
 // anticipo. Mismo tratamiento que los giros [B4]: append-only, anulación por
 // marcador, corrección con traza solo-crecer. Los impuestos de quién/cuándo
-// son DE REGLA [B3]: registrado_por == auth.uid, fecha_registro pegada al
-// reloj del servidor, jamás un pago futuro, y `registro_posterior` DERIVADO.
+// son DE REGLA [B3]: registrado_por == auth.uid, hora de registro DEL
+// SERVIDOR, jamás un pago futuro, y `registro_posterior` DERIVADO.
+//
+// Dic-2026 (hallazgo del PR #321 — un PC con el reloj adelantado no podía
+// registrar pagos): la hora de REGISTRO ya no la pone el cliente. Un elemento
+// de array no admite serverTimestamp(), así que vive FUERA de la lista, en el
+// mapa `pagos_saldo_registro` { "<índice>": serverTimestamp() } de la
+// asignación — la regla exige == request.time. La fecha REAL del pago (la
+// declara el usuario: una consignación de ayer se digita hoy) es un DÍA DE
+// CALENDARIO (`fecha_pago` 'AAAA-MM-DD', no futuro en hora de Colombia) y
+// `fecha` queda anclada a las 12:00 de Bogotá de ese día.
 
 export const MEDIOS_PAGO_SALDO = ['transferencia', 'consignacion', 'cheque', 'otro'] as const
 export type MedioPagoSaldo = (typeof MEDIOS_PAGO_SALDO)[number]
 
 export interface PagoSaldo {
-  /** Fecha REAL del pago [R8] — puede ser pasada (registro posterior). */
+  /** Fecha REAL del pago [R8] — puede ser pasada (registro posterior).
+   *  Desde dic-2026: 12:00 de Bogotá (17:00Z) del día `fecha_pago`. */
   fecha: Timestamp
+  /** Día de calendario REAL del pago, 'AAAA-MM-DD' en hora de Colombia
+   *  (dic-2026). Ausente en los pagos anteriores (solo `fecha`). */
+  fecha_pago?: string
   valor: number
   medio: MedioPagoSaldo
   /** [B2] OBLIGATORIO — y en el registro posterior es cuando MÁS se necesita. */
@@ -215,8 +246,11 @@ export interface PagoSaldo {
   comprobante_nombre?: string
   registrado_por: string
   por_nombre?: string
-  /** Momento del registro — la regla la pega al reloj del servidor [B3]. */
-  fecha_registro: Timestamp
+  /** LEGADO (pagos anteriores a dic-2026): momento del registro según el
+   *  reloj del CLIENTE. Los pagos nuevos NO lo llevan (la regla lo rechaza):
+   *  su hora de registro es la del servidor, en `pagos_saldo_registro`.
+   *  Leer siempre con fechaRegistroPagoSaldoDe. */
+  fecha_registro?: Timestamp
   /** DERIVADO [B3/R8]: la fecha real es anterior al día del registro — chip
    *  "registrado después" (rótulo honesto, no castigo). Jamás lo decide el
    *  usuario: lo deriva el builder y la regla exige la coherencia. */
@@ -255,50 +289,77 @@ export const saldoRestanteDe = (
 /** [B3] registro posterior = la fecha REAL es de un día ANTERIOR al del
  *  registro (día calendario local — la hora no convierte en "posterior" un
  *  pago de esta mañana). */
-const diaLocal = (t: Timestamp): string => {
-  const d = t.toDate()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+// Colombia: UTC−5 fijo, sin horario de verano — el día no depende de la
+// zona horaria configurada en el PC (la regla hace la misma cuenta).
+const OFFSET_BOGOTA_MS = 5 * 3_600_000
+/** Día de calendario en Bogotá ('AAAA-MM-DD') de un instante. */
+export const diaBogota = (ms: number): string =>
+  new Date(ms - OFFSET_BOGOTA_MS).toISOString().slice(0, 10)
+/** 12:00 de Bogotá (= 17:00Z) del día 'AAAA-MM-DD' — el ancla de `fecha`.
+ *  NaN si el texto no es un día de calendario válido. */
+export const mediodiaBogotaMs = (dia: string): number => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) return NaN
+  const ms = Date.parse(`${dia}T17:00:00Z`)
+  return !Number.isNaN(ms) && diaBogota(ms) === dia ? ms : NaN
 }
+const diaDe = (t: Timestamp): string => diaBogota(t.toMillis())
 export const esRegistroPosterior = (fecha: Timestamp, fechaRegistro: Timestamp): boolean =>
-  diaLocal(fecha) < diaLocal(fechaRegistro)
+  diaDe(fecha) < diaDe(fechaRegistro)
+
+/** Campo (ruta con punto, para update) del sello de servidor del pago `i`. */
+export const campoRegistroPagoSaldo = (i: number): string => `pagos_saldo_registro.${i}`
+
+/** Hora de REGISTRO del pago `i`: la del servidor (mapa) y, para los pagos
+ *  anteriores a dic-2026, la del cliente que traía el elemento. */
+export const fechaRegistroPagoSaldoDe = (
+  a: Pick<AsignacionContratista, 'pagos_saldo' | 'pagos_saldo_registro'>, i: number,
+): Timestamp | undefined =>
+  a.pagos_saldo_registro?.[String(i)] ?? a.pagos_saldo?.[i]?.fecha_registro
 
 /** Registrar UN pago del saldo [B1][B2][R8] — SOLO sobre `liquidada` de
  *  contratista, con comprobante y valor > 0. No cambia estados: el pago es
- *  el hecho final DENTRO de `liquidada`. */
+ *  el hecho final DENTRO de `liquidada`.
+ *  `ahora` es el reloj del CLIENTE y solo sirve para lo DERIVADO (día de hoy
+ *  para "no futuro" y registro_posterior, fecha del historial): la hora de
+ *  registro la sella el servidor — el caller agrega
+ *  `[campoRegistro]: serverTimestamp()` al MISMO update. */
 export function patchRegistrarPagoSaldo(
   a: AsignacionContratista,
-  datos: { fecha: Timestamp; valor: number; medio: MedioPagoSaldo; comprobante_url: string; comprobante_nombre?: string },
+  datos: { fecha_pago: string; valor: number; medio: MedioPagoSaldo; comprobante_url: string; comprobante_nombre?: string },
   uid: string,
-  fechaRegistro: Timestamp,
+  ahora: Timestamp,
   porNombre?: string,
-): { sub: Partial<AsignacionContratista>; entradaHistorial: EntradaHistorialAsignacion; totalPagado: number; restante: number; completo: boolean; posterior: boolean } | null {
+): { sub: Partial<AsignacionContratista>; campoRegistro: string; indice: number; entradaHistorial: EntradaHistorialAsignacion; totalPagado: number; restante: number; completo: boolean; posterior: boolean } | null {
   if (a.estado !== 'liquidada' || !a.liquidacion) return null
   if (!(a.liquidacion.saldo_final > 0)) return null   // sin saldo no hay qué pagar (incluye sobre-giro a favor de NEG)
   if (tipoDe(a) === 'administracion_directa') return null
   if (!(datos.valor > 0) || !datos.comprobante_url || !MEDIOS_PAGO_SALDO.includes(datos.medio)) return null
-  // Jamás un pago futuro [B3] — por DÍA calendario, como esRegistroPosterior:
-  // la UI ancla la fecha a las 12:00 del día, así que un pago de HOY
-  // registrado en la mañana NO es futuro (lo atrapó el E2E a las 8 AM).
-  if (diaLocal(datos.fecha) > diaLocal(fechaRegistro)) return null
-  const posterior = esRegistroPosterior(datos.fecha, fechaRegistro)
+  // Jamás un pago futuro [B3] — por DÍA de calendario en Bogotá (la regla
+  // hace la misma cuenta con request.time).
+  const mediodia = mediodiaBogotaMs(datos.fecha_pago)
+  if (Number.isNaN(mediodia)) return null
+  if (datos.fecha_pago > diaDe(ahora)) return null
+  const fecha = Timestamp.fromMillis(mediodia)
+  const posterior = esRegistroPosterior(fecha, ahora)
   const pago: PagoSaldo = {
-    fecha: datos.fecha, valor: datos.valor, medio: datos.medio,
+    fecha, fecha_pago: datos.fecha_pago, valor: datos.valor, medio: datos.medio,
     comprobante_url: datos.comprobante_url,
     ...(datos.comprobante_nombre ? { comprobante_nombre: datos.comprobante_nombre } : {}),
     registrado_por: uid,
     ...(porNombre?.trim() ? { por_nombre: porNombre.trim() } : {}),
-    fecha_registro: fechaRegistro,
     ...(posterior ? { registro_posterior: true } : {}),
   }
+  const indice = pagosSaldoDe(a).length
   const pagos = [...pagosSaldoDe(a), pago]
   const totalPagado = pagos.filter(p => !p.anulado).reduce((s, p) => s + (p.valor || 0), 0)
   const saldo = a.liquidacion.saldo_final
   const restante = saldo - totalPagado
   const completo = restante <= 0
   return {
-    sub: { pagos_saldo: pagos, fecha_actualizacion: fechaRegistro },
+    sub: { pagos_saldo: pagos, fecha_actualizacion: ahora },
+    campoRegistro: campoRegistroPagoSaldo(indice), indice,
     totalPagado, restante, completo, posterior,
-    entradaHistorial: entrada('liquidada', 'liquidada', uid, fechaRegistro,
+    entradaHistorial: entrada('liquidada', 'liquidada', uid, ahora,
       `Pago del saldo registrado — ${datos.valor} (${datos.medio}) · pagado ${totalPagado} de ${saldo}` +
       (completo ? ' · SALDO PAGADO' : ` · restante ${restante}`) +
       (totalPagado > saldo ? ' · ⚠ pagado POR ENCIMA del saldo — visible, se reconcilia' : '') +
@@ -404,6 +465,10 @@ export interface EntradaHistorialAsignacion {
   por_nombre?: string
   fecha: Timestamp
   motivo?: string
+  /** Desglose de factura ANTES/DESPUÉS de una corrección o ajuste que lo
+   *  cambia (02-dic) — copia congelada, verificable sin leer el texto. */
+  desglose_antes?: TrazaFactura
+  desglose_despues?: TrazaFactura
 }
 
 /** Doc de `proyectos/{pid}/asignaciones/{aid}`. */
@@ -468,6 +533,10 @@ export interface AsignacionContratista {
    *  fecha_registro los impone la regla [B3]; un pago no se sobrescribe
    *  [B4]. Ver PagoSaldo. */
   pagos_saldo?: PagoSaldo[]
+  /** Dic-2026: hora de REGISTRO de cada pago del saldo, sellada por el
+   *  SERVIDOR (serverTimestamp — no cabe dentro del array). Clave = índice
+   *  del pago en `pagos_saldo`; append-only y == request.time por regla. */
+  pagos_saldo_registro?: Record<string, Timestamp>
   /** Parte D (31-oct): SOLICITUDES de anticipo adicional — el giro adicional
    *  pasa a DOS pasos con dos personas: Proyectos SOLICITA (monto propuesto,
    *  motivo de la insuficiencia y el soporte DEL CONTRATISTA) y Gerencia
@@ -1265,7 +1334,14 @@ export function patchCerrarDirecta(
  *  `valor_alcance` = CD de SUS átomos, congelado aquí (base del margen). */
 export function patchDefinirPreliquidacion(
   a: AsignacionContratista,
-  datos: { valor_contratista: number; anticipo_pct: number; observaciones?: Record<string, string> },
+  datos: {
+    /** OBLIGATORIA y sin default (02-dic): sin ella el builder devuelve null. */
+    modalidad_factura: ModalidadFactura | undefined
+    /** Componentes del desglose según la modalidad (desgloseFactura.ts). */
+    componentes: ComponentesFactura
+    anticipo_pct: number
+    observaciones?: Record<string, string>
+  },
   alcance: ContextoAlcance,
   uid: string,
   fecha: Timestamp,
@@ -1274,11 +1350,16 @@ export function patchDefinirPreliquidacion(
   // entra por patchEstimarDirecta (los builders de cada tipo no se cruzan).
   if (tipoDe(a) === 'administracion_directa') return null
   if (a.estado !== 'asignada' && a.estado !== 'preliquidacion_definida') return null
-  if (!(datos.valor_contratista > 0)) return null
+  // 02-dic: el valor del contratista SALE del desglose (base antes de IVA) —
+  // jamás se digita aparte y diverge.
+  const factura = construirFactura(datos.modalidad_factura, datos.componentes)
+  if (!factura) return null
   const pre: PreliquidacionAsignacion = {
     valor_alcance: valorAlcanceDe(a.atomos, alcance, a.atomos_nivel),
-    valor_contratista: datos.valor_contratista,
+    valor_contratista: factura.valor_contratista,
     anticipo_pct: datos.anticipo_pct,
+    modalidad_factura: factura.modalidad_factura,
+    desglose_factura: factura.desglose_factura,
     ...(datos.observaciones ? { observaciones: datos.observaciones } : {}),
     definida_por: uid,
     fecha_definicion: fecha,
@@ -1288,15 +1369,26 @@ export function patchDefinirPreliquidacion(
   // Parte E: el margen que el gestor tenía A LA VISTA al definir — constancia
   // solo si hubo aviso (negativo o implausible); el flag lo deriva el builder.
   const margen = margenEnVivoDe(pre.valor_alcance,
-    datos.valor_contratista + (a.modalidad === 'solo_mano_obra' ? (a.valor_materiales ?? 0) : 0))
+    pre.valor_contratista + (a.modalidad === 'solo_mano_obra' ? (a.valor_materiales ?? 0) : 0))
+  const traza = trazaFacturaDe(pre)
+  const aviso = avisoIvaDe(factura.modalidad_factura, factura.desglose_factura)
   return {
     sub: { estado: 'preliquidacion_definida', preliquidacion: pre, fecha_actualizacion: fecha },
     margen,
-    entradaHistorial: entrada(a.estado, 'preliquidacion_definida', uid, fecha,
-      `Preliquidación definida — contratista ${datos.valor_contratista} · alcance (CD) ${pre.valor_alcance}` +
-      constanciaMargen(margen)),
+    entradaHistorial: {
+      ...entrada(a.estado, 'preliquidacion_definida', uid, fecha,
+        `Preliquidación definida — contratista ${pre.valor_contratista} · alcance (CD) ${pre.valor_alcance}` +
+        ` · factura ${textoFactura(traza)}` +
+        (aviso ? textoAvisoIva(aviso) : '') +
+        constanciaMargen(margen)),
+      desglose_despues: traza,
+    },
   }
 }
+
+/** Constancia del aviso IVA ≠ 19 % (no bloquea; queda dicho con las cifras). */
+const textoAvisoIva = (av: { iva: number; esperado: number; base_gravable: number }): string =>
+  ` · ⚠ IVA ${av.iva} ≠ 19 % de su base gravable ${av.base_gravable} (esperado ${Math.round(av.esperado)}) — registrado sabiéndolo`
 
 /** Aprobar (titular sin salvedad; respaldo GG/GI/admin CON salvedad — quién
  *  puede qué lo juzgan UI y regla, como siempre). */
@@ -1334,7 +1426,7 @@ export function patchGirarAnticipo(
   const giros = [...girosDe(pre), anticipo]
   const { anticipo: _legacy, ...sinLegacy } = pre
   const suma = giros.filter(g => !g.anulado).reduce((s, g) => s + (g.valor || 0), 0)
-  const sobreAcordado = giroSobreAcordado(pre.valor_contratista, suma)
+  const sobreAcordado = giroSobreAcordado(acordadoDe(pre), suma)
   return {
     sub: {
       estado: 'anticipo_girado',
@@ -1344,7 +1436,7 @@ export function patchGirarAnticipo(
     sobreAcordado,
     entradaHistorial: entrada('preliquidacion_aprobada', 'anticipo_girado', uid, fecha,
       `Anticipo girado — ${anticipo.valor}` +
-      (sobreAcordado ? textoSobreAcordado(suma, pre.valor_contratista) : '')),
+      (sobreAcordado ? textoSobreAcordado(suma, acordadoDe(pre)) : '')),
   }
 }
 
@@ -1367,7 +1459,7 @@ export function patchGirarAnticipoAdicional(
   const giros = [...girosDe(pre), { ...giro, motivo: giro.motivo.trim() }]
   const { anticipo: _legacy, ...sinLegacy } = pre
   const suma = giros.filter(g => !g.anulado).reduce((s, g) => s + (g.valor || 0), 0)
-  const sobreAcordado = giroSobreAcordado(pre.valor_contratista, suma)
+  const sobreAcordado = giroSobreAcordado(acordadoDe(pre), suma)
   return {
     sub: { preliquidacion: { ...sinLegacy, giros }, fecha_actualizacion: fecha },
     numero: giros.length,
@@ -1376,7 +1468,7 @@ export function patchGirarAnticipoAdicional(
     entradaHistorial: entrada('anticipo_girado', 'anticipo_girado', uid, fecha,
       `Anticipo ADICIONAL girado — ${giro.valor} (giro ${giros.length}) · Σ girado ${suma}` +
       ` · Motivo de la insuficiencia: ${giro.motivo.trim()}` +
-      (sobreAcordado ? textoSobreAcordado(suma, pre.valor_contratista) : '')),
+      (sobreAcordado ? textoSobreAcordado(suma, acordadoDe(pre)) : '')),
   }
 }
 
@@ -1611,7 +1703,7 @@ export function patchCorregirAnticipo(
       }
     : g)
   const suma = girosN.filter(g => !g.anulado).reduce((s, g) => s + (g.valor || 0), 0)
-  const sobreAcordado = giroSobreAcordado(pre.valor_contratista, suma)
+  const sobreAcordado = giroSobreAcordado(acordadoDe(pre), suma)
   return {
     sub: {
       preliquidacion: { ...sinLegacy, giros: girosN },
@@ -1621,7 +1713,7 @@ export function patchCorregirAnticipo(
     sobreAcordado,
     entradaHistorial: entrada('anticipo_girado', 'anticipo_girado', uid, fecha,
       `Corrección de anticipo — giro ${idx + 1}: ${viejo} → ${datos.valor} · Σ girado ${suma} · Motivo: ${motivo.trim()}` +
-      (sobreAcordado ? textoSobreAcordado(suma, pre.valor_contratista) : '')),
+      (sobreAcordado ? textoSobreAcordado(suma, acordadoDe(pre)) : '')),
   }
 }
 
@@ -1635,7 +1727,12 @@ export function patchCorregirAnticipo(
 export function patchCorregirPreliquidacion(
   a: AsignacionContratista,
   proyectoEnEjecucion: boolean,
-  datos: { valor_contratista: number; anticipo_pct: number },
+  /** 02-dic — con `modalidad_factura` + `componentes` el valor SALE del
+   *  desglose (base antes de IVA) y `valor_contratista` se ignora; sin ellos
+   *  (camino previo) se corrige el valor único: válido en históricos y en
+   *  sin_iva declarado, RECHAZADO (null) si la preliquidación declara IVA/AIU
+   *  — cambiar la base sin su desglose lo dejaría divergente. */
+  datos: { valor_contratista?: number; anticipo_pct: number; modalidad_factura?: ModalidadFactura; componentes?: ComponentesFactura },
   motivo: string,
   uid: string,
   fecha: Timestamp,
@@ -1653,21 +1750,32 @@ export function patchCorregirPreliquidacion(
   // 13-nov (caso 058): cero NUNCA — misma exigencia que definir
   // (patchDefinirPreliquidacion). Un costo de cero con anticipo girado no
   // tiene razón posible; la palanca rota lo escribió una vez y no vuelve.
-  if (!(datos.valor_contratista > 0)) return null
   if (a.estado === 'liquidada' || a.estado === 'cancelada') return null
-  const sinCambio = pre.valor_contratista === datos.valor_contratista && pre.anticipo_pct === datos.anticipo_pct
+  const res = resolverFacturaCorreccion(pre, datos)
+  if (!res) return null
+  const { valor: valorNuevo, factura } = res
+  if (!(valorNuevo > 0)) return null
+  const preNuevaFactura = { valor_contratista: valorNuevo, ...(factura ?? { modalidad_factura: pre.modalidad_factura, desglose_factura: pre.desglose_factura }) }
+  const cambiaFactura = cambioFactura(pre, preNuevaFactura)
+  const sinCambio = pre.valor_contratista === valorNuevo && pre.anticipo_pct === datos.anticipo_pct && !cambiaFactura
   if (sinCambio) return null
   const margen = margenEnVivoDe(
     alcance ? valorAlcanceDe(a.atomos, alcance, a.atomos_nivel) : pre.valor_alcance,
-    datos.valor_contratista + (a.modalidad === 'solo_mano_obra' ? (a.valor_materiales ?? 0) : 0))
+    valorNuevo + (a.modalidad === 'solo_mano_obra' ? (a.valor_materiales ?? 0) : 0))
   const girado = hayAnticipoGirado(pre) ? anticipoTotalDe(pre) : 0
+  // Lo RECONOCIDO tras la corrección (total con IVA) — contra él se mide el
+  // "por debajo de lo girado" (en sin_iva es el mismo valor de siempre).
+  const reconocidoNuevo = totalConIvaDe(preNuevaFactura) ?? valorNuevo
+  const trazaAntes = trazaFacturaDe(pre)
+  const trazaDespues = trazaFacturaDe(preNuevaFactura)
+  const aviso = factura ? avisoIvaDe(factura.modalidad_factura, factura.desglose_factura) : null
   const revierte = !proyectoEnEjecucion && (a.estado === 'preliquidacion_aprobada' || a.estado === 'anticipo_girado')
   const ajuste = proyectoEnEjecucion
   const { aprobada_por: _ap, fecha_aprobacion: _fa, ...base } = pre
   const nueva: PreliquidacionAsignacion = revierte
-    ? { ...base, valor_contratista: datos.valor_contratista, anticipo_pct: datos.anticipo_pct }
+    ? { ...base, valor_contratista: valorNuevo, anticipo_pct: datos.anticipo_pct, ...(factura ?? {}) }
     : {
-        ...pre, valor_contratista: datos.valor_contratista, anticipo_pct: datos.anticipo_pct,
+        ...pre, valor_contratista: valorNuevo, anticipo_pct: datos.anticipo_pct, ...(factura ?? {}),
         ...(ajuste ? { ajuste_pendiente_liquidacion: true } : {}),
       }
   const estadoNuevo: EstadoAsignacion = revierte ? 'preliquidacion_definida' : a.estado
@@ -1679,8 +1787,11 @@ export function patchCorregirPreliquidacion(
     // corregir ES revisar: si había señal de alcance, el caller la borra
     // (deleteField) en el mismo write — indicado por este flag.
     resuelveSenal: !!a.alcance_desactualizado,
-    entradaHistorial: entrada(a.estado, estadoNuevo, uid, fecha,
-      `Corrección de preliquidación — ${pre.valor_contratista} → ${datos.valor_contratista} · Motivo: ${motivo.trim()}` +
+    entradaHistorial: { ...entrada(a.estado, estadoNuevo, uid, fecha,
+      `Corrección de preliquidación — ${pre.valor_contratista} → ${valorNuevo} · Motivo: ${motivo.trim()}` +
+      // 02-dic: el desglose de factura ANTES y DESPUÉS, dicho y estructurado.
+      (cambiaFactura ? ` · factura: ${textoFactura(trazaAntes)} → ${textoFactura(trazaDespues)}` : '') +
+      (aviso ? textoAvisoIva(aviso) : '') +
       (revierte ? ' · REVIERTE la aprobación: requiere re-aprobación' : '') +
       (ajuste ? ' · AJUSTE en ejecución — pendiente de reconocer en la liquidación' : '') +
       (a.alcance_desactualizado ? ' · resuelve la señal de alcance desactualizado' : '') +
@@ -1688,13 +1799,38 @@ export function patchCorregirPreliquidacion(
       // 13-nov: las CIFRAS del caso con girado encima — por debajo de lo
       // girado se dice con los dos números, y la confirmación consciente
       // queda con los números que el que corrigió tuvo a la vista.
-      (girado > 0 && datos.valor_contratista < girado
-        ? ` · ⚠ queda POR DEBAJO de lo girado — Σ girado ${girado} sobre valor ${datos.valor_contratista}` : '') +
+      (girado > 0 && reconocidoNuevo < girado
+        ? ` · ⚠ queda POR DEBAJO de lo girado — Σ girado ${girado} sobre valor ${reconocidoNuevo}` : '') +
       (confirmadoConCifras
-        ? ` · CONFIRMADO con las cifras a la vista (valor ${datos.valor_contratista} · Σ girado ${girado}` +
+        ? ` · CONFIRMADO con las cifras a la vista (valor ${reconocidoNuevo} · Σ girado ${girado}` +
           (margen.margen_pct != null ? ` · margen ${Math.round(margen.margen_pct * 10) / 10} %` : '') + ')'
         : '')),
+      ...(cambiaFactura || pre.valor_contratista !== valorNuevo
+        ? { desglose_antes: trazaAntes, desglose_despues: trazaDespues } : {}),
+    },
   }
+}
+
+/** Resuelve el valor y el bloque de factura de una CORRECCIÓN (02-dic).
+ *  null = la corrección no es válida (desglose incompleto, o valor único
+ *  sobre una preliquidación que declara IVA/AIU). `factura` undefined = el
+ *  registro conserva su forma (histórico sin modalidad sigue sin ella). */
+export function resolverFacturaCorreccion(
+  pre: Pick<PreliquidacionAsignacion, 'valor_contratista' | 'modalidad_factura' | 'desglose_factura'>,
+  datos: { valor_contratista?: number; modalidad_factura?: ModalidadFactura; componentes?: ComponentesFactura },
+): { valor: number; factura?: { modalidad_factura: ModalidadFactura; desglose_factura: DesgloseFactura } } | null {
+  if (datos.modalidad_factura || datos.componentes) {
+    const f = construirFactura(datos.modalidad_factura, datos.componentes)
+    if (!f) return null
+    return { valor: f.valor_contratista, factura: { modalidad_factura: f.modalidad_factura, desglose_factura: f.desglose_factura } }
+  }
+  const valor = datos.valor_contratista
+  if (valor === undefined) return null
+  if (!pre.modalidad_factura) return { valor }
+  if (pre.modalidad_factura !== 'sin_iva')
+    return valor === pre.valor_contratista ? { valor } : null
+  const f = construirFactura('sin_iva', { valor_base: valor })
+  return f ? { valor, factura: { modalidad_factura: f.modalidad_factura, desglose_factura: f.desglose_factura } } : null
 }
 
 /** LIQUIDAR la asignación (B3b por-asignación — el camino que NUNCA ha corrido
@@ -1731,13 +1867,19 @@ export function patchLiquidarAsignacion(
   if (!pre) return null
 
   // Cierre anticipado: se concilia lo INCURRIDO, no el pactado completo.
-  const manoObra = esCancelacion ? (a.cancelacion?.incurrido.anticipo ?? 0) : pre.valor_contratista
+  // 02-dic: lo RECONOCIDO por la mano de obra es el TOTAL CON IVA del
+  // desglose (en sin_iva/históricos = valor_contratista, idéntico a antes).
+  // Sin desglose derivable (doc malformado) NO se liquida: jamás un número
+  // inventado en un documento de pago.
+  const reconocido = esCancelacion ? (a.cancelacion?.incurrido.anticipo ?? 0) : totalConIvaDe(pre)
+  if (reconocido === null) return null
+  const manoObra = reconocido
   const compras = a.compras_reembolsos ?? []
   const diferencia = totalComprasReembolsos(compras)
   const totalFinal = manoObra + diferencia
   // 28-oct: el anticipo descontado es la SUMA de giros vivos (anticipos
   // múltiples) — con uno solo es el mismo número de siempre.
-  const anticipoGirado = hayAnticipoGirado(pre) ? anticipoTotalDe(pre) : (esCancelacion ? 0 : anticipoValorDe(pre))
+  const anticipoGirado = hayAnticipoGirado(pre) ? anticipoTotalDe(pre) : (esCancelacion ? 0 : (anticipoValorDe(pre) ?? 0))
   const retenciones = datos.retenciones ?? []
   const totalRet = retenciones.reduce((s, r) => s + (r.valor || 0), 0)
   const saldoFinal = totalFinal - anticipoGirado - totalRet
@@ -1941,6 +2083,12 @@ export function patchAjustarAtomos(
 
   const pre = a.preliquidacion
   if (pre && !(valorConfirmado != null && valorConfirmado > 0)) return null
+  // 02-dic: con desglose IVA/AIU declarado, el valor solo se CONFIRMA igual
+  // aquí — cambiarlo exige "Corregir preliquidación" con su desglose (si no,
+  // la base y su factura divergirían). sin_iva declarado: el valor único
+  // arrastra su desglose.
+  const facturaAjuste = pre ? resolverFacturaCorreccion(pre, { valor_contratista: valorConfirmado! }) : null
+  if (pre && !facturaAjuste) return null
   const valorViejo = pre?.valor_contratista
   const estabaAprobada = !!pre?.aprobada_por
   const revierte = !!pre && estabaAprobada && !proyectoEnEjecucion
@@ -1950,7 +2098,11 @@ export function patchAjustarAtomos(
   // ser legítimo y resolverse en la liquidación) pero queda DICHO en el
   // momento y en el historial — no como descubrimiento tres meses después.
   const girado = anticipoTotalDe(pre)   // 28-oct: contra la SUMA de giros vivos
-  const sobreGiro = !!pre && girado > 0 && valorConfirmado! < girado
+  // 02-dic: contra lo RECONOCIDO (total con IVA; en sin_iva = el valor).
+  const reconocidoAjuste = pre
+    ? (totalConIvaDe({ ...pre, valor_contratista: valorConfirmado!, ...(facturaAjuste?.factura ?? {}) }) ?? valorConfirmado!)
+    : 0
+  const sobreGiro = !!pre && girado > 0 && reconocidoAjuste < girado
   // Margen en vivo también AQUÍ (30-oct): el ajuste es justo donde cambia la
   // VENTA — al soltar ítems baja lo que este contratista cubre, y el valor se
   // confirmaba sin mostrar contra qué. Anterior al lado del nuevo.
@@ -1970,6 +2122,7 @@ export function patchAjustarAtomos(
       valor_alcance: valorAlcanceDe(atomosNuevos, alcance, v.nivel),
       base_margen: 'cd_atomos' as BaseMargenAsignacion,
       valor_contratista: valorConfirmado!,
+      ...(facturaAjuste?.factura ?? {}),
       ...(ajusteEnEjecucion && estabaAprobada ? { ajuste_pendiente_liquidacion: true } : {}),
     }
   }
@@ -2108,6 +2261,9 @@ export function sintetizarAsignacionLegacy(
         valor_alcance: pre.valor_venta,
         valor_contratista: pre.valor_contratista,
         anticipo_pct: pre.anticipo_pct,
+        // 02-dic: el desglose de factura viaja tal cual (ausente ⇒ sin_iva).
+        ...(pre.modalidad_factura ? { modalidad_factura: pre.modalidad_factura } : {}),
+        ...(pre.desglose_factura ? { desglose_factura: pre.desglose_factura } : {}),
         ...(pre.observaciones ? { observaciones: pre.observaciones } : {}),
         definida_por: pre.definida_por,
         fecha_definicion: pre.fecha_definicion,

@@ -93,10 +93,11 @@ import {
 import {
   evaluarVentana, evaluarVolumen, cuantosCrearia, planearEscritura, construirRegistroCorrida,
   marcaSiguiente, sellarParaEscritura, fechasATimestamp, avanzarEstadoRadar,
-  resolverPorPortafolio, lotesDePortafolios,
+  resolverPorPortafolio,
   resumenLegible, ACTOR_RADAR, ESTADO_RADAR_INICIAL,
 } from '../../src/utils/sigp/radarCorrida'
 import type { EstadoRadar } from '../../src/utils/sigp/radarCorrida'
+import { isoEnBogota } from '../../src/utils/sigp/calendarioColombia'
 
 if (getApps().length === 0) initializeApp()
 
@@ -252,6 +253,10 @@ async function corridaDelRadar(): Promise<void> {
   const token = appToken()
   const inicio = new Date()
   const corridaId = inicio.toISOString()
+  // EL DÍA DE LA DETECCIÓN, en Bogotá. Con el que se compara el cierre para
+  // decidir si un proceso nace vencido: la función corre en UTC y a las 7 p.m.
+  // de Bogotá el día UTC ya cambió.
+  const hoyIso = isoEnBogota(inicio)
 
   // ── 1. Estado y léxico ──
   const [snapEstado, snapVocab] = await Promise.all([
@@ -329,7 +334,8 @@ async function corridaDelRadar(): Promise<void> {
       },
     )
     const registro = construirRegistroCorrida(resumen, ventanaOk, null,
-      marcaSiguiente(ventana, false, estado.marca))
+      marcaSiguiente(ventana, false, estado.marca),
+      planearEscritura([], new Map(), hoyIso).excluidos_por_piso)
     await refEscritura(db, RUTA_ESTADO_RADAR).set(avanzarEstadoRadar(estado, registro), { merge: false })
     logger.warn('radar: NO se consultó la API', {
       motivo: ventanaOk.motivo, sugerencia: ventanaOk.sugerencia,
@@ -355,13 +361,57 @@ async function corridaDelRadar(): Promise<void> {
   })
 
   // ── 4. Qué hay ya en la colección ──
-  const ids = reporte.registros.map(r => r.meta.doc_id)
+  //
+  // ── LA PREGUNTA SE LE HACE A LA COLECCIÓN, NO A LA COSECHA (v1.2) ────────
+  //
+  // Antes esto preguntaba «¿existe este doc_id?» una vez por fila cosechada, y
+  // después «¿qué documento tiene este portafolio?» en lotes de 30. Servía
+  // mientras la lista de refresco traía solo los fuera de familia (unas 50).
+  // Desde la v1.2 entran TODOS los descartados, y preguntar fila por fila se
+  // vuelve absurdo — medido el 5-dic-2026 contra el dataset público: una
+  // corrida ve 6.278 filas y 5.146 portafolios distintos, o sea ~6.300
+  // lecturas de documento más ~172 consultas `in` por corrida, todos los días.
+  //
+  // La colección entera ronda los 730 documentos. Así que se lee UNA VEZ,
+  // paginada, y las dos preguntas se responden en memoria. Es ~8 veces más
+  // barato que la versión literal y también más barato que lo que había, y
+  // además es más completo: encuentra el documento de CUALQUIER fila
+  // cosechada, no solo de las que se nos ocurrió preguntar.
+  //
+  // ⚠ CUÁNDO HAY QUE VOLVER A MIRAR ESTO: el costo pasó a depender del tamaño
+  // de la COLECCIÓN, no de la cosecha. Mientras la colección sea más chica que
+  // la cosecha (~6.000 documentos) esto gana. Si algún día la pasa, conviene
+  // volver a una lectura selectiva — y el número para decidirlo está en el
+  // `logger.info` de abajo, no en una suposición.
   const existentes = new Map<string, Partial<LicitacionDetectada>>()
-  for (const grupo of trozos(ids, LOTE_LECTURA)) {
-    const snaps = await db.getAll(...grupo.map(id => refLectura(db, rutaLicitacion(id))))
-    for (const s of snaps) {
-      if (s.exists) existentes.set(s.id, s.data() as Partial<LicitacionDetectada>)
+  const docIdPorPortafolio = new Map<string, string>()
+  {
+    let ultimo: string | null = null
+    for (;;) {
+      let q = consultaLectura(db).orderBy('__name__').limit(LOTE_LECTURA)
+      if (ultimo !== null) q = q.startAfter(ultimo)
+      const snap = await q.get()
+      if (snap.empty) break
+      for (const d of snap.docs) {
+        existentes.set(d.id, d.data() as Partial<LicitacionDetectada>)
+        const pf = (d.get('radar.portafolio') ?? null) as string | null
+        if (pf === null || pf === '') continue
+        // El MENOR id gana, para que el destino no dependa del orden en que
+        // Firestore devolvió los documentos.
+        const previo = docIdPorPortafolio.get(pf)
+        if (previo === undefined || d.id.localeCompare(previo) < 0) {
+          docIdPorPortafolio.set(pf, d.id)
+        }
+      }
+      ultimo = snap.docs[snap.docs.length - 1].id
+      if (snap.size < LOTE_LECTURA) break
     }
+    logger.info('radar: índice de identidad leído', {
+      documentos: existentes.size,
+      portafolios: docIdPorPortafolio.size,
+      filas_cosechadas: reporte.filas_vistas,
+      candidatos_solo_refresco: reporte.registros_solo_refresco.length,
+    })
   }
 
   // ── 4-bis. La IDENTIDAD: que la misma licitacion no nazca dos veces ──
@@ -370,31 +420,11 @@ async function corridaDelRadar(): Promise<void> {
   // una, y el doc id sale de ahi. Medido el 14-nov: 129 documentos eran 113
   // licitaciones. Lo unico que une las fases es `id_del_portafolio`.
   //
-  // La consulta es de IGUALDAD sobre un campo simple anidado, asi que Firestore
-  // la sirve con su indice automatico — verificado contra produccion, sin
-  // indice declarado. Lo que si tiene tope es el operador `in`: 30 valores
-  // (tambien medido, con 31 responde `'IN' supports up to 30`).
-  const docIdPorPortafolio = new Map<string, string>()
-  for (const lote of lotesDePortafolios(reporte.registros)) {
-    const snap = await consultaLectura(db)
-      .where('radar.portafolio', 'in', lote).get()
-    for (const d of snap.docs) {
-      const pf = (d.get('radar.portafolio') ?? null) as string | null
-      if (pf === null || pf === '') continue
-      // El MENOR id gana, para que el destino no dependa del orden en que
-      // Firestore devolvio los documentos.
-      const previo = docIdPorPortafolio.get(pf)
-      if (previo === undefined || d.id.localeCompare(previo) < 0) {
-        docIdPorPortafolio.set(pf, d.id)
-      }
-      // Se aprovecha la lectura: si no estaba, entra al mapa de existentes y
-      // el plan lo puede comparar sin una segunda ida a la base.
-      if (!existentes.has(d.id)) {
-        existentes.set(d.id, d.data() as Partial<LicitacionDetectada>)
-      }
-    }
-  }
-
+  // El mapa portafolio -> doc_id ya quedó armado en el paso 4, leyendo la
+  // colección una vez. Antes salía de consultas `in` de 30 valores sobre los
+  // portafolios de la cosecha (el tope del operador, medido: con 31 responde
+  // `'IN' supports up to 30`); con la lista de refresco ampliada eso eran
+  // ~172 consultas por corrida. Ya no hace falta ninguna.
   const resuelto = resolverPorPortafolio(
     reporte.registros, new Set(existentes.keys()), docIdPorPortafolio)
   if (resuelto.fusiones.length > 0) {
@@ -404,12 +434,27 @@ async function corridaDelRadar(): Promise<void> {
     })
   }
 
+  // La identidad de los que SOLO REFRESCAN se resuelve en una llamada APARTE,
+  // a proposito: metidos en la misma lista podrian cambiar el destino elegido
+  // para una fase que SI califico, y la que no califica no manda.
+  const resueltoRefresco = resolverPorPortafolio(
+    reporte.registros_solo_refresco, new Set(existentes.keys()), docIdPorPortafolio)
+
   // ── 5. Guarda de volumen ──
+  // El plan es puro y se arma antes de la guarda para que también una corrida
+  // detenida deje cuántos excluyó el piso de presupuesto.
+  const plan = planearEscritura(
+    resuelto.registros, existentes, hoyIso, resueltoRefresco.registros)
+  if (plan.refresco_fuera_de_filtro.refrescados > 0
+      || plan.refresco_fuera_de_filtro.no_creados > 0) {
+    logger.info('radar: refrescados fuera del filtro de nacimiento', plan.refresco_fuera_de_filtro)
+  }
+
   // Sobre lo RESUELTO, no sobre lo ingerido: contar las dos fases de una misma
   // licitacion como dos nacimientos inflaria la guarda justo cuando el arreglo
   // esta haciendo su trabajo.
   const volumen = evaluarVolumen(
-    cuantosCrearia({ registros: resuelto.registros }, new Set(existentes.keys())),
+    cuantosCrearia({ registros: resuelto.registros }, new Set(existentes.keys()), hoyIso),
     ventana,
     { autorizado_manual: estado.autorizado_manual === true },
   )
@@ -417,14 +462,14 @@ async function corridaDelRadar(): Promise<void> {
   if (!volumen.procede || !reporte.puede_escribir) {
     const motivo = volumen.motivo ?? reporte.senales.join(' · ')
     const registro = construirRegistroCorrida(resumen, volumen, null,
-      marcaSiguiente(ventana, false, estado.marca))
+      marcaSiguiente(ventana, false, estado.marca), plan.excluidos_por_piso,
+      plan.refresco_fuera_de_filtro, plan.nacieron_vencidas)
     await refEscritura(db, RUTA_ESTADO_RADAR).set(avanzarEstadoRadar(estado, registro), { merge: false })
     logger.warn('radar: NO se escribió', { motivo, sugerencia: volumen.sugerencia })
     return
   }
 
   // ── 6. Escritura idempotente ──
-  const plan = planearEscritura(resuelto.registros, existentes)
   const aTs = (iso: string) => Timestamp.fromDate(new Date(iso))
   const ahora = Timestamp.fromDate(inicio)
 
@@ -459,7 +504,8 @@ async function corridaDelRadar(): Promise<void> {
     cambios_materiales: plan.cambios_materiales,
   }
   const registro = construirRegistroCorrida(resumen, volumen, escritura,
-    marcaSiguiente(ventana, true, estado.marca))
+    marcaSiguiente(ventana, true, estado.marca), plan.excluidos_por_piso,
+    plan.refresco_fuera_de_filtro, plan.nacieron_vencidas)
   await refEscritura(db, RUTA_ESTADO_RADAR).set(avanzarEstadoRadar(estado, registro), { merge: false })
   logger.info('radar: ' + resumenLegible(registro))
 }
@@ -475,3 +521,16 @@ export const ingerirRadarSecopTarde = onSchedule(
   { ...OPCIONES_CORRIDA, schedule: '0 14 * * 1-5' },
   corridaDelRadar,
 )
+
+/**
+ * LA OBLIGACIÓN DE CIERRE CERCANO (punto 6), re-exportada para que
+ * firebase-tools la descubra como función de este codebase.
+ *
+ * Vive en `./obligacion` y NO en este archivo a propósito: es otra función,
+ * con su propio schedule (07:00 L–V), su propia cuenta de servicio
+ * (`avisos-licitacion@`) y su propia lista blanca de rutas
+ * (`obligacionRutas.ts`). El guardarraíl del radar —sus dos rutas de
+ * escritura y el test que lee ESTE archivo— queda intacto; la obligación trae
+ * el suyo, con su propio test sobre su propio archivo.
+ */
+export { avisarCierreLicitaciones } from './obligacion'

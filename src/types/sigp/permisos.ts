@@ -433,6 +433,23 @@ export const ROLES_EDITA_PLANTILLA_LICITACIONES: Rol[] = [
 export const editaPlantillaLicitacionesUI = (rol: string | undefined) =>
   en(rol, ROLES_EDITA_PLANTILLA_LICITACIONES)
 
+// Quién CIERRA la cola de revisión de gerencia (v1.2, 4-dic-2026). Espejo de
+// `cierraRevisionGerencia()` en firestore.rules.
+//
+// ⚠ ES EL SUBCONJUNTO MÁS ESTRECHO del módulo, y a propósito: la cola existe
+// para que una omisión quede mirada por alguien que no es quien la cometió.
+// Si la pudiera cerrar quien trabaja el proceso, cerraría la suya. `admin`
+// entra porque es la escotilla de siempre, no porque supervise.
+//
+// JUSTIFICAR es otra cosa y la puede hacer cualquiera del módulo: quien sabe
+// qué pasó suele ser quien lo trabajó. Son dos actos de dos personas, y esa
+// separación es el punto (ver `RevisionGerencia` en `licitacion.ts`).
+export const ROLES_CIERRA_REVISION_GERENCIA: Rol[] = [
+  'gerencia_general', 'admin',
+]
+export const cierraRevisionGerenciaUI = (rol: string | undefined) =>
+  en(rol, ROLES_CIERRA_REVISION_GERENCIA)
+
 // ── Módulo Indicadores SG-SST (F1, 22-sep) ──
 // Colecciones `indicadores_sst`/`indicador_mediciones` — digitaliza el Plan
 // de Evaluación por Indicadores del SG-SST (SST-PLA-EI-24), NO relacionado

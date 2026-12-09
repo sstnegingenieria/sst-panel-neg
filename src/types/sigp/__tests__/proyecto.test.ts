@@ -181,7 +181,7 @@ describe('preliquidación (F2.1.c)', () => {
     expect(anticipoValorDe(pre65)).toBe(13_000_000)
     expect(saldoValorDe(pre65)).toBe(7_000_000)
     // anticipo + saldo = valor_contratista SIEMPRE (aritmética exacta)
-    expect(anticipoValorDe(pre65) + saldoValorDe(pre65)).toBe(pre65.valor_contratista)
+    expect(anticipoValorDe(pre65)! + saldoValorDe(pre65)!).toBe(pre65.valor_contratista)
   })
 
   it('utilidad negativa cuando el contratista supera la venta; margen 0 si venta 0', () => {

@@ -117,3 +117,11 @@ export function evaluarExpresion(texto: string): ResultadoExpresion | null {
 export function numeroATexto(v: number | undefined): string {
   return v ? String(v).replace('.', ',') : ''
 }
+
+/** Peso entero, redondeo half-up (decisión 01-dic-2026: los montos monetarios
+ *  se guardan en pesos enteros — un giro de $8.160.183,5 no existe en el
+ *  banco). Math.round ya es half-up para montos positivos (los únicos que
+ *  aceptan los campos monetarios). Las CANTIDADES no pasan por aquí. */
+export function redondearAPeso(v: number): number {
+  return Math.round(v)
+}

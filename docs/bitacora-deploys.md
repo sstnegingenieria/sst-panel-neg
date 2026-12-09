@@ -12,3 +12,4 @@ Una linea por deploy, escrita por scripts/deploy-reglas.ps1 (unico camino para d
 | 2026-11-08T05:21:55Z | 7bfad92 | #217 | f583d1c2-f3de-408e-9509-7eb0a098d1a2 | 5ce591ba-8c47-40ca-b54a-2e6da27ea112 | NEG Ingenieria | byte-identica |
 | 2026-11-08T20:53:10Z | 1dd3fb6 | #219 | 198a6d9f-85de-4e03-8406-422ec32c53f3 | f583d1c2-f3de-408e-9509-7eb0a098d1a2 | NEG Ingenieria | byte-identica |
 | 2026-11-09T01:50:20Z | 049ad42 | #223 | f9496c6a-0a2b-475b-b612-a0d9586a472e | 198a6d9f-85de-4e03-8406-422ec32c53f3 | NEG Ingenieria | byte-identica |
+| 2026-12-09T00:39:26Z | 8d170d7 | #224 #304 #312 #322 | 5533382c-79ab-4f12-aade-61cca2919b4a | f9496c6a-0a2b-475b-b612-a0d9586a472e | giovanny.montes@negingenieria.com | byte-identica |

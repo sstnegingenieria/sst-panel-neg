@@ -20,11 +20,13 @@
 // Todo opera sobre fechas 'YYYY-MM-DD' en UTC — sin objetos Date locales
 // (la zona horaria del navegador no puede mover un día del plan).
 //
-// ⚠ DEUDA CONOCIDA EN OTRO MÓDULO: `diasHabilesEntre` de
-// `utils/sigp/ventanaLicitacion.ts` cuenta L-V sin conocer festivos (sesgo
-// permisivo declarado allá). Cuando se retome ese módulo, debería consumir
-// este calendario en vez de mantener su conteo propio — tarea aparte, no
-// se toca aquí.
+// DEUDA PAGADA (04-dic-2026): `diasHabilesEntre` de
+// `utils/sigp/ventanaLicitacion.ts` ya consume este calendario en vez de
+// contar L-V a secas. OJO con la diferencia de modelo: ese conteo usa
+// `tipoDia(...) === 'habil'` y NO `JORNADA`, porque en un plazo de
+// licitación el sábado no es hábil, mientras que acá vale media jornada (la
+// cuadrilla de obra sí trabaja el sábado). Son dos preguntas distintas sobre
+// el mismo calendario; si alguien unifica las dos, rompe una de las dos.
 
 export interface Festivo {
   fecha: string        // 'YYYY-MM-DD' (ya trasladado si aplica)
@@ -220,3 +222,68 @@ export function nombrarFechas(fechas: string[]): string {
 /** "22" o "21,5" (es-CO) — los sábados pueden dejar medio día. */
 export const fmtDiasHabiles = (n: number): string =>
   Number.isInteger(n) ? String(n) : String(n).replace('.', ',')
+
+
+// ── EL DÍA CIVIL EN BOGOTÁ, Y LA REGLA DE «NACIÓ VENCIDA» ─────────────────────
+//
+// Vive aquí, en el calendario, y no en el módulo que lo usa, porque lo
+// necesitan tres frentes que NO deben conocerse entre sí: la bandeja del
+// panel, la obligación de cierre (Cloud Function, reloj en UTC) y el radar
+// (Cloud Function, reloj en UTC). Si la regla viviera en uno de ellos, los
+// otros dos tendrían que importarlo entero — y un módulo de avisos no tiene
+// nada que hacer dentro del bundle del radar.
+
+/**
+ * Bogotá no tiene horario de verano: el desfase es fijo, -5h, siempre.
+ *
+ * Por eso esto es una constante y no una consulta a la zona horaria del
+ * entorno: la Cloud Function corre en UTC y el navegador corre donde está el
+ * usuario, y el día civil que importa es el de Bogotá en los dos casos.
+ */
+export const DESFASE_BOGOTA_MS = -5 * 3_600_000
+
+/**
+ * El día civil en Bogotá de un instante, como 'YYYY-MM-DD'.
+ *
+ * ¿Por qué no `toISOString().slice(0,10)` directo? Porque a las 19:00 de
+ * Bogotá ya es el día siguiente en UTC. La corrida de la mañana no se
+ * equivocaría, pero una re-corrida manual al final del día sí — y escribiría
+ * los avisos con el día de mañana, rompiendo la idempotencia por día.
+ */
+export function isoEnBogota(instante: Date): string {
+  return new Date(instante.getTime() + DESFASE_BOGOTA_MS).toISOString().slice(0, 10)
+}
+
+/**
+ * El día civil en Bogotá de un instante que viene como texto ISO (lo que
+ * trae `cronograma.cierre`: 'YYYY-MM-DDTHH:mm:ssZ' o con offset).
+ *
+ * `null` cuando no hay fecha o cuando el texto no es un instante parseable:
+ * de un dato que no se entiende no se concluye nada — y menos una exclusión.
+ */
+export function diaEnBogota(instante: string | null | undefined): string | null {
+  if (!instante) return null
+  const t = Date.parse(instante)
+  if (Number.isNaN(t)) return null
+  return isoEnBogota(new Date(t))
+}
+
+/**
+ * LA REGLA, sobre días civiles ya calculados: un proceso "nació vencido"
+ * cuando su cierre es de un día ANTERIOR al día en que lo detectamos.
+ *
+ * Mismo día = NO nació vencido. Es deliberado y es el mismo `<` que usa la
+ * obligación para decidir si un cierre ya pasó (`cierre_iso < hoyIso`): un
+ * proceso que cierra hoy a las 5 p.m. y entra hoy a las 6 a.m. se pudo
+ * trabajar, aunque fuera por horas. El reloj de horas lo pone otro (la
+ * ventana); aquí solo se compara el día.
+ *
+ * Con un `null` de cualquiera de los dos lados devuelve `false`: la ausencia
+ * de dato NO es prueba de que nació vencido, y de este predicado cuelgan dos
+ * decisiones que se equivocan caro — no crear un documento (radar) y no
+ * avisarle a gerencia (obligación).
+ */
+export const nacioVencidaEntreDias = (
+  cierreDia: string | null | undefined,
+  nacimientoDia: string | null | undefined,
+): boolean => !!cierreDia && !!nacimientoDia && cierreDia < nacimientoDia

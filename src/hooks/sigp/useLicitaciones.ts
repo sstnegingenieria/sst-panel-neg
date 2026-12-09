@@ -126,3 +126,57 @@ export function useCriterioSemaforo(habilitado: boolean, version: string | null)
 
   return { limitaciones, definicion, cargando }
 }
+
+/**
+ * EL AGREGADO DE LA CUARTA EXCLUSIÓN, para el contador de «llegaron tarde»
+ * (11, 7-dic-2026).
+ *
+ * Desde el 7-dic-2026 el radar NO crea documentos para los procesos que
+ * detecta con el cierre ya pasado. Esos ya no llegan a la cola — y si el
+ * panel solo contara documentos, la cifra bajaría a cero y parecería que el
+ * radar mejoró, cuando lo que cambió fue que dejó de crearlos.
+ *
+ * Así que la sección muestra DOS números, y nunca uno solo:
+ *  · los documentos que siguen en la cola (los creados antes de la regla), y
+ *  · cuántos dejó de crear la ÚLTIMA corrida, que es este agregado.
+ *
+ * Se lee de `configuracion/radar_secop`, que ya es legible para el módulo
+ * (el `match /configuracion/{docId}` de las reglas, con `accesoSIGP`): no
+ * hace falta ninguna regla nueva.
+ *
+ * La FORMA se escribe acá y no se importa de `radarCorrida.ts` a propósito:
+ * nadie en `src/` importa ese módulo, y el bundle del panel no lo carga (fila 7
+ * de `docs/bitacora-despliegues-web.md`). Lo que el panel lee es un documento
+ * de Firestore, no el tipo del escritor.
+ *
+ * `null` cuando el documento no existe, cuando la última corrida es anterior
+ * a la regla (no trae el campo) o cuando la lectura falla. La sección
+ * entonces no muestra la línea: mejor un hueco que un cero inventado.
+ */
+export function useRadarNacieronVencidas(habilitado: boolean) {
+  const [vencidas, setVencidas] = useState<
+    { procesos: number; valor_total: number; dia_corrida: string } | null>(null)
+
+  useEffect(() => {
+    if (!habilitado) return
+    let vivo = true
+    getDoc(doc(db, 'configuracion', 'radar_secop'))
+      .then(s => {
+        if (!vivo) return
+        const d = s.exists() ? (s.data() as Record<string, unknown>) : null
+        const ult = (d?.ultima_corrida ?? null) as Record<string, unknown> | null
+        const nv = (ult?.nacieron_vencidas ?? null) as Record<string, unknown> | null
+        // Se exige la forma completa: un agregado a medias no se muestra.
+        setVencidas(
+          nv && typeof nv.procesos === 'number' && typeof nv.valor_total === 'number'
+            && typeof nv.dia_corrida === 'string'
+            ? { procesos: nv.procesos, valor_total: nv.valor_total, dia_corrida: nv.dia_corrida }
+            : null,
+        )
+      })
+      .catch(() => { if (vivo) setVencidas(null) })
+    return () => { vivo = false }
+  }, [habilitado])
+
+  return vencidas
+}

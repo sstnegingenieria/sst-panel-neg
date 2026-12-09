@@ -614,6 +614,8 @@ export default function CotizacionDetalleSigp() {
         asunto: asunto.trim() || cotizacion.asunto || '',
         clienteNombre: cliente?.nombre ?? cotizacion.prospecto_nombre ?? '—',
         clienteNit: cliente?.nit,
+        clienteTipoIdentificacion: cliente?.tipo_identificacion,
+        clienteIdentificacionPendiente: cliente?.identificacion_pendiente === true,
         contacto,
         fechaEmision,
         validezDias: v.condiciones?.validez_dias ?? 30,
@@ -1083,7 +1085,7 @@ export default function CotizacionDetalleSigp() {
                                   </span>
                                 </div>
                               ) : editable && !bloq
-                              ? <InputExpresion valor={it.valor_unitario} onValor={n => setItem(idx, { valor_unitario: n })}
+                              ? <InputExpresion valor={it.valor_unitario} onValor={n => setItem(idx, { valor_unitario: n })} enPesos
                                   placeholder="0" className={`w-24 px-1 py-1 border rounded text-right ${cero ? 'border-amber-300' : 'border-gray-200'}`} />
                               : <span className="font-mono" title={bloq ? 'Precio del LPU/catálogo — solo lectura' : undefined}>{fMoneda(it.valor_unitario)}</span>}</td>
                             <td className="px-2 py-1 text-right">{editable && !esItemTransporte(it)
@@ -1098,7 +1100,7 @@ export default function CotizacionDetalleSigp() {
                               {/* Columnas internas (análisis económico) — jamás salen al PDF */}
                               <td className="px-2 py-1 text-right bg-gray-100/80">
                                 {editable && it.origen !== 'apu'
-                                  ? <InputExpresion valor={it.costo_directo}
+                                  ? <InputExpresion valor={it.costo_directo} enPesos
                                       onValor={n => setItem(idx, { costo_directo: n })}
                                       onVacio={() => setItem(idx, { costo_directo: undefined })}
                                       titulo="Costo interno — acepta expresiones: 12000+3500+800 · 2*45000"

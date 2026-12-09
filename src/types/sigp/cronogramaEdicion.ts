@@ -35,6 +35,24 @@ export function pintarBarra(
     fila.tipo === 'actividad' ? { ...fila, dia_inicio: d1, dia_fin: d2 } : fila)
 }
 
+/** CONSUMAR el gesto de pintado al soltar (pointerup). La barra se edita SOLO
+ *  con arrastre DELIBERADO (down+move): un down+up sin movimiento NO toca
+ *  nada — antes, UN clic repintaba la barra a 1 día y la destruía ("quitar el
+ *  clic destructivo", adelantado del plan de mejoras del cronograma,
+ *  01-dic-2026). El doble clic queda cubierto por la misma vía: dos clics sin
+ *  movimiento son dos no-op. `movio` = el puntero ENTRÓ a otra celda de la
+ *  fila durante el gesto; arrastrar y volver al ancla SÍ pinta (elegir 1 día
+ *  con arrastre es deliberado). Sin movimiento devuelve LAS MISMAS fases
+ *  (misma referencia — el caller puede saltarse el dirty). */
+export function consumarPintado(
+  fases: FaseCronograma[],
+  gesto: { actividadId: string; ancla: number; hasta: number; movio: boolean },
+  plazo: number,
+): FaseCronograma[] {
+  if (!gesto.movio) return fases
+  return pintarBarra(fases, gesto.actividadId, gesto.ancla, gesto.hasta, plazo)
+}
+
 /** Mover el rombo de un hito a un día (clic sobre la rejilla). */
 export function moverHito(
   fases: FaseCronograma[], hitoId: string, dia: number, plazo: number,

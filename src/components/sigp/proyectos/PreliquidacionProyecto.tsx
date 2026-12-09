@@ -12,8 +12,15 @@ import { ref, uploadBytes, getDownloadURL } from 'firebase/storage'
 import { db, storage } from '../../../firebase/config'
 import { useAuth } from '../../../contexts/AuthContext'
 import { toast } from '../../shared/Toast'
+import { importarModulo, ErrorVersionNueva } from '../../../utils/cargaPerezosa'
 import InputExpresion from '../cotizaciones/InputExpresion'
-import { fmtMoney, fmtNum } from '../../../utils/sigp/formato'
+import EditorDesgloseFactura from './EditorDesgloseFactura'
+import { fmtMoney, fmtMoneyO, fmtNum } from '../../../utils/sigp/formato'
+import {
+  construirFactura, facturaDe, totalConIvaDe, trazaFacturaDe, cambioFactura, textoFactura,
+  avisoIvaDe, MODALIDAD_FACTURA_LABEL,
+} from '../../../types/sigp/desgloseFactura'
+import type { ModalidadFactura, ComponentesFactura } from '../../../types/sigp/desgloseFactura'
 import {
   ANTICIPO_PCT_DEFAULT, margenPctDe, anticipoValorDe, saldoValorDe,
   cambiosPreliquidacion, correccionRevierteAprobacion, saldoRealDe,
@@ -23,6 +30,7 @@ import {
   MODALIDADES_CONTRATISTA, MODALIDAD_CONTRATISTA_LABEL, modalidadDe,
   costoPresupuestadoDe, utilidadEsperadaDe, margenEsperadoPctDe,
   costoEjecutadoDe, alcanzoEjecutado, totalComprasReembolsos,
+  ventaAntesIvaDe,
 } from '../../../types/sigp/proyecto'
 import { aprobacionRequiereSalvedad } from '../../../types/sigp/permisos'
 import { modoAgrupacionDe, actividadesDe, subtotalesPorGrupo, GRUPO_OTROS_ID } from '../../../types/sigp/cotizacion'
@@ -46,6 +54,11 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
   const [margen, setMargen] = useState('')
   const [valorContratista, setValorContratista] = useState<number | undefined>(undefined)
   const [pct, setPct] = useState(String(ANTICIPO_PCT_DEFAULT))
+  // 02-dic — desglose de factura: modalidad OBLIGATORIA sin default. En
+  // sin_iva el valor único es `valorContratista` (con su palanca de margen);
+  // en IVA/AIU los componentes se digitan y el margen queda en solo lectura.
+  const [modFactura, setModFactura] = useState<ModalidadFactura | undefined>(undefined)
+  const [compsFactura, setCompsFactura] = useState<ComponentesFactura>({})
   const [aplicando, setAplicando] = useState(false)
   // anticipo girado
   const [antFecha, setAntFecha] = useState('')
@@ -66,6 +79,8 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
   const [corrValor, setCorrValor] = useState<number | undefined>(undefined)
   const [corrPct, setCorrPct] = useState('')
   const [corrMotivo, setCorrMotivo] = useState('')
+  const [corrModFactura, setCorrModFactura] = useState<ModalidadFactura | undefined>(undefined)
+  const [corrCompsFactura, setCorrCompsFactura] = useState<ComponentesFactura>({})
   // versión aprobada (desglose del valor de venta + alcance con valores)
   const [version, setVersion] = useState<VersionCotizacion | null>(null)
   const [verAlcance, setVerAlcance] = useState(false)
@@ -78,9 +93,6 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
   const margenNum = Number(margen.replace(',', '.'))
   const margenValido = margen.trim() !== '' && Number.isFinite(margenNum) && margenNum >= 0 && margenNum < 100
   const puedeDefinir = puedeGestionar && proyecto.estado === 'permisos_en_tramite' && !pre
-  const preview = valorContratista !== undefined && pctValido
-    ? { valor_venta: valorVenta, valor_contratista: valorContratista, anticipo_pct: pctNum }
-    : null
   const bloqueActivo = puedeDefinir || !!pre
 
   // La versión aprobada alimenta el desglose del esquema y el alcance interno.
@@ -93,17 +105,36 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
       .catch(() => {})
   }, [bloqueActivo, version, proyecto.cotizacion_id, proyecto.cotizacion_version])
 
-  // margen → contratista (palanca APU)
+  // 01-dic: la BASE de utilidad y margen es la venta ANTES de IVA (el IVA es
+  // de la DIAN, no utilidad) — congelada en pre/snapshot desde esta fecha;
+  // en históricos se DERIVA de la versión aprobada (inmutable, cargada
+  // arriba); preventivos: la matriz ya es sin IVA. El último recurso (sin
+  // campo NI versión legible) cae al valor_venta histórico, documentado.
+  const ventaBase = pre?.valor_venta_antes_iva
+    ?? proyecto.snapshot.valor_venta_antes_iva
+    ?? (version ? ventaAntesIvaDe(version) ?? undefined : undefined)
+    ?? (proyecto.origen === 'preventivo' ? proyecto.snapshot.valor_venta : undefined)
+    ?? valorVenta
+  const componentesDefinir: ComponentesFactura = modFactura === 'sin_iva' ? { valor_base: valorContratista } : compsFactura
+  const facturaDefinir = construirFactura(modFactura, componentesDefinir)
+  const preview = facturaDefinir && pctValido
+    ? {
+        valor_venta: valorVenta, valor_venta_antes_iva: ventaBase, valor_contratista: facturaDefinir.valor_contratista,
+        anticipo_pct: pctNum, modalidad_factura: facturaDefinir.modalidad_factura, desglose_factura: facturaDefinir.desglose_factura,
+      }
+    : null
+
+  // margen → contratista (palanca APU, sobre la venta ANTES de IVA)
   const cambiarMargen = (texto: string) => {
     setMargen(texto)
     const m = Number(texto.replace(',', '.'))
     if (texto.trim() !== '' && Number.isFinite(m) && m >= 0 && m < 100)
-      setValorContratista(contratistaDesdeMargen(valorVenta, m))
+      setValorContratista(contratistaDesdeMargen(ventaBase, m))
   }
   // contratista → margen (bidireccional, como el goal-seek del APU)
   const cambiarContratista = (v: number) => {
     setValorContratista(v)
-    setMargen(fmtNum(margenPctDe({ valor_venta: valorVenta, valor_contratista: v })))
+    setMargen(fmtNum(margenPctDe({ valor_venta: valorVenta, valor_venta_antes_iva: ventaBase, valor_contratista: v })))
   }
 
   // Alcance aprobado agrupado (misma fuente que el PDF), CON valores — interno.
@@ -140,12 +171,13 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
     } catch { toast('No se pudieron guardar las observaciones', 'error') }
   }
 
-  const entrada = (de: string, a: string, motivo: string) => ({
-    de, a, por: user?.uid ?? '', ...(user?.nombre ? { por_nombre: user.nombre } : {}), fecha: Timestamp.now(), motivo,
+  const entrada = (de: string, a: string, motivo: string, extra: Record<string, unknown> = {}) => ({
+    de, a, por: user?.uid ?? '', ...(user?.nombre ? { por_nombre: user.nombre } : {}), fecha: Timestamp.now(), motivo, ...extra,
   })
 
   const definir = async () => {
-    if (!preview || valorContratista === undefined) return
+    if (!preview || !facturaDefinir) return
+    const avisoDef = avisoIvaDe(facturaDefinir.modalidad_factura, facturaDefinir.desglose_factura)
     setAplicando(true)
     try {
       const ahora = Timestamp.now()
@@ -153,8 +185,11 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
       await updateDoc(doc(db, 'proyectos', proyecto.id), {
         preliquidacion: {
           valor_venta: valorVenta,
-          valor_contratista: valorContratista,
+          valor_venta_antes_iva: ventaBase,   // base de margen congelada (01-dic)
+          valor_contratista: facturaDefinir.valor_contratista,   // = base antes de IVA del desglose
           anticipo_pct: pctNum,
+          modalidad_factura: facturaDefinir.modalidad_factura,
+          desglose_factura: facturaDefinir.desglose_factura,
           modalidad_contratista: modalidad,
           // Al alternar de vuelta a todo_costo, valor_materiales NO se persiste
           ...(modalidad === 'solo_mano_obra' ? { valor_materiales: valorMateriales } : {}),
@@ -165,9 +200,12 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
         estado: 'preliquidacion_definida',
         fecha_actualizacion: ahora,
         historial: arrayUnion(entrada('permisos_en_tramite', 'preliquidacion_definida',
-          `Preliquidación definida — contratista ${fmtMoney(valorContratista)}, anticipo ${fmtNum(pctNum)}%` +
+          `Preliquidación definida — contratista ${fmtMoney(facturaDefinir.valor_contratista)} antes de IVA, anticipo ${fmtNum(pctNum)}% sobre el total con IVA` +
+          ` · factura ${textoFactura(trazaFacturaDe(facturaDefinir))}` +
+          (avisoDef ? ` · ⚠ IVA ${avisoDef.iva} ≠ 19 % de su base gravable ${avisoDef.base_gravable} (esperado ${Math.round(avisoDef.esperado)}) — registrado sabiéndolo` : '') +
           ` · modalidad: ${MODALIDAD_CONTRATISTA_LABEL[modalidad]}` +
-          (modalidad === 'solo_mano_obra' ? ` · materiales NEG ${fmtMoney(valorMateriales!)}` : ''))),
+          (modalidad === 'solo_mano_obra' ? ` · materiales NEG ${fmtMoney(valorMateriales!)}` : ''),
+          { desglose_despues: trazaFacturaDe(facturaDefinir) })),
       })
       toast('Preliquidación definida — pendiente de aprobación de Gerencia Administrativa')
       await reload()
@@ -193,8 +231,8 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
     const conGiro = !!pre.anticipo
     const destino = conGiro ? 'anticipo_girado' : 'preliquidacion_aprobada'
     const resumen = conGiro
-      ? `Contratista ${fmtMoney(pre.valor_contratista)} · anticipo YA girado ${fmtMoney(pre.anticipo!.valor)} · saldo ${fmtMoney(saldoRealDe(pre))}.`
-      : `Contratista ${fmtMoney(pre.valor_contratista)} · anticipo ${fmtNum(pre.anticipo_pct)}% (${fmtMoney(anticipoValorDe(pre))}).`
+      ? `Contratista ${fmtMoney(pre.valor_contratista)} antes de IVA (total con IVA ${fmtMoneyO(totalConIvaDe(pre))}) · anticipo YA girado ${fmtMoney(pre.anticipo!.valor)} · saldo ${fmtMoneyO(saldoRealDe(pre))}.`
+      : `Contratista ${fmtMoney(pre.valor_contratista)} antes de IVA (total con IVA ${fmtMoneyO(totalConIvaDe(pre))}) · anticipo ${fmtNum(pre.anticipo_pct)}% (${fmtMoneyO(anticipoValorDe(pre))}).`
     if (!window.confirm(`¿Aprobar la preliquidación? ${resumen}` +
       (salvedadTexto ? `\n\nAPROBACIÓN DE RESPALDO — salvedad: ${salvedadTexto}` : ''))) return
     setAplicando(true)
@@ -215,7 +253,7 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
         fecha_actualizacion: ahora,
         historial: arrayUnion(entrada(proyecto.estado, destino,
           (conGiro
-            ? `Preliquidación re-aprobada por ${quien} — el anticipo girado (${fmtMoney(pre.anticipo!.valor)}) se mantiene; saldo ${fmtMoney(saldoRealDe(pre))}`
+            ? `Preliquidación re-aprobada por ${quien} — el anticipo girado (${fmtMoney(pre.anticipo!.valor)}) se mantiene; saldo ${fmtMoneyO(saldoRealDe(pre))}`
             : `Preliquidación aprobada por ${quien}`) +
           ` · modalidad: ${MODALIDAD_CONTRATISTA_LABEL[modalidadDe(pre)]}` +
           (pre.valor_materiales !== undefined ? ` · materiales NEG ${fmtMoney(pre.valor_materiales)}` : ''))),
@@ -238,36 +276,49 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
   const abrirCorreccion = () => {
     if (!pre) return
     setCorrValor(pre.valor_contratista)
-    setCorrMargen(fmtNum(margenPctDe(pre)))
+    // Registro que DECLARA modalidad la precarga; un histórico abre SIN ella
+    // (elección explícita — el antes/después queda en la traza).
+    setCorrModFactura(pre.modalidad_factura)
+    setCorrCompsFactura(pre.modalidad_factura ? facturaDe(pre).componentes : {})
+    setCorrMargen(fmtNum(margenPctDe({ ...pre, valor_venta_antes_iva: ventaBase })))
     setCorrPct(String(pre.anticipo_pct))
     setCorrMotivo('')
     setCorrForm(true)
   }
   const corrPctNum = Number(corrPct.replace(',', '.'))
   const corrPctValido = Number.isFinite(corrPctNum) && corrPctNum >= 0 && corrPctNum <= 100
-  const corrCambios = pre && corrValor !== undefined && corrPctValido
-    ? cambiosPreliquidacion(pre, { valor_contratista: corrValor, anticipo_pct: corrPctNum })
+  const corrComponentes: ComponentesFactura = corrModFactura === 'sin_iva' ? { valor_base: corrValor } : corrCompsFactura
+  const corrFactura = construirFactura(corrModFactura, corrComponentes)
+  const corrCambiaFactura = !!pre && !!corrFactura && cambioFactura(pre, corrFactura)
+  const corrCambios = pre && corrFactura && corrPctValido
+    ? cambiosPreliquidacion(pre, { valor_contratista: corrFactura.valor_contratista, anticipo_pct: corrPctNum })
     : []
   const cambiarCorrMargen = (texto: string) => {
     setCorrMargen(texto)
     const m = Number(texto.replace(',', '.'))
     if (texto.trim() !== '' && Number.isFinite(m) && m >= 0 && m < 100)
-      setCorrValor(contratistaDesdeMargen(valorVenta, m))
+      setCorrValor(contratistaDesdeMargen(ventaBase, m))
   }
   const cambiarCorrValor = (v: number) => {
     setCorrValor(v)
-    setCorrMargen(fmtNum(margenPctDe({ valor_venta: valorVenta, valor_contratista: v })))
+    setCorrMargen(fmtNum(margenPctDe({ valor_venta: valorVenta, valor_venta_antes_iva: ventaBase, valor_contratista: v })))
   }
 
   const ETIQUETA_CAMPO: Record<string, string> = {
     valor_contratista: 'valor contratista', anticipo_pct: '% de anticipo',
   }
   const corregir = async () => {
-    if (!pre || corrValor === undefined || !corrPctValido || !corrMotivo.trim() || corrCambios.length === 0) return
+    if (!pre || !corrFactura || !corrPctValido || !corrMotivo.trim() || (corrCambios.length === 0 && !corrCambiaFactura)) return
+    const trazaAntes = trazaFacturaDe(pre)
+    const trazaDespues = trazaFacturaDe(corrFactura)
+    const avisoCorr = avisoIvaDe(corrFactura.modalidad_factura, corrFactura.desglose_factura)
     const revierte = correccionRevierteAprobacion(proyecto.estado)   // aprobada/girado → vuelve a definida (Bloque 4)
     const ajuste = correccionEsAjusteEnEjecucion(proyecto.estado)    // en ejecución+ → SOLO traza + flag, sin frenar nada
-    const detalle = corrCambios.map(c =>
-      `${ETIQUETA_CAMPO[c.campo]}: ${c.campo === 'anticipo_pct' ? `${fmtNum(c.antes)}% → ${fmtNum(c.despues)}%` : `${fmtMoney(c.antes)} → ${fmtMoney(c.despues)}`}`).join(' · ')
+    const detalle = [
+      ...corrCambios.map(c =>
+        `${ETIQUETA_CAMPO[c.campo]}: ${c.campo === 'anticipo_pct' ? `${fmtNum(c.antes)}% → ${fmtNum(c.despues)}%` : `${fmtMoney(c.antes)} → ${fmtMoney(c.despues)}`}`),
+      ...(corrCambiaFactura ? [`factura: ${textoFactura(trazaAntes)} → ${textoFactura(trazaDespues)}`] : []),
+    ].join(' · ')
     if (revierte && !window.confirm(
       `La preliquidación ya fue aprobada: corregirla la devuelve a "Definida" y EXIGE re-aprobación de Gerencia Administrativa.\n\n${detalle}\n\n¿Continuar?`)) return
     setAplicando(true)
@@ -278,9 +329,9 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
       // siendo válida para el anticipo — la reconciliación es de la liquidación.
       const { aprobada_por: _ap, fecha_aprobacion: _fa, ...base } = pre
       const nueva = revierte
-        ? { ...base, valor_contratista: corrValor, anticipo_pct: corrPctNum }
+        ? { ...base, ...corrFactura, anticipo_pct: corrPctNum }
         : {
-            ...pre, valor_contratista: corrValor, anticipo_pct: corrPctNum,
+            ...pre, ...corrFactura, anticipo_pct: corrPctNum,
             ...(ajuste ? { ajuste_pendiente_liquidacion: true } : {}),
           }
       await updateDoc(doc(db, 'proyectos', proyecto.id), {
@@ -292,10 +343,12 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
         fecha_actualizacion: ahora,
         historial: arrayUnion(entrada(proyecto.estado, revierte ? 'preliquidacion_definida' : proyecto.estado,
           `Corrección de preliquidación — ${detalle} — Motivo: ${corrMotivo.trim()}` +
+          (avisoCorr ? ` · ⚠ IVA ${avisoCorr.iva} ≠ 19 % de su base gravable ${avisoCorr.base_gravable} (esperado ${Math.round(avisoCorr.esperado)}) — registrado sabiéndolo` : '') +
           (revierte ? ' · REVIERTE la aprobación: requiere re-aprobación de Gerencia Administrativa' : '') +
           (ajuste ? ` · AJUSTE en ejecución (el proyecto continúa en «${ESTADO_PRY_LABEL[proyecto.estado]}») — pendiente de reconocer en la LIQUIDACIÓN por Gerencia Administrativa` : '') +
           (pre.anticipo ? ` · anticipo ya girado ${fmtMoney(pre.anticipo.valor)} se mantiene (saldo recalculado contra el giro)` : '') +
-          (proyecto.alcance_desactualizado ? ` · resuelve la señal de alcance desactualizado (cambio v${proyecto.alcance_desactualizado.version})` : ''))),
+          (proyecto.alcance_desactualizado ? ` · resuelve la señal de alcance desactualizado (cambio v${proyecto.alcance_desactualizado.version})` : ''),
+          { desglose_antes: trazaAntes, desglose_despues: trazaDespues })),
       })
       toast(revierte
         ? 'Corregida — vuelve a "Definida", pendiente de re-aprobación'
@@ -380,9 +433,17 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
   /** Documento del contratista: alcance sin valores + total pactado + anticipo. */
   const generarDocContratista = async () => {
     if (!pre) return
+    // 02-dic: números de los DERIVADOS (total con IVA = lo reconocido;
+    // sin_iva/históricos idéntico a antes). Layout del PDF sin cambios.
+    const reconocidoPdf = totalConIvaDe(pre)
+    const anticipoPdf = pre.anticipo?.valor ?? anticipoValorDe(pre)
+    if (reconocidoPdf === null || anticipoPdf === null) {
+      toast('El desglose de factura de esta preliquidación está incompleto — corrígelo antes de generar el documento', 'error')
+      return
+    }
     setAplicando(true)
     try {
-      const { cargarAssetsPdf, generarPdfPreliquidacion } = await import('../../../utils/sigp/preliquidacionPdf')
+      const { cargarAssetsPdf, generarPdfPreliquidacion } = await importarModulo(() => import('../../../utils/sigp/preliquidacionPdf'))
       const observaciones = obsLimpias(obs)
       const buckets = new Map<string, { nombre: string; items: { codigo?: string; descripcion: string; cantidad: number; unidad: string; observacion?: string }[] }>()
 
@@ -425,11 +486,11 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
         asunto: proyecto.snapshot.asunto,
         fecha: new Date(),
         grupos: [...buckets.values()].filter(g => g.items.length > 0),
-        valorContratista: pre.valor_contratista,
+        valorContratista: reconocidoPdf,
         modalidad: modalidadDe(pre),
         anticipoPct: pre.anticipo_pct,
-        anticipoValor: pre.anticipo?.valor ?? anticipoValorDe(pre),
-        saldoValor: saldoRealDe(pre),
+        anticipoValor: anticipoPdf,
+        saldoValor: reconocidoPdf - anticipoPdf,
       }, await cargarAssetsPdf())
       const url = URL.createObjectURL(new Blob([pdf as BlobPart], { type: 'application/pdf' }))
       const a = document.createElement('a')
@@ -438,6 +499,7 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
       a.click()
       setTimeout(() => URL.revokeObjectURL(url), 30_000)
     } catch (e) {
+      if (e instanceof ErrorVersionNueva) return   // el aviso accionable ya salió
       console.error('Error generando la preliquidación del contratista:', e)
       toast('No se pudo generar el documento', 'error')
     } finally { setAplicando(false) }
@@ -535,28 +597,35 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
               </label>
             ))}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <label className="text-xs text-gray-500">
-              Margen % sobre el contratista (convención APU — no es la utilidad real)
-              <input value={margen} onChange={e => cambiarMargen(e.target.value)} placeholder="Ej: 30"
-                className={`mt-1 w-full text-sm px-3 py-1.5 border rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300 ${margen.trim() === '' || margenValido ? 'border-gray-300' : 'border-red-400'}`} />
-            </label>
-            <label className="text-xs text-gray-500">
-              Valor contratista — mano de obra (derivado · editable)
-              <InputExpresion valor={valorContratista} onValor={cambiarContratista}
-                placeholder="Se deriva del margen"
-                className="mt-1 w-full text-sm px-3 py-1.5 border border-gray-300 rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
-            </label>
-            <label className="text-xs text-gray-500">
-              Anticipo %
-              <input value={pct} onChange={e => setPct(e.target.value)}
-                className={`mt-1 w-full text-sm px-3 py-1.5 border rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300 ${pctValido ? 'border-gray-300' : 'border-red-400'}`} />
-            </label>
-          </div>
+          <EditorDesgloseFactura nombre="definir-modalidad-factura-padre"
+            contratistaDocumento={proyecto.asignacion?.contratista_documento}
+            modalidad={modFactura} onModalidad={setModFactura}
+            componentes={compsFactura} onComponentes={setCompsFactura}
+            anticipoPct={pctValido ? pctNum : undefined}
+            campoSinIva={
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label className="text-xs text-gray-500">
+                  Margen % sobre el contratista (convención APU — no es la utilidad real)
+                  <input value={margen} onChange={e => cambiarMargen(e.target.value)} placeholder="Ej: 30"
+                    className={`mt-1 w-full text-sm px-3 py-1.5 border rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300 ${margen.trim() === '' || margenValido ? 'border-gray-300' : 'border-red-400'}`} />
+                </label>
+                <label className="text-xs text-gray-500">
+                  Valor contratista sin IVA — mano de obra (derivado · editable)
+                  <InputExpresion valor={valorContratista} onValor={cambiarContratista} enPesos
+                    placeholder="Se deriva del margen"
+                    className="mt-1 w-full text-sm px-3 py-1.5 border border-gray-300 rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
+                </label>
+              </div>
+            } />
+          <label className="block text-xs text-gray-500 sm:w-1/3">
+            Anticipo % (sobre el total con IVA)
+            <input value={pct} onChange={e => setPct(e.target.value)}
+              className={`mt-1 w-full text-sm px-3 py-1.5 border rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300 ${pctValido ? 'border-gray-300' : 'border-red-400'}`} />
+          </label>
           {modalidad === 'solo_mano_obra' && (
             <label className="block text-xs text-gray-500 sm:w-1/3">
               Presupuesto de materiales (los compra NEG) <span className="text-red-500">*</span>
-              <InputExpresion valor={valorMateriales} onValor={setValorMateriales}
+              <InputExpresion valor={valorMateriales} onValor={setValorMateriales} enPesos
                 onVacio={() => setValorMateriales(undefined)} placeholder="Requerido en esta modalidad"
                 className="mt-1 w-full text-sm px-3 py-1.5 border border-gray-300 rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
               {!materialesOk && <span className="block mt-1 text-red-600">El presupuesto de materiales es obligatorio en "solo mano de obra".</span>}
@@ -564,7 +633,8 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
           )}
           {preview && (
             <div className="bg-gray-50 rounded-lg p-3 space-y-1">
-              {filaDeriv('Valor contratista (NEG paga)', fmtMoney(preview.valor_contratista), true)}
+              {filaDeriv('Valor contratista antes de IVA (costo NEG)', fmtMoney(preview.valor_contratista), true)}
+              {filaDeriv('Total con IVA (lo reconocido al contratista)', fmtMoneyO(totalConIvaDe(preview)))}
               {modalidad === 'solo_mano_obra' && valorMateriales !== undefined &&
                 filaDeriv('Presupuesto materiales (NEG)', fmtMoney(valorMateriales))}
               {(() => {
@@ -574,8 +644,8 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
                 const base = { ...preview, modalidad_contratista: modalidad, valor_materiales: valorMateriales }
                 return filaDeriv('Utilidad esperada', `${fmtMoney(utilidadEsperadaDe(base))} (${fmtNum(margenEsperadoPctDe(base))}%)`)
               })()}
-              {filaDeriv(`Anticipo (${fmtNum(pctNum)}%)`, fmtMoney(anticipoValorDe(preview)))}
-              {filaDeriv('Saldo contra entrega', fmtMoney(saldoValorDe(preview)))}
+              {filaDeriv(`Anticipo (${fmtNum(pctNum)}% del total con IVA)`, fmtMoneyO(anticipoValorDe(preview)))}
+              {filaDeriv('Saldo contra entrega', fmtMoneyO(saldoValorDe(preview)))}
               {utilidadEsperadaDe({ ...preview, modalidad_contratista: modalidad, valor_materiales: valorMateriales }) < 0 && (
                 <p className="text-xs text-red-600 font-medium">⚠ El costo presupuestado (contratista + materiales) supera el valor de venta — utilidad negativa.</p>
               )}
@@ -679,20 +749,22 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
         <div className="space-y-1.5">
           {filaDeriv('Valor de venta', fmtMoney(pre.valor_venta))}
           {filaDeriv('Modalidad', MODALIDAD_CONTRATISTA_LABEL[modalidadDe(pre)])}
-          {filaDeriv('Valor contratista — mano de obra', fmtMoney(pre.valor_contratista), true)}
+          {filaDeriv('Factura del contratista', MODALIDAD_FACTURA_LABEL[facturaDe(pre).modalidad] + (facturaDe(pre).interpretada ? ' — registro sin modalidad' : ''))}
+          {filaDeriv('Valor contratista antes de IVA — mano de obra', fmtMoney(pre.valor_contratista), true)}
+          {filaDeriv('Total con IVA (lo reconocido)', fmtMoneyO(totalConIvaDe(pre)))}
           {pre.valor_materiales !== undefined && filaDeriv('Presupuesto materiales (NEG)', fmtMoney(pre.valor_materiales))}
           {proyecto.alcance_desactualizado
             ? filaDeriv('Utilidad esperada', 'pendiente de revisar tras cambio de alcance')
-            : filaDeriv('Utilidad esperada', `${fmtMoney(utilidadEsperadaDe(pre))} (${fmtNum(margenEsperadoPctDe(pre))}%)`)}
+            : filaDeriv('Utilidad esperada', `${fmtMoney(utilidadEsperadaDe({ ...pre, valor_venta_antes_iva: ventaBase }))} (${fmtNum(margenEsperadoPctDe({ ...pre, valor_venta_antes_iva: ventaBase }))}%)`)}
           {pre.anticipo
             ? filaDeriv('Anticipo (girado)', fmtMoney(pre.anticipo.valor))
-            : filaDeriv(`Anticipo (${fmtNum(pre.anticipo_pct)}%)`, fmtMoney(anticipoValorDe(pre)))}
+            : filaDeriv(`Anticipo (${fmtNum(pre.anticipo_pct)}% del total con IVA)`, fmtMoneyO(anticipoValorDe(pre)))}
           {filaDeriv(pre.anticipo ? 'Saldo contra entrega (contra el giro real)' : 'Saldo contra entrega',
-            fmtMoney(saldoRealDe(pre)))}
-          {pre.anticipo && saldoRealDe(pre) < 0 && (
+            fmtMoneyO(saldoRealDe(pre)))}
+          {pre.anticipo && (saldoRealDe(pre) ?? 0) < 0 && (
             <p className="text-xs text-red-800 bg-red-50 border border-red-200 rounded px-2 py-1.5">
               🚨 <strong>Sobre-giro:</strong> el anticipo girado ({fmtMoney(pre.anticipo.valor)}) supera el
-              valor del contratista — pagado de más por <strong>{fmtMoney(-saldoRealDe(pre))}</strong>.
+              valor del contratista — pagado de más por <strong>{fmtMoney(-(saldoRealDe(pre) ?? 0))}</strong>.
               Gestionar la devolución o compensación con Gerencia Administrativa.
             </p>
           )}
@@ -762,7 +834,7 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
           <span className="text-[11px] text-gray-400">Pendiente de aprobación por Gerencia Administrativa.</span>
         )}
         {pre?.aprobada_por && !pre.anticipo && puedeAprobar && proyecto.estado === 'preliquidacion_aprobada' && !antForm && (
-          <button onClick={() => { setAntForm(true); setAntValor(anticipoValorDe(pre)) }}
+          <button onClick={() => { setAntForm(true); setAntValor(anticipoValorDe(pre) ?? undefined) }}
             className="text-sm px-3 py-1.5 rounded-lg font-medium border border-brand-300 text-brand-700 hover:bg-brand-50">
             💸 Registrar anticipo girado
           </button>
@@ -812,40 +884,50 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
             {correccionEsAjusteEnEjecucion(proyecto.estado) &&
               <span className="font-normal"> — ajuste en ejecución: no frena el proyecto; se reconoce en la LIQUIDACIÓN por Gerencia Administrativa</span>}
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <label className="text-xs text-gray-500">
-              Margen (%)
-              <input value={corrMargen} onChange={e => cambiarCorrMargen(e.target.value)}
-                className="mt-1 w-full text-sm px-3 py-1.5 border border-gray-300 rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
-            </label>
-            <label className="text-xs text-gray-500">
-              Valor contratista
-              <InputExpresion valor={corrValor} onValor={cambiarCorrValor}
-                className="mt-1 w-full text-sm px-3 py-1.5 border border-gray-300 rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
-            </label>
-            <label className="text-xs text-gray-500">
-              Anticipo (%)
-              <input value={corrPct} onChange={e => setCorrPct(e.target.value)}
-                className={`mt-1 w-full text-sm px-3 py-1.5 border rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300 ${corrPctValido ? 'border-gray-300' : 'border-red-400'}`} />
-            </label>
-          </div>
-          {corrCambios.length > 0 && (
+          <EditorDesgloseFactura nombre="corregir-modalidad-factura-padre"
+            contratistaDocumento={proyecto.asignacion?.contratista_documento}
+            modalidad={corrModFactura} onModalidad={setCorrModFactura}
+            componentes={corrCompsFactura} onComponentes={setCorrCompsFactura}
+            anticipoPct={corrPctValido ? corrPctNum : undefined}
+            campoSinIva={
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label className="text-xs text-gray-500">
+                  Margen (%)
+                  <input value={corrMargen} onChange={e => cambiarCorrMargen(e.target.value)}
+                    className="mt-1 w-full text-sm px-3 py-1.5 border border-gray-300 rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
+                </label>
+                <label className="text-xs text-gray-500">
+                  Valor contratista (sin IVA)
+                  <InputExpresion valor={corrValor} onValor={cambiarCorrValor} enPesos
+                    className="mt-1 w-full text-sm px-3 py-1.5 border border-gray-300 rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
+                </label>
+              </div>
+            } />
+          <label className="block text-xs text-gray-500 sm:w-1/3">
+            Anticipo (%) sobre el total con IVA
+            <input value={corrPct} onChange={e => setCorrPct(e.target.value)}
+              className={`mt-1 w-full text-sm px-3 py-1.5 border rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300 ${corrPctValido ? 'border-gray-300' : 'border-red-400'}`} />
+          </label>
+          {(corrCambios.length > 0 || corrCambiaFactura) && (
             <p className="text-xs text-gray-600">
-              {corrCambios.map(c =>
-                `${c.campo === 'anticipo_pct' ? '% de anticipo' : 'Valor contratista'}: ${c.campo === 'anticipo_pct' ? `${fmtNum(c.antes)}% → ${fmtNum(c.despues)}%` : `${fmtMoney(c.antes)} → ${fmtMoney(c.despues)}`}`).join(' · ')}
+              {[
+                ...corrCambios.map(c =>
+                  `${c.campo === 'anticipo_pct' ? '% de anticipo' : 'Valor contratista'}: ${c.campo === 'anticipo_pct' ? `${fmtNum(c.antes)}% → ${fmtNum(c.despues)}%` : `${fmtMoney(c.antes)} → ${fmtMoney(c.despues)}`}`),
+                ...(corrCambiaFactura && corrFactura ? [`Factura: ${textoFactura(trazaFacturaDe(pre))} → ${textoFactura(trazaFacturaDe(corrFactura))}`] : []),
+              ].join(' · ')}
             </p>
           )}
-          {pre.anticipo && corrValor !== undefined && corrValor !== pre.valor_contratista && (
-            corrValor - pre.anticipo.valor >= 0 ? (
+          {pre.anticipo && corrFactura && corrFactura.desglose_factura.total_con_iva !== totalConIvaDe(pre) && (
+            corrFactura.desglose_factura.total_con_iva - pre.anticipo.valor >= 0 ? (
               <p className="text-xs text-amber-800 bg-amber-100 rounded px-2 py-1.5">
                 ⚠ Ya se giró un anticipo de <strong>{fmtMoney(pre.anticipo.valor)}</strong> — el giro no se toca.
-                Con el nuevo valor, el saldo contra entrega queda en <strong>{fmtMoney(corrValor - pre.anticipo.valor)}</strong>.
+                Con el nuevo valor, el saldo contra entrega queda en <strong>{fmtMoney(corrFactura.desglose_factura.total_con_iva - pre.anticipo.valor)}</strong>.
               </p>
             ) : (
               <p className="text-xs text-red-800 bg-red-100 rounded px-2 py-1.5">
                 🚨 <strong>SOBRE-GIRO:</strong> el nuevo valor queda POR DEBAJO del anticipo ya girado
                 ({fmtMoney(pre.anticipo.valor)}) — el contratista quedaría pagado de más por{' '}
-                <strong>{fmtMoney(pre.anticipo.valor - corrValor)}</strong> (saldo {fmtMoney(corrValor - pre.anticipo.valor)}).
+                <strong>{fmtMoney(pre.anticipo.valor - corrFactura.desglose_factura.total_con_iva)}</strong> (saldo {fmtMoney(corrFactura.desglose_factura.total_con_iva - pre.anticipo.valor)}).
               </p>
             )
           )}
@@ -857,7 +939,7 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
           </label>
           <div className="flex gap-2">
             <button onClick={corregir}
-              disabled={aplicando || corrValor === undefined || !corrPctValido || !corrMotivo.trim() || corrCambios.length === 0}
+              disabled={aplicando || !corrFactura || !corrPctValido || !corrMotivo.trim() || (corrCambios.length === 0 && !corrCambiaFactura)}
               className="text-sm px-3 py-1.5 rounded-lg font-medium bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-50">
               {aplicando ? 'Guardando…' : 'Guardar corrección'}
             </button>
@@ -881,7 +963,7 @@ export default function PreliquidacionProyecto({ proyecto, puedeGestionar, puede
             </label>
             <label className="text-xs text-gray-500">
               Valor girado
-              <InputExpresion valor={antValor} onValor={setAntValor}
+              <InputExpresion valor={antValor} onValor={setAntValor} enPesos
                 className="mt-1 w-full text-sm px-3 py-1.5 border border-gray-300 rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
             </label>
           </div>

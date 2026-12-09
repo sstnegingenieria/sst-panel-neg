@@ -13,6 +13,8 @@ import { subtotalesPorGrupo, modoAgrupacionDe, actividadesDe, GRUPO_OTROS_ID } f
 import type { Cotizacion, VersionCotizacion, EsquemaTributario } from './cotizacion'
 import { esCoordenadaValida } from '../../utils/geo'
 import type { CoordenadasSitio } from '../../utils/geo'
+import { totalConIvaDe } from './desgloseFactura'
+import type { ModalidadFactura, DesgloseFactura } from './desgloseFactura'
 
 // ── Estados (enum completo del ciclo de vida; ver capítulo 6 del CLAUDE.md) ──
 
@@ -292,8 +294,20 @@ export interface PreliquidacionProyecto {
   valor_venta: number
   /** Total que NEG paga al contratista (acepta expresiones al teclear). */
   valor_contratista: number
-  /** % de anticipo configurable por proyecto (default 50). */
+  /** Venta ANTES de IVA, congelada al definir junto a valor_venta (01-dic).
+   *  Ausente en preliquidaciones históricas — NO se reescriben: los
+   *  consumidores derivan la base de la versión de cotización. */
+  valor_venta_antes_iva?: number
+  /** % de anticipo configurable por proyecto (default 50). Desde el 02-dic
+   *  se aplica sobre el TOTAL CON IVA del desglose de factura (en sin_iva —
+   *  y en todo histórico — es el mismo valor_contratista de siempre). */
   anticipo_pct: number
+  /** Desglose IVA/AIU (02-dic) — cómo FACTURA el contratista. Ausente en
+   *  históricos ⇒ 'sin_iva' (migración perezosa, ver desgloseFactura.ts). */
+  modalidad_factura?: ModalidadFactura
+  /** Copia congelada de los componentes + derivados (base_antes_iva ==
+   *  valor_contratista; total_con_iva = base + IVA). */
+  desglose_factura?: DesgloseFactura
   /** Modalidad de contratación (24-jul): se fija al DEFINIR y se CONGELA con
    *  la aprobación — la línea base del presupuesto no se mueve después (NO
    *  entra al path de corrección del Hotfix B). Ausente en históricos =
@@ -1060,8 +1074,33 @@ export const enBandejaFacturacion = (estado: EstadoProyecto): boolean => {
 export const ANTICIPO_PCT_DEFAULT = 50
 
 // Derivados (puros — precisión completa; el recorte a 2 decimales es solo de render)
-export const utilidadDe = (p: Pick<PreliquidacionProyecto, 'valor_venta' | 'valor_contratista'>) =>
-  p.valor_venta - p.valor_contratista
+/** Venta ANTES de IVA — la ÚNICA base válida de utilidad y margen (corrección
+ *  01-dic-2026: la venta del snapshot es el total CON IVA, y restarle un costo
+ *  sin IVA contaba la plata de la DIAN como utilidad de NEG — en el caso
+ *  oráculo PRY-2026-059, 35,1% en vez del 22,78% real).
+ *  - Versión de cotización → totales.total − totales.iva (sirve para
+ *    iva_pleno Y para AIU, donde el IVA va solo sobre la U — y respeta
+ *    descuentos, porque ambos componentes ya los traen).
+ *  - Snapshot → el valor_venta_antes_iva congelado, o null si es histórico
+ *    (el caller la deriva de la versión, inmutable; jamás se adivina). */
+export function ventaAntesIvaDe(
+  x: Pick<VersionCotizacion, 'totales'> | Pick<SnapshotProyecto, 'valor_venta' | 'valor_venta_antes_iva'> | undefined,
+): number | null {
+  if (!x) return null   // doc malformado sin snapshot — defensivo, como la bandeja
+  if ('totales' in x && x.totales) return x.totales.total - x.totales.iva
+  const s = x as Pick<SnapshotProyecto, 'valor_venta_antes_iva'>
+  return s.valor_venta_antes_iva ?? null
+}
+
+/** Base de margen de la preliquidación del PADRE: la venta antes de IVA
+ *  congelada, con fallback DOCUMENTADO al valor_venta histórico (con IVA)
+ *  cuando no hay ni campo ni versión a mano — los registros viejos no se
+ *  reescriben y sus pantallas derivan la base de la versión (inmutable). */
+const ventaBasePreliq = (p: Pick<PreliquidacionProyecto, 'valor_venta' | 'valor_venta_antes_iva'>) =>
+  p.valor_venta_antes_iva ?? p.valor_venta
+
+export const utilidadDe = (p: Pick<PreliquidacionProyecto, 'valor_venta' | 'valor_contratista' | 'valor_venta_antes_iva'>) =>
+  ventaBasePreliq(p) - p.valor_contratista
 
 /** Costo PRESUPUESTADO total según la modalidad (24-jul) — línea base del
  *  indicador ISO #3 y de la utilidad esperada: mano de obra + materiales NEG
@@ -1128,20 +1167,31 @@ export function costoPresupuestadoProyectoDe(
  *  NO alimenta la palanca margen↔valor: esa conserva utilidadDe/margenPctDe
  *  (margen sobre el contratista, convención APU). */
 export const utilidadEsperadaDe = (
-  p: Pick<PreliquidacionProyecto, 'valor_venta' | 'valor_contratista' | 'modalidad_contratista' | 'valor_materiales'>,
-): number => p.valor_venta - costoPresupuestadoDe(p)
+  p: Pick<PreliquidacionProyecto, 'valor_venta' | 'valor_contratista' | 'modalidad_contratista' | 'valor_materiales' | 'valor_venta_antes_iva'>,
+): number => ventaBasePreliq(p) - costoPresupuestadoDe(p)
 export const margenEsperadoPctDe = (
-  p: Pick<PreliquidacionProyecto, 'valor_venta' | 'valor_contratista' | 'modalidad_contratista' | 'valor_materiales'>,
-): number => (p.valor_venta > 0 ? (utilidadEsperadaDe(p) / p.valor_venta) * 100 : 0)
-export const margenPctDe = (p: Pick<PreliquidacionProyecto, 'valor_venta' | 'valor_contratista'>) =>
-  p.valor_venta > 0 ? (utilidadDe(p) / p.valor_venta) * 100 : 0
-export const anticipoValorDe = (p: Pick<PreliquidacionProyecto, 'valor_contratista' | 'anticipo_pct'>) =>
-  p.valor_contratista * (p.anticipo_pct / 100)
+  p: Pick<PreliquidacionProyecto, 'valor_venta' | 'valor_contratista' | 'modalidad_contratista' | 'valor_materiales' | 'valor_venta_antes_iva'>,
+): number => (ventaBasePreliq(p) > 0 ? (utilidadEsperadaDe(p) / ventaBasePreliq(p)) * 100 : 0)
+export const margenPctDe = (p: Pick<PreliquidacionProyecto, 'valor_venta' | 'valor_contratista' | 'valor_venta_antes_iva'>) =>
+  ventaBasePreliq(p) > 0 ? (utilidadDe(p) / ventaBasePreliq(p)) * 100 : 0
+/** Campos de una preliquidación (padre o asignación) que fijan lo que se le
+ *  RECONOCE al contratista. */
+export type PreReconocido = Pick<PreliquidacionProyecto, 'valor_contratista' | 'anticipo_pct' | 'modalidad_factura' | 'desglose_factura'>
+
+/** Anticipo pactado = % sobre el TOTAL CON IVA (02-dic). En sin_iva y en todo
+ *  histórico sin modalidad es valor_contratista × % — el número de siempre.
+ *  null si el desglose no se puede derivar (la UI muestra «—», nunca 0). */
+export const anticipoValorDe = (p: PreReconocido): number | null => {
+  const total = totalConIvaDe(p)
+  return total === null ? null : total * (p.anticipo_pct / 100)
+}
 /** Palanca de margen tipo APU (misma convención del cotizador: margen = %
- *  de utilidad sobre el precio, aquí con el valor de venta como total):
- *  contratista = venta × (1 − margen/100). Inversa de margenPctDe. */
-export const contratistaDesdeMargen = (valorVenta: number, margenPct: number) =>
-  valorVenta * (1 - margenPct / 100)
+ *  de utilidad sobre el precio): contratista = venta × (1 − margen/100).
+ *  Inversa de margenPctDe. 01-dic: el caller pasa la venta ANTES de IVA
+ *  (ventaAntesIvaDe) — con la venta con IVA el margen derivado quedaba
+ *  inflado con la plata de la DIAN. */
+export const contratistaDesdeMargen = (ventaAntesIva: number, margenPct: number) =>
+  ventaAntesIva * (1 - margenPct / 100)
 
 /** Clave ESTABLE de un ítem del alcance para las observaciones: instancia_id
  *  (F1.5.2+); fallback a código o al índice dentro del snapshot congelado
@@ -1149,8 +1199,12 @@ export const contratistaDesdeMargen = (valorVenta: number, margenPct: number) =>
  *  es estable. */
 export const claveItemAlcance = (it: { instancia_id?: string; codigo?: string }, idx: number) =>
   it.instancia_id ?? (it.codigo?.trim() ? `cod:${it.codigo.trim()}:${idx}` : `idx:${idx}`)
-export const saldoValorDe = (p: Pick<PreliquidacionProyecto, 'valor_contratista' | 'anticipo_pct'>) =>
-  p.valor_contratista - anticipoValorDe(p)
+/** Saldo pactado = total con IVA − anticipo pactado (null sin desglose). */
+export const saldoValorDe = (p: PreReconocido): number | null => {
+  const total = totalConIvaDe(p)
+  const ant = anticipoValorDe(p)
+  return total === null || ant === null ? null : total - ant
+}
 
 // ── Corrección de preliquidación (Bloque 4 — ISO 7.5, cambios controlados) ──
 
@@ -1209,8 +1263,12 @@ export const correccionEsAjusteEnEjecucion = (estado: EstadoProyecto): boolean =
  *  contra el valor GIRADO (hecho consumado) — una corrección del valor del
  *  contratista no descuadra el giro ya registrado. Sin giro, usa el %. */
 export const saldoRealDe = (
-  p: Pick<PreliquidacionProyecto, 'valor_contratista' | 'anticipo_pct' | 'anticipo'>,
-): number => p.valor_contratista - (p.anticipo?.valor ?? anticipoValorDe(p))
+  p: PreReconocido & Pick<PreliquidacionProyecto, 'anticipo'>,
+): number | null => {
+  const total = totalConIvaDe(p)
+  const ant = p.anticipo?.valor ?? anticipoValorDe(p)
+  return total === null || ant === null ? null : total - ant
+}
 
 // ── Ejecución / entrega / soporte del cliente / handoff (F2.1.d) ──
 //
@@ -1416,6 +1474,12 @@ export interface ItemAlcance {
 export interface SnapshotProyecto {
   cliente: string              // nombre del cliente o prospecto
   cliente_nit?: string
+  /** dic-2026 — rótulo de la identificación en los PDFs (corte, cronograma).
+   *  AUSENTE en proyectos previos ⇒ NIT (migración perezosa del cliente). */
+  cliente_tipo_identificacion?: 'nit' | 'cc'
+  /** dic-2026 — el cliente tenía la identificación EN TRÁMITE al nacer el
+   *  proyecto: los PDFs imprimen «<TIPO>: En trámite» (sin tipo: «IDENTIFICACIÓN»). true o AUSENTE. */
+  cliente_identificacion_pendiente?: true
   asunto: string
   contacto?: string
   /** Bloque 1 — identificación del sitio (congelada al nacer, como todo el
@@ -1427,6 +1491,14 @@ export interface SnapshotProyecto {
    *  `obras.coordenadas_sitio` en la obra-espejo (geo-control SST). */
   coordenadas_sitio?: CoordenadasSitio
   valor_venta: number          // total de la versión aprobada (con impuestos)
+  /** Venta ANTES de IVA (01-dic-2026) = totales.total − totales.iva de la
+   *  versión aprobada — la BASE de utilidad y margen (el IVA es plata de la
+   *  DIAN, no utilidad de NEG). CONGELADA al crear el snapshot desde esta
+   *  fecha; AUSENTE en snapshots históricos (cero escrituras sobre ellos):
+   *  los consumidores la derivan de la versión de cotización (inmutable)
+   *  vía ventaAntesIvaDe. En preventivos = valor_venta (la matriz ya es
+   *  sin IVA — el IVA se aplica aguas abajo en la facturación). */
+  valor_venta_antes_iva?: number
   esquema_tributario: EsquemaTributario
   alcance: AlcanceGrupo[]
   /** Bloque átomo-ítem (29-sep): los ÍTEMS congelados del alcance, con clave
@@ -1592,6 +1664,11 @@ export interface Proyecto {
    *  autor y fecha por registro — se captura cuando ocurre, no al armar el
    *  corte. Lo escriben los GESTORES; el corte lo emite gerencia. */
   avance_items?: import('./corteObra').AvanceItem[]
+  /** CORTE v2 (21-nov, DO-FT-MMC-24): interventor/supervisor del cliente —
+   *  capturado al emitir el PRIMER corte y recordado para los siguientes
+   *  (editable en cada emisión). Es el único dato del encabezado del formato
+   *  que no se deriva de ningún documento del sistema. */
+  interventor?: string
   /** CRONOGRAMA DE OBRA (08-nov, C2): el BORRADOR del plan mientras se
    *  arma — lo editan los gestores en la ficha. Al emitir (C3) el documento
    *  congelado va a la subcolección cronogramas con consecutivo CRN. */
@@ -1628,6 +1705,24 @@ export const ventaInicialDe = (
 
 // ── Constructor del snapshot (puro — testeable sin Firestore) ──
 
+/** Identificación del cliente que se congela en el snapshot (dic-2026). */
+export interface IdentClienteSnapshot {
+  tipo?: string | null
+  pendiente?: boolean | null
+}
+
+/** Campos opcionales del snapshot para el rótulo de identificación: el tipo
+ *  si el cliente lo declara (ausente ⇒ nada; los lectores asumen NIT) y la
+ *  marca pendiente SOLO en true — jamás `false`. */
+export function camposIdentClienteSnapshot(
+  i?: IdentClienteSnapshot,
+): Pick<SnapshotProyecto, 'cliente_tipo_identificacion' | 'cliente_identificacion_pendiente'> {
+  const out: Pick<SnapshotProyecto, 'cliente_tipo_identificacion' | 'cliente_identificacion_pendiente'> = {}
+  if (i?.tipo === 'nit' || i?.tipo === 'cc') out.cliente_tipo_identificacion = i.tipo
+  if (i?.pendiente === true) out.cliente_identificacion_pendiente = true
+  return out
+}
+
 /**
  * Construye el snapshot del proyecto a partir de la cotización y su versión
  * APROBADA. El alcance se resume por grupo con la MISMA fuente de agrupación
@@ -1639,6 +1734,7 @@ export function construirSnapshotProyecto(
   version: Pick<VersionCotizacion, 'items' | 'totales' | 'esquema' | 'modo_agrupacion' | 'actividades' | 'agrupador'>,
   clienteNombre?: string,
   clienteNit?: string,
+  clienteIdent?: IdentClienteSnapshot,
 ): SnapshotProyecto {
   const modo = modoAgrupacionDe(version)
   const actividades = actividadesDe(version)
@@ -1671,12 +1767,16 @@ export function construirSnapshotProyecto(
   return {
     cliente: clienteNombre ?? cotizacion.prospecto_nombre ?? '—',
     ...(clienteNit ? { cliente_nit: clienteNit } : {}),
+    ...camposIdentClienteSnapshot(clienteIdent),
     asunto: cotizacion.asunto ?? '',
     ...(cotizacion.contacto ? { contacto: cotizacion.contacto } : {}),
     ...(cotizacion.nombre_sitio?.trim() ? { nombre_sitio: cotizacion.nombre_sitio.trim() } : {}),
     ...(cotizacion.codigo_sitio_cliente?.trim() ? { codigo_sitio_cliente: cotizacion.codigo_sitio_cliente.trim() } : {}),
     ...(esCoordenadaValida(cotizacion.coordenadas_sitio) ? { coordenadas_sitio: cotizacion.coordenadas_sitio } : {}),
     valor_venta: version.totales.total,
+    // 01-dic: la base de utilidad/margen se CONGELA junto al total — el IVA
+    // no es utilidad. Históricos sin este campo: derivar de la versión.
+    valor_venta_antes_iva: version.totales.total - version.totales.iva,
     esquema_tributario: version.esquema,
     alcance: grupos
       .filter(g => (porGrupo.get(g.grupo_id) ?? 0) > 0)

@@ -41,6 +41,12 @@ let env: RulesTestEnvironment
 
 /** Storage del actor autenticado `uid`. */
 const storageDe = (uid: string) => env.authenticatedContext(uid).storage()
+/** Storage de un INTERNO: claims {perfil, rol} que deriva la CF `sincronizarClaims`. */
+const storageInterno = (uid: string, rol: string) =>
+  env.authenticatedContext(uid, { perfil: 'interno', rol }).storage()
+/** Storage de un residente de obra (tiene claims, pero su perfil NO es interno). */
+const storageResidente = (uid: string) =>
+  env.authenticatedContext(uid, { perfil: 'residente_obra', rol: 'residente_obra' }).storage()
 /** Storage anónimo. */
 const storageAnon = () => env.unauthenticatedContext().storage()
 
@@ -162,38 +168,88 @@ describe('regresión — bloques auth-only intactos', () => {
 // ─────────── regresión: bloques con tipoDoc + tamaño + contentType ───────────
 
 describe('regresión — proveedores/{proveedorId}/{tipoDoc}/{fileName}', () => {
-  it('write válido (rut, PDF, <10MB) → permitido; lectura de otro autenticado → permitida', async () => {
+  // EXPECTATIVA ACTUALIZADA: el RUT dejó de ser auth-only en el #287 (25-nov) y exige
+  // `perfil == 'interno'` para leer y escribir — trae cédula, dirección y teléfono de
+  // personas naturales. Los rechazos por tipoDoc/tamaño/contentType usan un actor
+  // INTERNO: con uno sin claims saldrían denegados por el perfil y no probarían nada.
+  const marcela = () => storageInterno('marcela', 'gerencia_administrativa')
+  const karen = () => storageInterno('karen', 'operacion_comercial')
+
+  it('write válido (rut, PDF, <10MB) de un interno → permitido; lectura de otro interno → permitida', async () => {
     const path = 'proveedores/900123456/rut/uuid-0001.pdf'
-    await assertSucceeds(
-      uploadString(ref(storageDe(UID_A), path), 'pdf', 'raw', META_PDF),
-    )
-    await assertSucceeds(getBytes(ref(storageDe(UID_B), path)))
+    await assertSucceeds(uploadString(ref(marcela(), path), 'pdf', 'raw', META_PDF))
+    await assertSucceeds(getBytes(ref(karen(), path)))
   }, TIMEOUT)
 
-  it('tipoDoc fuera de [rut, certificacion_bancaria] → denegado', async () => {
+  // ── Matriz de DENEGACIÓN a no-internos (cierre de la brecha de despliegue
+  // de storage.rules, dic-2026): las dos rutas sensibles de proveedores —
+  // RUT (esInterno()) y certificación bancaria (esGerenciaAdminPorClaim(),
+  // la más cerrada) — × los actores que NO son internos × lectura/escritura.
+  // La escritura usa un PDF VÁLIDO (<10MB, application/pdf): si se negara
+  // por tipo/tamaño no probaría el gate de identidad.
+  describe('denegación a no-internos en RUT y certificación bancaria', () => {
+    const actores: Array<[nombre: string, storage: () => ReturnType<typeof storageAnon>]> = [
+      ['anónimo', () => storageAnon()],
+      // Lo que deriva sincronizarClaims para rol 'tecnico' (o sin rol): {} — sin claims.
+      ['técnico de la app (autenticado sin claims)', () => storageDe('tecnico_app')],
+      ['residente de obra (perfil residente_obra)', () => storageResidente('cesar')],
+      // Claim de rol "de gerencia" SIN perfil interno: el rol solo no abre nada.
+      ['claim rol=gerencia_administrativa sin perfil interno', () =>
+        env.authenticatedContext('rol_suelto', { rol: 'gerencia_administrativa' }).storage()],
+    ]
+    const rutas: Array<[nombre: string, path: string]> = [
+      ['RUT', 'proveedores/900123456/rut/uuid-3001.pdf'],
+      ['certificación bancaria', 'proveedores/900123456/certificacion_bancaria/uuid-3002.pdf'],
+    ]
+
+    for (const [ruta, path] of rutas) {
+      for (const [actor, storage] of actores) {
+        it(`${ruta}: ${actor} NO lee`, async () => {
+          await sembrar(path)
+          await assertFails(getBytes(ref(storage(), path)))
+        }, TIMEOUT)
+
+        it(`${ruta}: ${actor} NO escribe`, async () => {
+          await assertFails(uploadString(ref(storage(), path), 'pdf', 'raw', META_PDF))
+        }, TIMEOUT)
+      }
+    }
+  })
+
+  it('certificacion_bancaria: sigue restringida — otro interno no lee ni escribe; gerencia_administrativa sí', async () => {
+    const path = 'proveedores/900123456/certificacion_bancaria/uuid-0007.pdf'
+    await sembrar(path)
+    await assertFails(getBytes(ref(karen(), path)))
+    await assertFails(uploadString(ref(karen(), path), 'pdf', 'raw', META_PDF))
+    await assertFails(getBytes(ref(storageDe(UID_A), path)))
+    await assertSucceeds(getBytes(ref(marcela(), path)))
+    await assertSucceeds(uploadString(ref(marcela(), path), 'pdf', 'raw', META_PDF))
+  }, TIMEOUT)
+
+  it('tipoDoc fuera de [rut, certificacion_bancaria] → denegado incluso a un interno', async () => {
     await assertFails(
       uploadString(
-        ref(storageDe(UID_A), 'proveedores/900123456/cedula/uuid-0002.pdf'),
+        ref(marcela(), 'proveedores/900123456/cedula/uuid-0002.pdf'),
         'pdf', 'raw', META_PDF,
       ),
     )
   }, TIMEOUT)
 
-  it('archivo de 11MB (supera el tope de 10MB) → denegado', async () => {
+  it('archivo de 11MB (supera el tope de 10MB) → denegado incluso a un interno', async () => {
     await assertFails(
       uploadBytes(
-        ref(storageDe(UID_A), 'proveedores/900123456/rut/uuid-0003.pdf'),
+        ref(marcela(), 'proveedores/900123456/rut/uuid-0003.pdf'),
         new Uint8Array(11 * 1024 * 1024),
         META_PDF,
       ),
     )
   }, TIMEOUT)
 
-  it('escritura anónima → denegada', async () => {
+  it('contentType que no es PDF ni imagen → denegado incluso a un interno', async () => {
     await assertFails(
       uploadString(
-        ref(storageAnon(), 'proveedores/900123456/rut/uuid-0004.pdf'),
-        'pdf', 'raw', META_PDF,
+        ref(marcela(), 'proveedores/900123456/rut/uuid-0008.zip'),
+        'zip', 'raw', { contentType: 'application/zip' },
       ),
     )
   }, TIMEOUT)

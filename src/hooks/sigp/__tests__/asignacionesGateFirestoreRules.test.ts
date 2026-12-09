@@ -35,7 +35,10 @@ import {
   assertFails,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing'
-import { doc, setDoc, updateDoc, writeBatch, arrayUnion, Timestamp } from 'firebase/firestore'
+import { doc, setDoc, getDoc, updateDoc, writeBatch, arrayUnion, serverTimestamp, Timestamp } from 'firebase/firestore'
+import { expect } from 'vitest'
+import { patchRegistrarPagoSaldo } from '../../../types/sigp/asignacion'
+import type { AsignacionContratista } from '../../../types/sigp/asignacion'
 
 const TIMEOUT = 30_000
 
@@ -508,79 +511,253 @@ describe('G. [F1] Nacimiento en `liquidada` acotado', () => {
 // ═══════════════ I. Parte B (28-oct) — PAGOS del saldo ═══════════════
 
 describe('I. pagos_saldo: lista append-only, impuestos por regla, B5', () => {
-  const pagoValido = (uid: string, extra: Record<string, unknown> = {}) => ({
+  // Dic-2026 — HORA DE REGISTRO DEL SERVIDOR. Antes el pago llevaba
+  // `fecha_registro` del reloj del cliente y la regla exigía `<= request.time`
+  // (el PR #321 tuvo que firmar −30 s para que la prueba no cayera al azar —
+  // y un PC con el reloj adelantado no podía registrar pagos en producción).
+  // Ahora el elemento NO lleva hora de registro: la sella el servidor en el
+  // mapa `pagos_saldo_registro.<índice>` (serverTimestamp() == request.time)
+  // y la fecha real es un día de calendario de Bogotá (`fecha_pago`) con
+  // `fecha` anclada a las 12:00 de Bogotá. Nada de esta batería depende del
+  // reloj del cliente: los positivos no tienen ventana que rozar.
+  const DIA_MS = 86_400_000
+  // Día de calendario en Bogotá (UTC−5 fijo) y su mediodía (17:00Z) — la
+  // misma cuenta que hace la regla con request.time.
+  const diaBogota = (ms: number) => new Date(ms - 5 * 3_600_000).toISOString().slice(0, 10)
+  const mediodiaBogotaMs = (dia: string) => Date.parse(`${dia}T17:00:00Z`)
+  const hoyBog = () => diaBogota(Date.now())
+  const ayerBog = () => diaBogota(Date.now() - DIA_MS)
+  const pagoValido = (uid: string, extra: Record<string, unknown> = {}) => {
+    const dia = (extra.fecha_pago as string | undefined) ?? hoyBog()
+    return {
+      fecha: Timestamp.fromMillis(mediodiaBogotaMs(dia)), fecha_pago: dia,
+      valor: 350_000, medio: 'transferencia',
+      comprobante_url: 'https://x/c.pdf', registrado_por: uid, ...extra,
+    }
+  }
+  /** El pago del PANEL VIEJO (fecha_registro del cliente en el elemento) —
+   *  solo para la transición y para sembrar pagos históricos. */
+  const pagoViejo = (uid: string, extra: Record<string, unknown> = {}) => ({
     fecha: Timestamp.now(), valor: 350_000, medio: 'transferencia',
     comprobante_url: 'https://x/c.pdf', registrado_por: uid,
-    fecha_registro: Timestamp.now(), ...extra,
+    fecha_registro: Timestamp.fromMillis(Date.now() - 30_000), ...extra,
   })
-  const liquidadaDoc = (pagos: Record<string, unknown>[] = []) => asigContratista({
+  const sello = (i = 0) => ({ [`pagos_saldo_registro.${i}`]: serverTimestamp() })
+  const liquidadaDoc = (pagos: Record<string, unknown>[] = [], extra: Record<string, unknown> = {}) => asigContratista({
     estado: 'liquidada', liquidacion: liquidarPatch('marcela').liquidacion,
     ...(pagos.length ? { pagos_saldo: pagos } : {}),
+    ...extra,
   })
-  const sembrarLiquidada = (pagos: Record<string, unknown>[] = []) =>
+  const sembrarLiquidada = (pagos: Record<string, unknown>[] = [], extra: Record<string, unknown> = {}) =>
     env.withSecurityRulesDisabled(async (ctx) => {
-      await setDoc(doc(ctx.firestore(), ASIG(P1)), liquidadaDoc(pagos))
+      await setDoc(doc(ctx.firestore(), ASIG(P1)), liquidadaDoc(pagos, extra))
     })
+  const leer = async () => {
+    let data: Record<string, unknown> = {}
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      data = (await getDoc(doc(ctx.firestore(), ASIG(P1)))).data() ?? {}
+    })
+    return data as { pagos_saldo?: Record<string, unknown>[]; pagos_saldo_registro?: Record<string, Timestamp> }
+  }
 
   it('I1. GA registra un pago válido sobre liquidada → permitido; admin también', async () => {
     await sembrarLiquidada()
     await assertSucceeds(updateDoc(doc(db('marcela'), ASIG(P1)), {
-      pagos_saldo: [pagoValido('marcela')], fecha_actualizacion: ts(),
+      pagos_saldo: [pagoValido('marcela')], ...sello(0), fecha_actualizacion: ts(),
       historial: arrayUnion({ de: 'liquidada', a: 'liquidada', por: 'marcela', fecha: ts(), motivo: 'pago' }),
     }))
     await sembrarLiquidada()
     await assertSucceeds(updateDoc(doc(db('root'), ASIG(P1)), {
-      pagos_saldo: [pagoValido('root')], fecha_actualizacion: ts(),
+      pagos_saldo: [pagoValido('root')], ...sello(0), fecha_actualizacion: ts(),
+    }))
+  }, TIMEOUT)
+
+  it('I1a. la hora de registro sellada es la del SERVIDOR (leída de vuelta)', async () => {
+    await sembrarLiquidada()
+    const antes = Date.now()
+    await assertSucceeds(updateDoc(doc(db('marcela'), ASIG(P1)), {
+      pagos_saldo: [pagoValido('marcela', { fecha_pago: ayerBog(), registro_posterior: true })],
+      ...sello(0), fecha_actualizacion: ts(),
+    }))
+    const despues = Date.now()
+    const d = await leer()
+    const registro = d.pagos_saldo_registro?.['0']?.toMillis() ?? NaN
+    expect(registro).toBeGreaterThan(antes - 5_000)
+    expect(registro).toBeLessThan(despues + 5_000)
+    expect(d.pagos_saldo?.[0]).not.toHaveProperty('fecha_registro')
+  }, TIMEOUT)
+
+  it('I1a2. RELOJ DEL CLIENTE ADELANTADO o ATRASADO (±10 min): el builder REAL del panel arma el pago y queda con la hora del SERVIDOR', async () => {
+    for (const desfase of [+10 * 60_000, -10 * 60_000]) {
+      await sembrarLiquidada()
+      const relojCliente = Timestamp.fromMillis(Date.now() + desfase)
+      const a = { id: 'a1', ...liquidadaDoc() } as unknown as AsignacionContratista
+      // fecha real = AYER en Bogotá: válida con cualquier desfase < 12 h
+      // (sin borde de medianoche que rozar — determinista)
+      const r = patchRegistrarPagoSaldo(a, {
+        fecha_pago: ayerBog(), valor: 350_000, medio: 'transferencia', comprobante_url: 'https://x/c.pdf',
+      }, 'marcela', relojCliente, 'Marcela')!
+      expect(r).not.toBeNull()
+      const antes = Date.now()
+      await assertSucceeds(updateDoc(doc(db('marcela'), ASIG(P1)), {
+        ...r.sub, [r.campoRegistro]: serverTimestamp(),
+        historial: arrayUnion({ ...r.entradaHistorial }),
+      }))
+      const despues = Date.now()
+      const d = await leer()
+      const registro = d.pagos_saldo_registro?.['0']?.toMillis() ?? NaN
+      // el sello es la hora del servidor (±5 s del reloj real), no la del
+      // cliente desfasado 10 minutos
+      expect(registro).toBeGreaterThan(antes - 5_000)
+      expect(registro).toBeLessThan(despues + 5_000)
+      expect(Math.abs(registro - relojCliente.toMillis())).toBeGreaterThan(5 * 60_000)
+      expect(d.pagos_saldo?.[0]).not.toHaveProperty('fecha_registro')
+      expect(d.pagos_saldo?.[0]?.registro_posterior).toBe(true)
+    }
+  }, TIMEOUT)
+
+  it('I1b. intento de FIJAR otra hora de registro → denegado (Timestamp pasado, futuro, o fecha_registro en el elemento)', async () => {
+    for (const otra of [Timestamp.fromMillis(Date.now() - 3_600_000), Timestamp.fromMillis(Date.now() + 3_600_000),
+      Timestamp.fromMillis(Date.now() - 30_000), Timestamp.fromMillis(Date.now() + 30_000)]) {
+      await sembrarLiquidada()
+      await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
+        pagos_saldo: [pagoValido('marcela')], 'pagos_saldo_registro.0': otra, fecha_actualizacion: ts(),
+      }))
+    }
+    // forma nueva + fecha_registro del cliente en el elemento → denegado
+    await sembrarLiquidada()
+    await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
+      pagos_saldo: [pagoValido('marcela', { fecha_registro: Timestamp.fromMillis(Date.now() - 30_000) })],
+      ...sello(0), fecha_actualizacion: ts(),
+    }))
+    // forma nueva SIN sello → denegado
+    await sembrarLiquidada()
+    await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
+      pagos_saldo: [pagoValido('marcela')], fecha_actualizacion: ts(),
+    }))
+    // sello en una clave que no es la del pago nuevo → denegado
+    await sembrarLiquidada()
+    await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
+      pagos_saldo: [pagoValido('marcela')], ...sello(1), fecha_actualizacion: ts(),
+    }))
+    // dos sellos (el del pago + uno de más) → denegado
+    await sembrarLiquidada()
+    await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
+      pagos_saldo: [pagoValido('marcela')], ...sello(0), ...sello(1), fecha_actualizacion: ts(),
+    }))
+  }, TIMEOUT)
+
+  it('I1c. la hora de registro es INMUTABLE: re-sellar un pago existente o sellar sin pago nuevo → denegado; corregir el valor sin tocar el sello → permitido', async () => {
+    const p0 = pagoValido('marcela', { valor: 200_000 })
+    await sembrarLiquidada([p0], { pagos_saldo_registro: { '0': Timestamp.fromMillis(Date.now() - DIA_MS) } })
+    await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), { ...sello(0), fecha_actualizacion: ts() }))
+    await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), { ...sello(1), fecha_actualizacion: ts() }))
+    await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
+      pagos_saldo: [{ ...p0, valor: 150_000 }], ...sello(0), fecha_actualizacion: ts(),
+    }))
+    await assertSucceeds(updateDoc(doc(db('marcela'), ASIG(P1)), {
+      pagos_saldo: [{ ...p0, valor: 150_000 }], fecha_actualizacion: ts(),
+    }))
+  }, TIMEOUT)
+
+  it('I1d. docs EXISTENTES con pagos del panel viejo: corregirlos sigue vivo y el pago NUEVO se sella en su índice (1)', async () => {
+    const viejo = pagoViejo('marcela', { valor: 100_000 })
+    await sembrarLiquidada([viejo])
+    await assertSucceeds(updateDoc(doc(db('marcela'), ASIG(P1)), {
+      pagos_saldo: [{ ...viejo, anulado: { fecha: ts(), por: 'marcela', motivo: 'no salió' } }], fecha_actualizacion: ts(),
+    }))
+    await sembrarLiquidada([viejo])
+    await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
+      pagos_saldo: [viejo, pagoValido('marcela')], ...sello(0), fecha_actualizacion: ts(),
+    }))
+    await assertSucceeds(updateDoc(doc(db('marcela'), ASIG(P1)), {
+      pagos_saldo: [viejo, pagoValido('marcela')], ...sello(1), fecha_actualizacion: ts(),
+    }))
+  }, TIMEOUT)
+
+  it('I1e. TRANSICIÓN (fase 1): el panel VIEJO aún registra (fecha_registro −30 s); su reloj adelantado sigue cayendo — RETIRAR en fase 2', async () => {
+    await sembrarLiquidada()
+    await assertSucceeds(updateDoc(doc(db('marcela'), ASIG(P1)), {
+      pagos_saldo: [pagoViejo('marcela')], fecha_actualizacion: ts(),
+    }))
+    await sembrarLiquidada()
+    await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
+      pagos_saldo: [pagoViejo('marcela', { fecha_registro: Timestamp.fromMillis(Date.now() + 30_000) })],
+      fecha_actualizacion: ts(),
+    }))
+    // la forma vieja no puede traer `fecha_pago` (mezcla) ni sellar el mapa
+    await sembrarLiquidada()
+    await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
+      pagos_saldo: [pagoViejo('marcela', { fecha_pago: hoyBog() })], fecha_actualizacion: ts(),
     }))
   }, TIMEOUT)
 
   it('I2. [B3] nadie firma un pago con el nombre de OTRO: registrado_por ajeno → denegado', async () => {
     await sembrarLiquidada()
     await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
-      pagos_saldo: [pagoValido('diego')], fecha_actualizacion: ts(),
+      pagos_saldo: [pagoValido('diego')], ...sello(0), fecha_actualizacion: ts(),
     }))
   }, TIMEOUT)
 
-  it('I3. [B3] un pago FUTURO no se registra; fecha_registro inventada (vieja) tampoco', async () => {
-    await sembrarLiquidada()
-    await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
-      // +3 días: la regla da 1 día de holgura (la UI ancla la fecha a las
-      // 12:00 del día — un pago de HOY en la mañana no es futuro)
-      pagos_saldo: [pagoValido('marcela', { fecha: Timestamp.fromMillis(Date.now() + 3 * 86_400_000) })],
-      fecha_actualizacion: ts(),
-    }))
-    await sembrarLiquidada()
-    await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
-      pagos_saldo: [pagoValido('marcela', { fecha_registro: Timestamp.fromMillis(Date.now() - 3_600_000) })],
-      fecha_actualizacion: ts(),
-    }))
-    // dentro de la holgura de 1 día (fecha HOY a mediodía, registro en la
-    // mañana — el caso de las 8 AM del E2E): PERMITIDO
+  it('I3. [B3] fecha real por DÍA de Bogotá: hoy → permitido; mañana (Bogotá) → denegado; ancla distinta de las 12:00 Bogotá → denegado', async () => {
     await sembrarLiquidada()
     await assertSucceeds(updateDoc(doc(db('marcela'), ASIG(P1)), {
-      pagos_saldo: [pagoValido('marcela', { fecha: Timestamp.fromMillis(Date.now() + 4 * 3_600_000) })],
-      fecha_actualizacion: ts(),
+      pagos_saldo: [pagoValido('marcela', { fecha_pago: hoyBog() })], ...sello(0), fecha_actualizacion: ts(),
+    }))
+    await sembrarLiquidada()
+    await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
+      pagos_saldo: [pagoValido('marcela', { fecha_pago: diaBogota(Date.now() + DIA_MS) })], ...sello(0), fecha_actualizacion: ts(),
+    }))
+    // `fecha` incoherente con `fecha_pago` (medianoche UTC, mediodía UTC) → denegado
+    for (const h of ['T00:00:00Z', 'T12:00:00Z']) {
+      await sembrarLiquidada()
+      await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
+        pagos_saldo: [pagoValido('marcela', { fecha: Timestamp.fromDate(new Date(`${hoyBog()}${h}`)) })],
+        ...sello(0), fecha_actualizacion: ts(),
+      }))
+    }
+    // día mal formado o inexistente → denegado
+    for (const malo of ['2026-02-30', '08/12/2026', '']) {
+      await sembrarLiquidada()
+      await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
+        pagos_saldo: [{ ...pagoValido('marcela'), fecha_pago: malo }], ...sello(0), fecha_actualizacion: ts(),
+      }))
+    }
+  }, TIMEOUT)
+
+  it('I3b. BORDE DE MEDIANOCHE: el "hoy" de la regla es el de BOGOTÁ, no el UTC (entre 7 p. m. y medianoche el día UTC ya es mañana)', async () => {
+    const diaUtc = new Date().toISOString().slice(0, 10)
+    const esManianaEnBogota = diaUtc > hoyBog()
+    await sembrarLiquidada()
+    const w = updateDoc(doc(db('marcela'), ASIG(P1)), {
+      pagos_saldo: [pagoValido('marcela', { fecha_pago: diaUtc })], ...sello(0), fecha_actualizacion: ts(),
+    })
+    await (esManianaEnBogota ? assertFails(w) : assertSucceeds(w))
+    // y el día de Bogotá + 1 SIEMPRE es futuro, aunque coincida con el día UTC
+    await sembrarLiquidada()
+    await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
+      pagos_saldo: [pagoValido('marcela', { fecha_pago: diaBogota(Date.now() + DIA_MS) })], ...sello(0), fecha_actualizacion: ts(),
     }))
   }, TIMEOUT)
 
   it('I4. [B3] fecha real VIEJA sin registro_posterior → denegado (no se oculta); declarado → permitido', async () => {
+    const viejo = diaBogota(Date.now() - 3 * DIA_MS)
     await sembrarLiquidada()
-    const viejo = Timestamp.fromMillis(Date.now() - 3 * 86_400_000)
     await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
-      pagos_saldo: [pagoValido('marcela', { fecha: viejo })], fecha_actualizacion: ts(),
+      pagos_saldo: [pagoValido('marcela', { fecha_pago: viejo })], ...sello(0), fecha_actualizacion: ts(),
     }))
     await assertSucceeds(updateDoc(doc(db('marcela'), ASIG(P1)), {
-      pagos_saldo: [pagoValido('marcela', { fecha: viejo, registro_posterior: true })], fecha_actualizacion: ts(),
+      pagos_saldo: [pagoValido('marcela', { fecha_pago: viejo, registro_posterior: true })], ...sello(0), fecha_actualizacion: ts(),
     }))
   }, TIMEOUT)
 
   it('I5. [B2] sin comprobante o valor 0 → denegado; ENCOGER la lista → denegado', async () => {
     await sembrarLiquidada()
     await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
-      pagos_saldo: [pagoValido('marcela', { comprobante_url: '' })], fecha_actualizacion: ts(),
+      pagos_saldo: [pagoValido('marcela', { comprobante_url: '' })], ...sello(0), fecha_actualizacion: ts(),
     }))
     await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
-      pagos_saldo: [pagoValido('marcela', { valor: 0 })], fecha_actualizacion: ts(),
+      pagos_saldo: [pagoValido('marcela', { valor: 0 })], ...sello(0), fecha_actualizacion: ts(),
     }))
     const p1 = pagoValido('marcela')
     await sembrarLiquidada([p1, pagoValido('marcela', { valor: 100 })])
@@ -593,7 +770,7 @@ describe('I. pagos_saldo: lista append-only, impuestos por regla, B5', () => {
     await sembrarLiquidada()
     for (const a of ['ingrid', 'giovanny'] as Actor[]) {
       await assertFails(updateDoc(doc(db(a), ASIG(P1)), {
-        pagos_saldo: [pagoValido(a)], fecha_actualizacion: ts(),
+        pagos_saldo: [pagoValido(a)], ...sello(0), fecha_actualizacion: ts(),
       }))
       await assertFails(updateDoc(doc(db(a), ASIG(P1)), {
         historial: arrayUnion({ de: 'liquidada', a: 'liquidada', por: a, fecha: ts(), motivo: 'nota' }),
@@ -605,6 +782,11 @@ describe('I. pagos_saldo: lista append-only, impuestos por regla, B5', () => {
   it('I7. [B5] gestor (diego) no edita una liquidada en absoluto', async () => {
     await sembrarLiquidada()
     await assertFails(updateDoc(doc(db('diego'), ASIG(P1)), { fecha_actualizacion: ts() }))
+  }, TIMEOUT)
+
+  it('I7b. el mapa de registro tampoco lo toca un gestor por su rama (asignación viva, no liquidada) → denegado; su write normal sigue vivo', async () => {
+    await assertFails(updateDoc(doc(db('diego'), ASIG(P1)), { ...sello(0), fecha_actualizacion: ts() }))
+    await assertSucceeds(updateDoc(doc(db('diego'), ASIG(P1)), { fecha_actualizacion: ts() }))
   }, TIMEOUT)
 
   it('I8. [B5] saldo FIJO con pago existente: GA edita `liquidacion` sin pagos → permitido; con un pago → denegado', async () => {

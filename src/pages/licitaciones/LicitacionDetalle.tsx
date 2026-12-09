@@ -18,7 +18,9 @@ import { Timestamp, doc, getDoc, updateDoc } from 'firebase/firestore'
 import { db } from '../../firebase/config'
 import { useAuth } from '../../contexts/AuthContext'
 import { toast } from '../../components/shared/Toast'
-import { gestionaLicitacionesUI, veEconomiaLicitacionUI } from '../../types/sigp/permisos'
+import {
+  gestionaLicitacionesUI, veEconomiaLicitacionUI, cierraRevisionGerenciaUI,
+} from '../../types/sigp/permisos'
 import {
   ESTADO_LICITACION_LABEL, MODALIDAD_LICITACION_LABEL,
   MOTIVO_DESCARTE_LABEL, MOTIVO_SEMAFORO_LABEL,
@@ -27,10 +29,15 @@ import {
   patchAvanzarLicitacion, patchDescartarLicitacion, patchReabrirLicitacion,
   patchOverrideSemaforo, patchPresentarLicitacion, patchCerrarConResultado,
   exigeConsecutivo, pctNeg, pctGanador,
+  patchRegistrarManifestacion, patchJustificarRevisionGerencia,
+  patchMarcarRevisadaGerencia,
 } from '../../types/sigp/licitacion'
 import type { DatosCumplimiento, EstadoLicitacion, Licitacion } from '../../types/sigp/licitacion'
 import { probabilidadSorteo } from '../../utils/sigp/semaforo'
-import { manifestacionCerrada, faltaFechaManifestacion } from '../../utils/sigp/bandejaLicitaciones'
+import {
+  manifestacionCerrada, faltaFechaManifestacion,
+  clasificarManifestacion, compuertaManifestacion, TEXTO_MANIFESTACION,
+} from '../../utils/sigp/bandejaLicitaciones'
 import { SEMAFORO_CHIP } from '../../utils/sigp/bandejaLicitaciones'
 import {
   evaluarVentana, isoLocal, frasesSorteo, REFERENCIA_OFERTA, fueraDeBanda,
@@ -92,6 +99,9 @@ export default function LicitacionDetalle() {
 
   const [modal, setModal] = useState<'presentar' | 'resultado' | 'override' | 'descartar' | null>(null)
   const [destinoResultado, setDestinoResultado] = useState<'adjudicada' | 'perdida'>('adjudicada')
+  // v1.2 · El dato que solo está en el portal, y la justificación de la cola.
+  const [fechaManif, setFechaManif] = useState('')
+  const [justificacion, setJustificacion] = useState('')
 
   const hoy = useMemo(() => isoLocal(new Date()), [])
 
@@ -135,6 +145,10 @@ export default function LicitacionDetalle() {
   const rojoPorModalidad = lic.semaforo === 'rojo'
     && lic.semaforo_motivos.includes('MODALIDAD_SIN_HISTORIAL')
   const salidas = TRANSICIONES_LICITACION[lic.estado] ?? []
+  // v1.2 · Las cuatro situaciones de la manifestación. La misma función que
+  // reparte la bandeja decide acá: una sola definición para las dos pantallas.
+  const situacionManif = clasificarManifestacion(lic, hoy)
+  const puedeCerrarRevision = cierraRevisionGerenciaUI(user?.rol)
 
   const persistir = async (patch: Record<string, unknown> | null, ok: string) => {
     if (!patch) { toast('El movimiento no es válido desde este estado', 'error'); return false }
@@ -170,6 +184,35 @@ export default function LicitacionDetalle() {
     await persistir(patch, consecutivo
       ? `${consecutivo} · ${ESTADO_LICITACION_LABEL[destino]}`
       : ESTADO_LICITACION_LABEL[destino])
+  }
+
+  /**
+   * REGISTRA la fecha límite que está en el portal. El patch escribe la fecha
+   * y la procedencia en el MISMO acto: una fecha sin quién la puso no se
+   * distingue de una que trajo el radar, y el radar no la trae nunca.
+   */
+  const registrarManifestacion = async () => {
+    if (!user?.uid || !fechaManif) return
+    // Mediodía local, igual que el resto de fechas tecleadas en el módulo: a
+    // las 00:00 un corrimiento de zona la pasa al día anterior.
+    const limite = Timestamp.fromDate(new Date(`${fechaManif}T12:00:00`))
+    const patch = patchRegistrarManifestacion(lic, { uid: user.uid }, Timestamp.now(), limite)
+    if (await persistir(patch, 'Fecha de manifestación registrada')) setFechaManif('')
+  }
+
+  const guardarJustificacion = async () => {
+    if (!user?.uid) return
+    const patch = patchJustificarRevisionGerencia(
+      { uid: user.uid }, Timestamp.now(), justificacion)
+    if (!patch) { toast('Hace falta escribir la justificación', 'error'); return }
+    if (await persistir(patch, 'Justificación guardada')) setJustificacion('')
+  }
+
+  const marcarRevisada = async () => {
+    if (!user?.uid || !user.rol) return
+    const patch = patchMarcarRevisadaGerencia(
+      lic, { uid: user.uid, rol: user.rol }, Timestamp.now())
+    await persistir(patch, 'Revisión de gerencia cerrada')
   }
 
   return (
@@ -268,6 +311,102 @@ export default function LicitacionDetalle() {
             </section>
           )}
 
+          {/* ══ v1.2 · LA COMPUERTA DE LA MANIFESTACIÓN ══
+              No es un bloqueo moral: falta un DATO, y sin él el aviso de la
+              ventana fatal mide contra el cierre, que da más tiempo del que
+              hay. Por eso ofrece las DOS salidas en el mismo lugar — registrar
+              o descartar con motivo. Una pantalla que exige un dato y no deja
+              salir es una trampa. */}
+          {situacionManif === 'sin_confirmar' && (
+            <section className="bg-amber-50 border border-amber-300 rounded-lg p-4 space-y-3">
+              <h2 className="text-sm font-semibold text-amber-900">
+                Falta la fecha límite de manifestación de interés
+              </h2>
+              <p className="text-sm text-amber-900">{TEXTO_MANIFESTACION.compuerta_titulo}</p>
+              <p className="text-xs text-amber-900/80">
+                {TEXTO_MANIFESTACION.tooltip_sin_confirmar}
+              </p>
+              {puedeGestionar && (
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="text-xs text-amber-900">
+                    <span className="block mb-1 font-medium">Fecha límite (del portal)</span>
+                    <input
+                      type="date" value={fechaManif}
+                      onChange={e => setFechaManif(e.target.value)}
+                      className="border border-amber-300 rounded px-2 py-1.5 text-sm bg-white"
+                    />
+                  </label>
+                  <button
+                    disabled={aplicando || fechaManif === ''}
+                    onClick={() => void registrarManifestacion()}
+                    className="px-3 py-1.5 rounded bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium disabled:opacity-50">
+                    {TEXTO_MANIFESTACION.compuerta_registrar}
+                  </button>
+                  <button
+                    disabled={aplicando}
+                    onClick={() => setModal('descartar')}
+                    className="px-3 py-1.5 rounded border border-amber-400 text-amber-900 text-sm hover:bg-amber-100 disabled:opacity-50">
+                    {TEXTO_MANIFESTACION.compuerta_descartar}
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* ══ v1.2 · REVISIÓN DE GERENCIA ══
+              El único lugar del módulo que señala una omisión propia. Dos actos
+              de dos personas: cualquiera del módulo explica qué pasó —quien lo
+              trabajó suele ser quien sabe—, y solo gerencia la da por revisada.
+              El texto habla del proceso, no de quién lo tenía. */}
+          {situacionManif === 'revision_gerencia' && (
+            <section className="bg-gray-50 border border-gray-300 rounded-lg p-4 space-y-3">
+              <h2 className="text-sm font-semibold text-gray-800">
+                {TEXTO_MANIFESTACION.seccion_revision}
+              </h2>
+              <p className="text-sm text-gray-700">{TEXTO_MANIFESTACION.subtitulo_revision}</p>
+              {lic.revision_gerencia ? (
+                <div className="bg-white border border-gray-200 rounded p-3 space-y-1">
+                  <p className="text-sm text-gray-800">{lic.revision_gerencia.justificacion}</p>
+                  <p className="text-xs text-gray-500">
+                    Registrada el {fFecha(lic.revision_gerencia.en)}
+                    {lic.revision_gerencia.revisada_por
+                      ? ` · revisada el ${fFecha(lic.revision_gerencia.revisada_en)}`
+                      : ' · pendiente de revisión de gerencia'}
+                  </p>
+                </div>
+              ) : puedeGestionar ? (
+                <div className="space-y-2">
+                  <textarea
+                    value={justificacion} rows={3}
+                    onChange={e => setJustificacion(e.target.value)}
+                    placeholder="Qué pasó con este proceso"
+                    className="w-full border border-gray-300 rounded px-2 py-1.5 text-sm"
+                  />
+                  <button
+                    disabled={aplicando || justificacion.trim() === ''}
+                    onClick={() => void guardarJustificacion()}
+                    className="px-3 py-1.5 rounded border border-gray-400 text-gray-700 text-sm hover:bg-gray-100 disabled:opacity-50">
+                    Guardar la justificación
+                  </button>
+                </div>
+              ) : (
+                <p className="text-xs text-gray-500">Sin justificación todavía.</p>
+              )}
+              {/* Marcar revisada exige las dos cosas, acá y en el patch
+                  builder: que haya justificación y que sea gerencia. */}
+              {puedeCerrarRevision
+                && lic.revision_gerencia
+                && lic.revision_gerencia.revisada_por == null && (
+                <button
+                  disabled={aplicando}
+                  onClick={() => void marcarRevisada()}
+                  className="px-3 py-1.5 rounded bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium disabled:opacity-50">
+                  {TEXTO_MANIFESTACION.accion_revisada}
+                </button>
+              )}
+            </section>
+          )}
+
           {/* ══ EL ROJO INFORMADO ══ */}
           {rojoPorModalidad && (
             <section className="bg-red-50 border border-red-200 rounded-lg p-4 space-y-3">
@@ -362,6 +501,17 @@ export default function LicitacionDetalle() {
               <Dato k="ID SECOP" v={lic.id_secop ?? '—'} />
               <Dato k="UNSPSC" v={lic.categoria_unspsc ?? '—'} />
               <Dato k="Departamento" v={lic.entidad.departamento || '—'} />
+              {/* Estado de la FUENTE (4-dic-2026). Se muestra al lado del
+                  estado de NEG, no en su lugar: son dos hechos distintos y
+                  los dos pueden ser ciertos a la vez. */}
+              <Dato
+                k="Estado en SECOP"
+                v={lic.estado_fuente === undefined
+                  ? 'no se sabe (documento anterior al 4-dic-2026)'
+                  : lic.estado_fuente === null
+                    ? 'el origen no lo trajo'
+                    : lic.estado_fuente.replace(/_/g, ' ')}
+              />
               <Dato k="NIT entidad" v={lic.entidad.nit || '—'} />
             </dl>
           </section>
@@ -424,6 +574,10 @@ export default function LicitacionDetalle() {
               <h2 className="text-sm font-semibold text-gray-800 mb-2">¿Qué sigue?</h2>
               <div className="flex flex-wrap gap-2">
                 {salidas.map(destino => {
+                  // v1.2 · La compuerta se aplica acá, sobre CADA destino, en
+                  // vez de esconder los botones: el usuario ve a qué no puede
+                  // llegar y por qué, y descartar nunca se bloquea.
+                  const cm = compuertaManifestacion(lic, destino, hoy)
                   if (destino === 'descartada') {
                     return (
                       <button key={destino} disabled={aplicando}
@@ -439,8 +593,8 @@ export default function LicitacionDetalle() {
                     // el patch devolvía null y el usuario veía un toast
                     // genérico de "movimiento no válido", que no era cierto.
                     return (
-                      <button key={destino} disabled={aplicando || bloqueo !== null}
-                        title={bloqueo?.mensaje}
+                      <button key={destino} disabled={aplicando || bloqueo !== null || !cm.permite}
+                        title={cm.permite ? bloqueo?.mensaje : cm.razon}
                         onClick={() => setModal('presentar')}
                         className="px-3 py-1.5 rounded bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium disabled:opacity-50">
                         Marcar presentada
@@ -449,7 +603,8 @@ export default function LicitacionDetalle() {
                   }
                   if (destino === 'adjudicada' || destino === 'perdida') {
                     return (
-                      <button key={destino} disabled={aplicando}
+                      <button key={destino} disabled={aplicando || !cm.permite}
+                        title={cm.permite ? undefined : cm.razon}
                         onClick={() => { setDestinoResultado(destino); setModal('resultado') }}
                         className="px-3 py-1.5 rounded border border-gray-400 text-gray-700 text-sm hover:bg-gray-50 disabled:opacity-50">
                         {ESTADO_LICITACION_LABEL[destino]}
@@ -457,7 +612,8 @@ export default function LicitacionDetalle() {
                     )
                   }
                   return (
-                    <button key={destino} disabled={aplicando}
+                    <button key={destino} disabled={aplicando || !cm.permite}
+                      title={cm.permite ? undefined : cm.razon}
                       onClick={() => avanzar(destino)}
                       className="px-3 py-1.5 rounded border border-gray-400 text-gray-700 text-sm hover:bg-gray-50 disabled:opacity-50">
                       {lic.estado === 'descartada' ? 'Reabrir' : ESTADO_LICITACION_LABEL[destino]}

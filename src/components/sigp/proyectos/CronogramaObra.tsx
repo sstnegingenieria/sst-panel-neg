@@ -28,7 +28,7 @@ import {
   entradaHistorialCronograma,
 } from '../../../types/sigp/cronograma'
 import {
-  pintarBarra, moverHito, programarFaseEnCadena, moverFase, volverTextoLibre,
+  consumarPintado, moverHito, programarFaseEnCadena, moverFase, volverTextoLibre,
   toggleEnVentana, quitarFila, moverFila, moverFaseOrden, clavesSinReferenciar,
 } from '../../../types/sigp/cronogramaEdicion'
 import {
@@ -54,7 +54,9 @@ const FONDO_DIA: Record<TipoDia, string> = {
   festivo: 'bg-gray-200/70',
 }
 
-type Paint = { actividadId: string; ancla: number; hasta: number }
+/** `movio`: el puntero entró a OTRA celda durante el gesto — solo entonces el
+ *  soltar pinta (un down+up sin movimiento no toca nada, ver consumarPintado). */
+type Paint = { actividadId: string; ancla: number; hasta: number; movio: boolean }
 
 export default function CronogramaObra({ proyecto, puedeGestionar, reload }: Props) {
   const { user } = useAuth()
@@ -138,7 +140,9 @@ export default function CronogramaObra({ proyecto, puedeGestionar, reload }: Pro
   useEffect(() => {
     if (!paint) return
     const up = () => {
-      edita(p => ({ ...p, fases: pintarBarra(p.fases, paint.actividadId, paint.ancla, paint.hasta, p.plazo_dias) }))
+      // Clic sin movimiento: NO se pinta ni se marca dirty — el clic simple
+      // (y el doble clic) destruían la barra repintándola a 1 día.
+      if (paint.movio) edita(p => ({ ...p, fases: consumarPintado(p.fases, paint, p.plazo_dias) }))
       setPaint(null)
     }
     window.addEventListener('pointerup', up)
@@ -300,7 +304,9 @@ export default function CronogramaObra({ proyecto, puedeGestionar, reload }: Pro
     let dentro = false
     if (esActividad) {
       const a = fila as ActividadCronograma
-      const [ini, fin] = paint && paint.actividadId === a.id
+      // La vista previa del gesto solo aparece con movimiento real — un clic
+      // sin arrastre ni siquiera parpadea la barra a 1 día.
+      const [ini, fin] = paint && paint.movio && paint.actividadId === a.id
         ? [Math.min(paint.ancla, paint.hasta), Math.max(paint.ancla, paint.hasta)]
         : [a.dia_inicio, a.dia_fin]
       dentro = d.dia >= ini && d.dia <= fin
@@ -312,8 +318,8 @@ export default function CronogramaObra({ proyecto, puedeGestionar, reload }: Pro
         key={`${fila.id}-${d.dia}`}
         className={`h-7 border-r border-b border-gray-100 relative ${FONDO_DIA[d.tipo]} ${enVentanaCol(d.dia) ? 'bg-lime-50/60' : ''} ${editable ? 'cursor-pointer' : ''}`}
         title={`Día ${d.dia} · ${d.iso}${d.tipo === 'festivo' ? ' · festivo' : d.tipo === 'domingo' ? ' · domingo' : d.tipo === 'sabado' ? ' · sábado (½ jornada)' : ''}`}
-        onPointerDown={editable && esActividad ? (e) => { e.preventDefault(); setPaint({ actividadId: fila.id, ancla: d.dia, hasta: d.dia }) } : undefined}
-        onPointerEnter={editable && esActividad && paint?.actividadId === fila.id ? () => setPaint(p => p && { ...p, hasta: d.dia }) : undefined}
+        onPointerDown={editable && esActividad ? (e) => { e.preventDefault(); setPaint({ actividadId: fila.id, ancla: d.dia, hasta: d.dia, movio: false }) } : undefined}
+        onPointerEnter={editable && esActividad && paint?.actividadId === fila.id ? () => setPaint(p => p && { ...p, hasta: d.dia, movio: true }) : undefined}
         onClick={editable && !esActividad ? () => edita(p => ({ ...p, fases: moverHito(p.fases, fila.id, d.dia, p.plazo_dias) })) : undefined}
       >
         {esActividad && dentro && (noLaborable

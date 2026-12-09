@@ -7,7 +7,7 @@
 // internos de NEG. Reutiliza los assets de marca del PDF de cotización.
 import { PDFDocument, PDFFont, PDFPage, rgb } from 'pdf-lib'
 import fontkit from '@pdf-lib/fontkit'
-import { partir, partirMax, cargarAssetsPdf } from './cotizacionPdf'
+import { partir, partirMax, lineasCodigo, cargarAssetsPdf } from './cotizacionPdf'
 import { PRELIQUIDACION as ISO } from './isoControl'
 import { fmtNum } from './formato'
 import type { ModalidadContratista } from '../../types/sigp/proyecto'
@@ -216,12 +216,15 @@ export async function generarPdfPreliquidacion(
     for (const it of g.items) {
       const lineas = partir(it.descripcion, fR, 8, wDesc)
       const lineasObs = it.observacion ? partir(it.observacion, fR, 7.5, wObs - 4) : []
-      const hFila = Math.max(lineas.length, lineasObs.length) * 11 + 10
+      // hotfix dic-2026: código partido por carácter dentro de su columna
+      const codLineas = lineasCodigo(it.codigo, fS, 7.5, xDesc - (MARGEN + 6) - 4)
+      const hFila = Math.max(lineas.length, lineasObs.length, codLineas.length) * 11 + 10
       asegurar(hFila)
       if (fila % 2 === 1)
         page.drawRectangle({ x: MARGEN, y: y - hFila + 3, width: CONTENIDO, height: hFila, color: ZEBRA })
       const yTop = y - 10
-      if (it.codigo) page.drawText(it.codigo, { x: MARGEN + 6, y: yTop, size: 7.5, font: fS, color: GRIS_MEDIO })
+      codLineas.forEach((c, i) =>
+        page.drawText(c, { x: MARGEN + 6, y: yTop - i * 11, size: 7.5, font: fS, color: GRIS_MEDIO }))
       lineas.forEach((l, i) => page.drawText(l, { x: xDesc, y: yTop - i * 11, size: 8, font: fR, color: TINTA }))
       textoDer(fmtNum(it.cantidad), xCantDer, yTop, 8, fR, GRIS)
       page.drawText(it.unidad || '—', { x: xUnd, y: yTop, size: 8, font: fR, color: GRIS })

@@ -16,6 +16,8 @@ import {
   MOTIVOS_DESCARTE_DEL_LEXICO, MOTIVO_DESCARTE_LABEL,
   SENAL_LABEL, ORIGEN_FECHA_LABEL, esDelRadar, lexicoParticipo,
   patchCronogramaManual, ordenCronogramaValido,
+  patchRegistrarManifestacion, patchJustificarRevisionGerencia,
+  patchMarcarRevisadaGerencia, MOTIVOS_SEMAFORO, MOTIVO_SEMAFORO_LABEL,
   type ProcedenciaRadar, type SenalClasificacion, type OrigenFecha,
   type Licitacion, type EstadoLicitacion, type OverrideSemaforo,
   type MotivoDescarte,
@@ -23,6 +25,8 @@ import {
 } from '../licitacion'
 import { puedePresentar } from '../../../utils/sigp/cumplimiento'
 import type { EstadoRequisito } from '../requisito'
+import { ROL_LABEL, type Rol } from '../roles'
+import { ROLES_CIERRA_REVISION_GERENCIA } from '../permisos'
 
 const ts = (ms: number) => ({ toMillis: () => ms, seconds: ms / 1000 } as unknown as Timestamp)
 const AHORA = ts(1_000_000)
@@ -1218,5 +1222,132 @@ describe('patchCronogramaManual', () => {
     expect(patchCronogramaManual(
       { cronograma: CRONO_VACIO }, { sorteo: dia('2026-11-17') }, { uid: '  ' }, AHORA,
     )).toBeNull()
+  })
+})
+
+// ── v1.2 · LA FECHA DE MANIFESTACIÓN Y LA COLA DE GERENCIA ────────────────
+
+describe('CANCELADO_EN_LA_FUENTE — vocabulario cerrado, con etiqueta', () => {
+  it('entra al vocabulario de descarte y tiene etiqueta en español', () => {
+    expect(MOTIVOS_DESCARTE).toContain('CANCELADO_EN_LA_FUENTE')
+    expect(MOTIVO_DESCARTE_LABEL.CANCELADO_EN_LA_FUENTE).toBe('La entidad canceló el proceso')
+  })
+
+  it('TODO motivo tiene etiqueta: el vocabulario y los textos no se separan', () => {
+    for (const m of MOTIVOS_DESCARTE) {
+      expect(MOTIVO_DESCARTE_LABEL[m], m).toBeTruthy()
+    }
+  })
+
+  it('sirve para descartar como cualquier otro motivo', () => {
+    const patch = patchDescartarLicitacion(base(), ACTOR, AHORA, 'CANCELADO_EN_LA_FUENTE')
+    expect(patch).not.toBeNull()
+    expect(patch!.motivo_descarte).toBe('CANCELADO_EN_LA_FUENTE')
+    expect(patch!.activa).toBe(false)
+  })
+
+  it('NO lo escribe el radar: es un motivo que una persona elige', () => {
+    // El radar no descarta nada; propone. Si el motivo llegara solo, el
+    // panel estaría decidiendo en nombre de alguien.
+    expect(MOTIVOS_DESCARTE_DEL_LEXICO).not.toContain('CANCELADO_EN_LA_FUENTE')
+  })
+})
+
+describe('MANIFESTACION_SIN_CONFIRMAR — motivo de semáforo con etiqueta', () => {
+  it('está en el vocabulario y su texto dice dónde está el dato', () => {
+    expect(MOTIVOS_SEMAFORO).toContain('MANIFESTACION_SIN_CONFIRMAR')
+    expect(MOTIVO_SEMAFORO_LABEL.MANIFESTACION_SIN_CONFIRMAR).toContain('portal')
+  })
+})
+
+describe('patchRegistrarManifestacion — una fecha nunca existe sin procedencia', () => {
+  const LIMITE = ts(2_000_000)
+
+  it('escribe la fecha Y el registro de quién la puso, en el mismo acto', () => {
+    const patch = patchRegistrarManifestacion(base(), ACTOR, AHORA, LIMITE)
+    expect(patch).not.toBeNull()
+    expect(patch!.cronograma.manifestacion).toBe(LIMITE)
+    expect(patch!.manifestacion_registro).toEqual({
+      por: 'uid-karen', en: AHORA, fuente: 'portal',
+    })
+  })
+
+  it('no pisa el resto del cronograma', () => {
+    const l = base()
+    const patch = patchRegistrarManifestacion(l, ACTOR, AHORA, LIMITE)!
+    expect(patch.cronograma.cierre).toBe(l.cronograma.cierre)
+    expect(patch.cronograma.publicacion).toBe(l.cronograma.publicacion)
+  })
+
+  it('sin actor no escribe nada', () => {
+    expect(patchRegistrarManifestacion(base(), { uid: '  ' }, AHORA, LIMITE)).toBeNull()
+  })
+})
+
+describe('revisión de gerencia — NO se cierra sin justificación Y sin gerencia', () => {
+  const GERENTE = { uid: 'uid-gerente', rol: 'gerencia_general' }
+
+  it('justificar deja `revisada_por` en null: justificar no es cerrar', () => {
+    const patch = patchJustificarRevisionGerencia(ACTOR, AHORA, '  Entró el viernes 6 p.m.  ')
+    expect(patch).not.toBeNull()
+    expect(patch!.revision_gerencia.justificacion).toBe('Entró el viernes 6 p.m.')
+    expect(patch!.revision_gerencia.por).toBe('uid-karen')
+    expect(patch!.revision_gerencia.revisada_por).toBeNull()
+    expect(patch!.revision_gerencia.revisada_en).toBeNull()
+  })
+
+  it('una justificación en blanco NO justifica nada', () => {
+    // Si un texto vacío vaciara la cola, la cola no mediría nada.
+    for (const t of ['', '   ', '\n\t']) {
+      expect(patchJustificarRevisionGerencia(ACTOR, AHORA, t)).toBeNull()
+    }
+  })
+
+  it('SIN JUSTIFICACIÓN previa, gerencia no puede marcarla revisada', () => {
+    expect(patchMarcarRevisadaGerencia({ revision_gerencia: null }, GERENTE, AHORA)).toBeNull()
+    expect(patchMarcarRevisadaGerencia({}, GERENTE, AHORA)).toBeNull()
+  })
+
+  it('una justificación en blanco guardada tampoco alcanza para cerrar', () => {
+    const l = { revision_gerencia: {
+      justificacion: '   ', por: 'uid-karen', en: AHORA,
+      revisada_por: null, revisada_en: null,
+    } }
+    expect(patchMarcarRevisadaGerencia(l, GERENTE, AHORA)).toBeNull()
+  })
+
+  it('CON justificación y SIENDO gerencia, se cierra y queda la traza de los dos', () => {
+    const just = patchJustificarRevisionGerencia(ACTOR, ANTES, 'Se detectó el día del cierre.')!
+    const patch = patchMarcarRevisadaGerencia(
+      { revision_gerencia: just.revision_gerencia }, GERENTE, AHORA)!
+    expect(patch).not.toBeNull()
+    expect(patch.revision_gerencia.justificacion).toBe('Se detectó el día del cierre.')
+    expect(patch.revision_gerencia.por).toBe('uid-karen')        // quien explicó
+    expect(patch.revision_gerencia.revisada_por).toBe('uid-gerente')  // quien revisó
+    expect(patch.revision_gerencia.revisada_en).toBe(AHORA)
+  })
+
+  it('NINGÚN otro rol la cierra, por más permisos que tenga en el módulo', () => {
+    const just = patchJustificarRevisionGerencia(ACTOR, ANTES, 'Explicación.')!
+    const l = { revision_gerencia: just.revision_gerencia }
+    for (const rol of Object.keys(ROL_LABEL) as Rol[]) {
+      const puede = patchMarcarRevisadaGerencia(l, { uid: 'u', rol }, AHORA) !== null
+      expect(puede, rol).toBe(ROLES_CIERRA_REVISION_GERENCIA.includes(rol))
+    }
+  })
+
+  it('YA REVISADA: no se pisa la marca de quien la revisó primero', () => {
+    const l = { revision_gerencia: {
+      justificacion: 'Explicación.', por: 'uid-karen', en: ANTES,
+      revisada_por: 'uid-gerente-1', revisada_en: ANTES,
+    } }
+    expect(patchMarcarRevisadaGerencia(l, { uid: 'uid-gerente-2', rol: 'admin' }, AHORA)).toBeNull()
+  })
+
+  it('sin actor no cierra, aunque el rol sea el correcto', () => {
+    const just = patchJustificarRevisionGerencia(ACTOR, ANTES, 'Explicación.')!
+    expect(patchMarcarRevisadaGerencia(
+      { revision_gerencia: just.revision_gerencia },
+      { uid: ' ', rol: 'gerencia_general' }, AHORA)).toBeNull()
   })
 })

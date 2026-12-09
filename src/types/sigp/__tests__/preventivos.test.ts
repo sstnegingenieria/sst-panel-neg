@@ -93,6 +93,7 @@ describe('construirSnapshotPreventivo — staging §16 (ii)', () => {
       nombre_sitio: 'VILLA MONACO',
       codigo_sitio_cliente: 'COBAR0060',
       valor_venta: precio.total,
+      valor_venta_antes_iva: precio.total,   // 01-dic: la matriz ya es sin IVA
       esquema_tributario: 'iva_pleno',
       alcance: [{ grupo: 'Mantenimiento preventivo pesado — VILLA MONACO', items: 1, subtotal: precio.total }],
       // Bloque átomo-ítem: el preventivo trae su ítem sintético de clave estable

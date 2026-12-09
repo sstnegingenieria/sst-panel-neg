@@ -591,7 +591,7 @@ export default function OrdenesCompraSigp() {
               <span className="block text-[11px] text-gray-400">
                 Léelo del documento de la derecha y tecléalo — es la comparación que esta revisión protege.
               </span>
-              <InputExpresion valor={totalCotProveedor} onValor={setTotalCotProveedor}
+              <InputExpresion valor={totalCotProveedor} onValor={setTotalCotProveedor} enPesos
                 className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm font-mono text-right focus:outline-none focus:ring-2 focus:ring-brand-300" />
             </label>
             {totalDifiere && (
@@ -646,7 +646,7 @@ export default function OrdenesCompraSigp() {
             </p>
             <label className="block text-sm">
               <span className="font-medium text-gray-700">Valor real pagado <span className="text-red-500">*</span></span>
-              <InputExpresion valor={valorReal} onValor={setValorReal}
+              <InputExpresion valor={valorReal} onValor={setValorReal} enPesos
                 className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm font-mono text-right focus:outline-none focus:ring-2 focus:ring-brand-300" />
             </label>
             {difiereDelPactado && (
@@ -685,7 +685,7 @@ export default function OrdenesCompraSigp() {
             </p>
             <label className="block text-sm">
               <span className="font-medium text-gray-700">Valor real pagado <span className="text-red-500">*</span></span>
-              <InputExpresion valor={corrValorReal} onValor={setCorrValorReal}
+              <InputExpresion valor={corrValorReal} onValor={setCorrValorReal} enPesos
                 className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm font-mono text-right focus:outline-none focus:ring-2 focus:ring-brand-300" />
             </label>
             <label className="block text-sm">

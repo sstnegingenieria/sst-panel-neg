@@ -13,6 +13,7 @@ import { toast } from '../shared/Toast'
 import Modal from '../shared/Modal'
 import InputExpresion from '../sigp/cotizaciones/InputExpresion'
 import { fmtMoney } from '../../utils/sigp/formato'
+import { totalConIvaDe } from '../../types/sigp/desgloseFactura'
 import {
   anticipoValorDe, totalComprasReembolsos, totalContratistaFinal,
   saldoFinalLiquidacion, totalRetenciones, esAjusteEnEjecucion,
@@ -52,10 +53,14 @@ export default function LiquidacionModal({ proyecto, verificacion, onClose, onDo
   const gate = estadoSstGate(verificacion ?? {})
   const gateOk = sstGateAlDia(verificacion ?? {})
 
-  const manoObra = pre?.valor_contratista ?? 0
+  // 02-dic: lo RECONOCIDO por la mano de obra = TOTAL CON IVA del desglose
+  // de factura (sin_iva/históricos: valor_contratista, idéntico a antes).
+  // Sin desglose derivable no se liquida (espejo de patchLiquidarAsignacion).
+  const reconocido = pre ? totalConIvaDe(pre) : null
+  const manoObra = reconocido ?? 0
   // 28-oct (anticipos múltiples): Σ de giros vivos — espejo exacto del
   // builder patchLiquidarAsignacion.
-  const anticipoGirado = pre ? (hayAnticipoGirado(pre) ? anticipoTotalDe(pre) : anticipoValorDe(pre)) : 0
+  const anticipoGirado = pre ? (hayAnticipoGirado(pre) ? anticipoTotalDe(pre) : (anticipoValorDe(pre) ?? 0)) : 0
   const totalFinal = totalContratistaFinal(manoObra, compras)
   const diferencia = totalComprasReembolsos(compras)
   const saldoFinal = saldoFinalLiquidacion(totalFinal, anticipoGirado, retenciones)
@@ -94,7 +99,7 @@ export default function LiquidacionModal({ proyecto, verificacion, onClose, onDo
   }
 
   const liquidar = async () => {
-    if (!pre || !gateOk || !anticipadaCompleta) return
+    if (!pre || reconocido === null || !gateOk || !anticipadaCompleta) return
     if (!window.confirm(
       `Liquidar al contratista por ${fmtMoney(totalFinal)} (saldo a pagar: ${fmtMoney(saldoFinal)}).\n\n` +
       (esIgual ? 'Liquidación IGUAL a la preliquidación.' : `Diferencia vs. preliquidación: ${fmtMoney(diferencia)} (compras/reembolsos).`) +
@@ -167,6 +172,7 @@ export default function LiquidacionModal({ proyecto, verificacion, onClose, onDo
           label: aplicando ? 'Liquidando…'
             : !gateOk ? 'Bloqueada por el gate SST'
             : !anticipadaCompleta ? 'Falta justificación del acuerdo'
+            : reconocido === null ? 'Desglose de factura incompleto'
             : `Liquidar${anticipada ? ' ANTICIPADO' : ''} (saldo ${fmtMoney(saldoFinal)})`,
           onClick: liquidar, variant: 'primary', loading: aplicando,
         },
@@ -229,7 +235,7 @@ export default function LiquidacionModal({ proyecto, verificacion, onClose, onDo
 
         {/* Conciliación */}
         <div className="border border-gray-200 rounded-lg px-3 py-2">
-          {filaNum('Mano de obra (preliquidación)', fmtMoney(manoObra))}
+          {filaNum('Mano de obra (preliquidación)', reconocido === null ? '—' : fmtMoney(manoObra))}
           {compras.map((c, i) => (
             <div key={i} className="flex items-center justify-between text-sm py-1">
               <span className="text-gray-500 truncate pr-2">Compra/reembolso — {c.concepto}</span>
@@ -288,7 +294,7 @@ export default function LiquidacionModal({ proyecto, verificacion, onClose, onDo
           <div className="flex gap-2">
             <input value={retConcepto} onChange={e => setRetConcepto(e.target.value)} placeholder="Concepto"
               className="flex-1 px-2 py-1.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-300" />
-            <InputExpresion valor={retValor} onValor={setRetValor}
+            <InputExpresion valor={retValor} onValor={setRetValor} enPesos
               className="w-32 px-2 py-1.5 border border-gray-300 rounded-lg text-sm font-mono text-right focus:outline-none focus:ring-2 focus:ring-brand-300" />
             <button onClick={agregarRetencion} disabled={!retConcepto.trim() || !retValor || retValor <= 0}
               className="text-xs px-3 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50 disabled:opacity-40">＋</button>

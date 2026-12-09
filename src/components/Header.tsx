@@ -1,4 +1,6 @@
 import { useAuth } from '../contexts/AuthContext'
+import CampanaAvisos from './sigp/licitaciones/CampanaAvisos'
+import { veCampanaAvisos } from '../hooks/sigp/useAvisosCierre'
 
 interface HeaderProps {
   onToggleSidebar: () => void
@@ -35,6 +37,20 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
 
       {/* Right side */}
       <div className="flex items-center gap-3">
+        {/*
+          LA CAMPANA — solo para los roles que PUEDEN recibir avisos de la
+          obligación de cierre. El gate sale del mismo ROLES_DESTINATARIOS que
+          usa la Cloud Function: una sola lista, no dos que se desincronizan.
+          Para un `sst` o un `tecnico` no se monta nada y el hook no abre
+          listener.
+        */}
+        {veCampanaAvisos(user?.rol) && (
+          <>
+            <CampanaAvisos />
+            <span className="h-6 w-px bg-gray-200" aria-hidden />
+          </>
+        )}
+
         {/* User chip */}
         <div className="flex items-center gap-2.5 pl-1">
           <div className="text-right hidden sm:block leading-tight">

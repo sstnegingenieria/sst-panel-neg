@@ -27,3 +27,9 @@ export function fmtNum(v: number, maxDec = 2): string {
 export function fmtMoney(v: number): string {
   return '$ ' + fmtNum(v ?? 0, 2)
 }
+
+/** Moneda para un DERIVADO que puede no existir (desglose de factura sin
+ *  base o sin modalidad, 02-dic): «—», jamás un cero inventado. */
+export function fmtMoneyO(v: number | null | undefined): string {
+  return v === null || v === undefined || !Number.isFinite(v) ? '—' : fmtMoney(v)
+}

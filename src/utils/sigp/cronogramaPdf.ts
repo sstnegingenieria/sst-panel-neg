@@ -15,11 +15,14 @@
 //    FESTIVO); sábado con rayado diagonal.
 //  - Leyenda + nota de jornada BAJO LA REJILLA (festivos NOMBRADOS y hábiles
 //    efectivos calculados) en TODAS las hojas, como el modelo.
-// ⚠ El cuadro ISO sale con CÓDIGO PENDIENTE DE RATIFICACIÓN (Ingrid/GI).
+// Cuadro ISO: DO-FT-CR-24 v02 — código del Listado Maestro adoptado el
+// 21-nov-2026 (el formato del Listado es este mismo documento; el del panel
+// lo mejora y sube a v2 conservando nuestra estructura).
 import { PDFDocument, PDFFont, PDFPage, rgb, degrees } from 'pdf-lib'
 import fontkit from '@pdf-lib/fontkit'
 import { partir, cargarAssetsPdf } from './cotizacionPdf'
 import { CRONOGRAMA_OBRA as ISO } from './isoControl'
+import { identificacionPdf, identificacionEnLinea } from './rotuloIdentificacion'
 import type { CronogramaObra, FaseCronograma, ActividadCronograma, HitoCronograma } from '../../types/sigp/cronograma'
 import {
   festivosSetDe, tipoDia, sumarDias, diaSemanaDe, LETRA_DIA,
@@ -194,7 +197,7 @@ export async function generarPdfCronograma(
       reglaMarca(y0 - 6, 3)
       return y0 - 18
     }
-    // Cuadro ISO (patrón de la casa — código ROTULADO pendiente)
+    // Cuadro ISO (patrón de la casa — DO-FT-CR-24 v02 adoptado del Listado)
     const hIso = 52
     const yIso = ALTO - 30 - hIso
     const c1 = 180, c3 = 160
@@ -233,7 +236,11 @@ export async function generarPdfCronograma(
     textoDer(`Emisión N° ${cr.numero_cronograma}${cr.cotizacion_consecutivo ? ` · Ref. ${cr.cotizacion_consecutivo}${cr.cotizacion_version_medida != null ? ` v${cr.cotizacion_version_medida}` : ''}` : ''}`,
       ANCHO - MARGEN, y + 1, 7, fS, GRIS_MEDIO)
     y -= 11
-    page.drawText(`CLIENTE: ${cr.cliente.toUpperCase()}${cr.cliente_nit ? ` · NIT ${cr.cliente_nit}` : ''}`, { x: MARGEN, y, size: 7.5, font: fB, color: VERDE_OSCURO })
+    // dic-2026: rótulo por tipo (NIT / C.C.); pendiente → «<TIPO>: En trámite».
+    const ident = identificacionPdf({
+      numero: cr.cliente_nit, tipo: cr.cliente_tipo_identificacion, pendiente: cr.cliente_identificacion_pendiente,
+    })
+    page.drawText(`CLIENTE: ${cr.cliente.toUpperCase()}${ident ? ` · ${identificacionEnLinea(ident)}` : ''}`, { x: MARGEN, y, size: 7.5, font: fB, color: VERDE_OSCURO })
     textoDer(`Plazo: ${cr.plazo_dias} días calendario · del ${fFecha(cr.fecha_inicio)} al ${fFecha(cr.fecha_fin)}`, ANCHO - MARGEN, y, 7.5, fB, TINTA)
     y -= 10
     page.drawText(`${cr.proyecto_consecutivo}`, { x: MARGEN, y, size: 7, font: fS, color: GRIS_MEDIO })

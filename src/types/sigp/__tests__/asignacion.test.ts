@@ -159,7 +159,7 @@ describe('P2-4 — ADMINISTRACIÓN DIRECTA: sin ciclo de pago, identidad del con
     expect(r2.resuelveSenal).toBe(true)
     // los builders no se cruzan: estimar un CONTRATISTA → null; definir una DIRECTA → null
     expect(patchEstimarDirecta(base(), 1, undefined, ALCANCE_MEGACENTER, 'u', ts)).toBeNull()
-    expect(patchDefinirPreliquidacion(directaBase(), { valor_contratista: 1, anticipo_pct: 50 }, ALCANCE_MEGACENTER, 'u', ts)).toBeNull()
+    expect(patchDefinirPreliquidacion(directaBase(), { modalidad_factura: 'sin_iva', componentes: { valor_base: 1 }, anticipo_pct: 50 }, ALCANCE_MEGACENTER, 'u', ts)).toBeNull()
   })
 
   it('cerrar: estimado INTACTO + costo real al ejecutado (pactado vs. liquidado del personal propio)', () => {
@@ -262,7 +262,7 @@ describe('condición A — la base del margen se ROTULA y las legacy no se disfr
 
 describe('ciclo económico: definir → aprobar → girar', () => {
   it('definir congela valor_alcance = CD de SUS átomos', () => {
-    const r = patchDefinirPreliquidacion(base(), { valor_contratista: 4_000_000, anticipo_pct: 50 }, ALCANCE_MEGACENTER, 'u', ts)!
+    const r = patchDefinirPreliquidacion(base(), { modalidad_factura: 'sin_iva', componentes: { valor_base: 4_000_000 }, anticipo_pct: 50 }, ALCANCE_MEGACENTER, 'u', ts)!
     expect(r.sub.estado).toBe('preliquidacion_definida')
     expect(r.sub.preliquidacion!.valor_alcance).toBe(6_463_735)
     expect(r.sub.preliquidacion!.valor_contratista).toBe(4_000_000)

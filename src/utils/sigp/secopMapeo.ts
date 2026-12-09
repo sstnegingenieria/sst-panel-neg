@@ -131,10 +131,15 @@
  */
 import type {
   GanadorLicitacion, ModalidadLicitacion, MotivoSemaforo, OrigenFecha,
-  ProcedenciaRadar, SenalClasificacion, Semaforo,
+  EstadoFuenteSecop, ProcedenciaRadar, SenalClasificacion, Semaforo,
 } from '../../types/sigp/licitacion'
 import { calcularSemaforo, esTerritorioNeg } from './semaforo'
 import type { EntradaSemaforo } from './semaforo'
+// El nombre de la fase vive en `bandejaLicitaciones.ts`, con su docblock de
+// por qué las dos condiciones son necesarias. Se IMPORTA en vez de repetir el
+// literal: una copia suelta de este string es la misma trampa de deriva que
+// `DEPARTAMENTOS_INGESTA` tenía (dos listas que nada obligaba a coincidir).
+import { FASE_MANIFESTACION } from './bandejaLicitaciones'
 import {
   coincideVocabulario, TERMINOS_NEG, NEGATIVOS_NEG, VOCABULARIO_NEG_VERSION,
 } from '../../types/sigp/vocabularioNeg'
@@ -239,6 +244,7 @@ export type DestinoMapeado =
   | 'cronograma.cierre'
   | 'url_proceso'
   | 'ofertas_recibidas'
+  | 'estado_fuente'
   | 'ganador.nit'
   | 'ganador.nombre'
   | 'oferta_ganador'
@@ -274,6 +280,10 @@ export const CAMPO_SECOP = {
   'cronograma.cierre': 'fecha_de_recepcion_de',
   url_proceso: 'urlproceso',
   ofertas_recibidas: 'respuestas_al_procedimiento',
+  // Estado que la FUENTE reporta. Se mapea desde el 4-dic-2026 — ver
+  // `ESTADO_FUENTE_SECOP` para los nueve valores medidos y por qué no toca
+  // `estado`.
+  estado_fuente: 'estado_del_procedimiento',
   'ganador.nit': 'nit_del_proveedor_adjudicado',
   'ganador.nombre': 'nombre_del_proveedor',
   oferta_ganador: 'valor_total_adjudicacion',
@@ -317,8 +327,17 @@ export const CAMPOS_NO_MAPEADOS: Partial<Record<CampoSecop, string>> = {
   respuestas_externas: 'Respuestas por fuera de SECOP II; no comparable con ofertas_recibidas.',
   conteo_de_respuestas_a_ofertas: 'Observaciones a las ofertas, no ofertas.',
   proveedores_unicos_con: 'Derivado de la plataforma; ofertas_recibidas es la medida que se validó.',
-  estado_del_procedimiento: 'Estado de SECOP; el del radar nace en detectada y lo mueve NEG.',
-  id_estado_del_procedimiento: 'Ídem, en numérico.',
+  // `estado_del_procedimiento` YA NO ESTÁ ACÁ (4-dic-2026). Decía: «Estado de
+  // SECOP; el del radar nace en detectada y lo mueve NEG». Era cierto en una
+  // mitad y falso en la otra: el estado del DOCUMENTO sí lo mueve NEG, pero de
+  // ahí no se sigue que el de la FUENTE no sirva. Si la entidad cancela el
+  // proceso, no enterarse cuesta horas de propuesta sobre algo que ya no
+  // existe — y 4.022 de 40.403 portafolios del filtro están Cancelado. Ahora
+  // se mapea a `estado_fuente`, que es un campo APARTE y refrescable; `estado`
+  // sigue protegido y sigue siendo de NEG.
+  id_estado_del_procedimiento:
+    'El mismo hecho que estado_del_procedimiento, en numérico. Con el texto '
+    + 'basta; dos columnas para el mismo dato son dos cosas que pueden divergir.',
   adjudicado: 'Si/No — se usa como señal interna del colapso, no se persiste: '
     + 'el estado del radar lo decide NEG, y "adjudicado a otro" no es un estado nuestro.',
   id_adjudicacion: 'Id del acto de adjudicación; en multi-adjudicación se repite y no desambigua.',
@@ -415,6 +434,32 @@ export function problemaPresupuesto(n: number | null): ProblemaPresupuesto {
   if (n === 0) return 'cero'
   if (n > TOPE_PRESUPUESTO_COP) return 'absurdo'
   return null
+}
+
+/**
+ * PISO DE PRESUPUESTO DEL RADAR.
+ *
+ * Decisión de Giovanny del 3-dic-2026: un proceso con presupuesto CONOCIDO
+ * menor a este valor no crea documento. Razón: los procesos pequeños consumen
+ * tanto tiempo como los grandes y no compensan.
+ *
+ * Es un piso de NACIMIENTO, no de ingesta: se aplica al plan de escritura
+ * (`planearEscritura`). Lo que ya está en la bandeja se sigue refrescando, y
+ * el reporte de ingesta —y su guard de presupuestos inservibles— sigue
+ * viendo todo lo que SECOP trajo.
+ */
+export const PISO_PRESUPUESTO_COP = 20_000_000
+
+/**
+ * ¿Queda bajo el piso? SOLO si el presupuesto se conoce (> 0) y es menor.
+ * Nulo, cero, ilegible, negativo o absurdo NO quedan bajo el piso: no se sabe
+ * cuánto valen, así que ENTRAN (en el documento mapeado todos ellos son 0,
+ * salvo la ilegibilidad, que también acaba en 0). Escrito en positivo a
+ * propósito: negar un `>= PISO` los excluiría sin avisar.
+ */
+export function bajoElPiso(presupuesto: number | null | undefined): boolean {
+  return typeof presupuesto === 'number'
+    && presupuesto > 0 && presupuesto < PISO_PRESUPUESTO_COP
 }
 
 /** Desfase horario de Colombia: sin horario de verano desde 1993 (trampa 7). */
@@ -606,8 +651,25 @@ export type { SenalClasificacion } from '../../types/sigp/licitacion'
 /**
  * Departamentos que NO entran a la bandeja pero SÍ se cuentan (B.1c).
  *
+ * ── HOY ESTÁ VACÍA, Y EL RASTRO SE QUEDA (4-dic-2026) ───────────────────────
+ * Los dos que la ocupaban —Antioquia y Boyacá— ENTRARON al radar por decisión
+ * de Giovanny del 4-dic-2026. El mecanismo se queda en pie porque es un
+ * instrumento de medición y sirve para el próximo departamento que alguien
+ * quiera mirar sin abrir; la lista vacía no es un olvido.
+ *
+ * Y se queda el texto de abajo, que es el que explica por qué la respuesta
+ * había sido NO. Vale leerlo entero antes de volver a cerrar un departamento,
+ * porque el umbral que fijaba —«volumen adjudicable sostenido», no conteo
+ * bruto— NO es el que movió la decisión: la movió que NEG ya tiene cuadrilla
+ * permanente en Tunja y Medellín y que ya ganó en los dos. La restricción que
+ * el texto llamaba real (capacidad de atender, no de encontrar) se resolvió
+ * por el lado de la capacidad, no por el del conteo.
+ *
+ * ── LO QUE DECÍA, Y SIGUE SIENDO CIERTO COMO MEDICIÓN ───────────────────────
+ *
  * NEG ganó en Antioquia y Boyacá, así que la pregunta "¿deberíamos abrirlos?"
- * es legítima. La respuesta de hoy es NO, y está medida, no intuida: el 24 %
+ * es legítima. La respuesta de entonces fue NO, y estaba medida, no intuida:
+ * el 24 %
  * de los descartes del registro de Karen son limitación territorial MiPyme, su
  * regla de logística mata la mayoría de lo de afuera, y SOLTEC multiplicó por
  * 17 su facturación sin salir de Bogotá. Profundidad antes que amplitud.
@@ -644,7 +706,7 @@ export type { SenalClasificacion } from '../../types/sigp/licitacion'
  * es, y la decisión se tomó igual porque la restricción real es la capacidad de
  * atender, no la de encontrar.
  */
-export const DEPARTAMENTOS_OBSERVADOS = ['Antioquia', 'Boyacá'] as const
+export const DEPARTAMENTOS_OBSERVADOS: readonly string[] = []
 
 export interface Clasificacion {
   veredicto: VeredictoRadar
@@ -805,6 +867,48 @@ export const VEREDICTOS_PERSISTIBLES: readonly VeredictoRadar[] = ['si', 'probab
 
 export const sePersiste = (v: VeredictoRadar): boolean =>
   (VEREDICTOS_PERSISTIBLES as readonly string[]).includes(v)
+
+// ── Estado del procedimiento en la FUENTE ────────────────────────────────────
+
+/**
+ * Los NUEVE valores que `estado_del_procedimiento` toma en el dataset,
+ * medidos con un `group by` sobre la colección completa el 4-dic-2026, con su
+ * volumen y sin un solo nulo (suman 9.115.792, el total exacto del conjunto):
+ *
+ *   Seleccionado 5.385.802 · Publicado 2.917.967 · Evaluación 577.657 ·
+ *   **Cancelado 158.834** · Borrador 41.379 · Abierto 22.395 ·
+ *   Aprobado 7.610 · En aprobación 3.980 · Suspendido 168.
+ *
+ * Y dentro del filtro del radar —los cuatro departamentos, las modalidades de
+ * ingesta, 12 meses— **4.022 portafolios de 40.403 están Cancelado**: uno de
+ * cada diez. No es un caso de borde.
+ *
+ * Se indexa por el texto NORMALIZADO, como `MODALIDAD_SECOP`, porque la
+ * trampa de las tildes ya costó una medición entera: un `LIKE '%MENOR
+ * CUANTIA%'` tecleado sin tildes devolvió 69 filas donde había 9.426.
+ */
+export const ESTADO_FUENTE_SECOP: Record<string, EstadoFuenteSecop> = {
+  'SELECCIONADO': 'seleccionado',
+  'PUBLICADO': 'publicado',
+  'EVALUACION': 'evaluacion',
+  'CANCELADO': 'cancelado',
+  'BORRADOR': 'borrador',
+  'ABIERTO': 'abierto',
+  'APROBADO': 'aprobado',
+  'EN APROBACION': 'en_aprobacion',
+  'SUSPENDIDO': 'suspendido',
+}
+
+/**
+ * Traduce el estado crudo de SECOP. `null` cuando no viene o cuando llega un
+ * valor que no está en los nueve medidos — un valor nuevo NO se inventa como
+ * «desconocido» dentro del vocabulario: se deja en `null` y el campo dice la
+ * verdad, que es que no se pudo leer.
+ */
+export function estadoFuenteDe(crudo: string | null | undefined): EstadoFuenteSecop | null {
+  if (crudo === null || crudo === undefined || crudo.trim() === '') return null
+  return ESTADO_FUENTE_SECOP[norm(crudo)] ?? null
+}
 
 // ── Modalidad ────────────────────────────────────────────────────────────────
 
@@ -1080,6 +1184,24 @@ export interface LicitacionDetectada {
    */
   /** Por qué lo trajo el radar. La forma vive en el tipo del documento. */
   radar: ProcedenciaRadar
+  /**
+   * EL ESTADO QUE LA FUENTE REPORTA HOY. `null` si el origen no lo trae o
+   * trae un valor fuera de los nueve medidos.
+   *
+   * ── POR QUÉ NO VA DENTRO DE `radar` (4-dic-2026) ─────────────────────────
+   * `radar` es PROCEDENCIA DEL NACIMIENTO y está en `CAMPOS_PROTEGIDOS`: se
+   * escribe una vez y no se refresca, porque es historia. Esto es lo
+   * contrario: es ESTADO y tiene que refrescarse en cada corrida, o un
+   * proceso cancelado ayer seguiría pareciendo vivo. Metido dentro de `radar`
+   * nunca se habría actualizado.
+   *
+   * ── Y NO ES `estado` ─────────────────────────────────────────────────────
+   * `estado` es la decisión de NEG y está protegido. Son dos hechos
+   * distintos: «la entidad canceló el proceso» y «NEG lo presentó». Los dos
+   * pueden ser ciertos a la vez, y el segundo no se borra porque llegue el
+   * primero.
+   */
+  estado_fuente: EstadoFuenteSecop | null
 }
 
 /** Metadatos del acto de ingesta — para el reporte y el triage, no para el doc. */
@@ -1125,6 +1247,12 @@ export interface RegistroIngesta {
 export function entradaSemaforoSecop(d: {
   modalidad: ModalidadLicitacion
   entidad: { departamento: string }
+  /**
+   * v1.2: la fase CORRIENTE del proceso tal como la trae el dataset. El
+   * motor del semáforo necesita saber si la manifestación de interés está
+   * abierta, y esto es lo único del origen que lo dice.
+   */
+  fase: string | null
 }): EntradaSemaforo {
   return {
     modalidad: d.modalidad,
@@ -1132,6 +1260,21 @@ export function entradaSemaforoSecop(d: {
     limitacion_mipyme: false,
     departamento: d.entidad.departamento,
     requiere_lectura: false,
+    // ── v1.2 · EL ÚNICO AMARILLO QUE EL RADAR SÍ PUEDE LEVANTAR ───────
+    //
+    // La condición es ESTRECHA a propósito: la fase corriente ES la
+    // manifestación, o sea la puerta está ABIERTA ahora. Un proceso que ya
+    // pasó a presentación de oferta no levanta este amarillo —aunque
+    // tampoco tenga la fecha— porque su situación es otra y tiene su propia
+    // sección: «llegaron tarde» (ver `clasificarManifestacion`). Pedir la
+    // fecha de un proceso que nadie pudo alcanzar es trabajo inútil con
+    // forma de obligación.
+    //
+    // Y la segunda mitad de la condición se cumple siempre acá: el radar
+    // escribe `cronograma.manifestacion: null` sin excepción, porque esa
+    // fecha no está en datos abiertos. Queda dicho para que, si algún día el
+    // dataset la trajera, este lugar se revise en vez de mentir.
+    manifestacion_sin_confirmar: d.fase === FASE_MANIFESTACION,
   }
 }
 
@@ -1268,10 +1411,14 @@ export function mapearProceso(
     ciudad: textoONull(f, CAMPO_SECOP['entidad.ciudad']) ?? '',
   }
 
-  const sem = calcularSemaforo(entradaSemaforoSecop({ modalidad: mod.modalidad, entidad }))
-
+  // La fase se lee ANTES del semáforo: desde la v1.2 el motor la necesita
+  // para el amarillo de manifestación sin confirmar.
   const fase = textoONull(f, CAMPO_SECOP.fase)
   const ref = separarFasesDeReferencia(texto(f, CAMPO_SECOP.numero_proceso), fase)
+
+  const sem = calcularSemaforo(entradaSemaforoSecop({
+    modalidad: mod.modalidad, entidad, fase,
+  }))
 
   const doc: LicitacionDetectada = {
     consecutivo: '',
@@ -1306,6 +1453,7 @@ export function mapearProceso(
       : { nombre: p.ganador.nombre, nit: p.ganador.nit ?? '' },
     manifestaciones: null,
     ofertas_recibidas: numeroSecop(f, CAMPO_SECOP.ofertas_recibidas),
+    estado_fuente: estadoFuenteDe(textoONull(f, CAMPO_SECOP.estado_fuente)),
     migrado: false,
     capacidad_manual: null,
     activa: true,
@@ -1469,6 +1617,48 @@ export interface EvidenciaSinTexto {
 export interface ReporteIngestaSecop {
   /** SOLO los persistibles: veredicto `si` o `probable` (trampa 13). */
   registros: RegistroIngesta[]
+  /**
+   * Los que NO nacen, pero que SÍ deben refrescar un documento que ya exista.
+   *
+   * ── LOS FILTROS DECIDEN EL NACIMIENTO, NO LA VIDA (decisión del 4-dic) ──
+   * Desde la v1.2 entran acá TODOS los descartados, sea cual sea la señal:
+   * `codigo_fuera_de_familia`, `sin_codigo_ni_texto`, `texto_vetado` y
+   * `fuera_de_territorio`. El principio es uno y se aplica entero: un
+   * documento que YA EXISTE se sigue actualizando aunque la fila de hoy no
+   * pase el filtro de entrada. Nunca crea — eso sería ampliar el filtro de
+   * nacimiento, que es otra decisión y no es esta.
+   *
+   * El piso de presupuesto ya se comportaba así desde el PR #303, y por eso
+   * no aparece en esta lista: `planearEscritura` lo evalúa SOLO en la rama de
+   * creación, así que un proceso bajo el piso que ya tiene documento siempre
+   * se refrescó. Esta lista le da la misma forma a las otras cuatro señales.
+   *
+   * ── POR QUÉ ERA UN DEFECTO Y NO UNA OMISIÓN MENOR ───────────────────────
+   * La familia UNSPSC es propiedad de la FILA, no del proceso: el mismo
+   * proceso declara un código distinto en cada fase, y al pasar de
+   * «Pré-Calificación» a «Presentación de oferta» puede salirse de la
+   * familia. Esa fila se descartaba acá y el documento que ya existía en
+   * Firestore DEJABA DE REFRESCARSE — se quedaba con la fecha de cierre y el
+   * estado de la fase vieja. Se midieron 50 así. Lo mismo vale para las otras
+   * señales: el texto del objeto y hasta el departamento cambian entre fases.
+   *
+   * ── POR QUÉ EXISTE ESTA SEGUNDA LISTA (4-dic-2026) ──────────────────────
+   * La familia UNSPSC es propiedad de la FILA, no del proceso: el mismo
+   * proceso declara un código distinto en cada fase, y al pasar de
+   * «Pré-Calificación» a «Presentación de oferta» puede salirse de la
+   * familia. Antes, esa fila se descartaba acá y el documento que ya existía
+   * en Firestore DEJABA DE REFRESCARSE — se quedaba con la fecha de cierre y
+   * el estado de la fase vieja. Se midieron 50 así.
+   *
+   * El filtro de familia es de NACIMIENTO, no de refresco. Misma forma que el
+   * piso de $20M: un proceso bajo el piso no crea documento, pero uno que ya
+   * tiene documento se sigue actualizando.
+   *
+   * NO entran acá las otras señales de descarte —`fuera_de_territorio`,
+   * `texto_vetado`, `sin_codigo_ni_texto`—: cada una es otra pregunta y
+   * ninguna fue medida. `planearEscritura` jamás crea con esta lista.
+   */
+  registros_solo_refresco: RegistroIngesta[]
   filas_vistas: number
   /** Procesos distintos vistos, persistibles o no. */
   procesos_vistos: number
@@ -1558,6 +1748,7 @@ export function ingerirSecop(
   // producen conteo — decenas de miles de registros de comida y software no
   // entran a Firestore, pero tampoco desaparecen sin dejar número.
   const registros: RegistroIngesta[] = []
+  const registros_solo_refresco: RegistroIngesta[] = []
   let procesos_vistos = 0
   for (const p of colapsados) {
     const r = mapearProceso(
@@ -1584,6 +1775,11 @@ export function ingerirSecop(
     if (c.negativo_ignorado !== null) descartes.negativos_ignorados++
     if (sePersiste(c.veredicto)) { registros.push(r); continue }
     descartes.total++
+    // Se descarta para NACER y se guarda para REFRESCAR, cualquiera sea la
+    // señal (v1.2: los filtros deciden el nacimiento, no la vida). El conteo
+    // de descartes NO cambia: sigue siendo un descarte, y la cifra histórica
+    // de la corrida tiene que seguir significando lo mismo.
+    registros_solo_refresco.push(r)
     if (c.senal === 'codigo_fuera_de_familia') descartes.codigo_fuera_de_familia++
     if (c.senal === 'sin_codigo_ni_texto') descartes.sin_codigo_ni_texto++
     if (c.senal === 'texto_vetado') descartes.texto_vetado++
@@ -1677,6 +1873,7 @@ export function ingerirSecop(
 
   return {
     registros,
+    registros_solo_refresco,
     filas_vistas: filas.length,
     procesos_vistos,
     procesos,

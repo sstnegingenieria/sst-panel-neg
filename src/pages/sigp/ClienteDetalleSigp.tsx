@@ -8,7 +8,7 @@ import { doc, getDoc } from 'firebase/firestore'
 import { db } from '../../firebase/config'
 import LpusTable from '../../components/sigp/lpus/LpusTable'
 import ImportarLpuWizard from '../../components/sigp/lpus/ImportarLpuWizard'
-import ClientesForm, { ClienteFormData } from '../../components/sigp/clientes/ClientesForm'
+import ClientesForm, { ClienteFormData, payloadCliente } from '../../components/sigp/clientes/ClientesForm'
 import SedesSolicitantesConfig from '../../components/sigp/actividades/SedesSolicitantesConfig'
 import { useModal } from '../../hooks/useModal'
 import { useLpus } from '../../hooks/sigp/useLpus'
@@ -17,6 +17,7 @@ import { toast } from '../../components/shared/Toast'
 import { useAuth } from '../../contexts/AuthContext'
 import { puedeGestionarClientesUI, puedeGestionarLpusUI } from '../../types/sigp/permisos'
 import type { Cliente } from '../../types/sigp/cliente'
+import { tipoIdentificacionDe, TIPO_IDENTIFICACION_CLIENTE_CORTA } from '../../types/sigp/cliente'
 
 type Pestana = 'info' | 'lpu'
 
@@ -68,7 +69,9 @@ export default function ClienteDetalleSigp() {
   const handleSave = async (data: ClienteFormData) => {
     if (!cliente) return
     try {
-      await update('clientes', cliente.id, data)
+      // payloadCliente: resuelve la marca identificacion_pendiente (deleteField al
+      // registrar el NIT real — jamás false).
+      await update('clientes', cliente.id, payloadCliente(data, cliente))
       toast('Cliente actualizado')
       await load()
     } catch {
@@ -106,7 +109,14 @@ export default function ClienteDetalleSigp() {
         <div>
           <h1 className="text-2xl font-bold text-gray-800">{c.nombre}</h1>
           <p className="text-sm text-gray-500 mt-0.5">
-            NIT {c.nit}
+            {c.identificacion_pendiente ? (
+              <span title="La entidad aún no tiene identificación asignada. Cuando llegue: ✎ Editar → desmarcar «Identificación en trámite» → registrarla — la marca se quita sola."
+                className="inline-flex px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 cursor-help">
+                Identificación en trámite
+              </span>
+            ) : (
+              <>{TIPO_IDENTIFICACION_CLIENTE_CORTA[tipoIdentificacionDe(c)]} {c.nit}</>
+            )}
             <span className={`ml-2 inline-flex px-2 py-0.5 rounded-full text-xs font-semibold ${
               c.estado === 'activo' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-500'
             }`}>

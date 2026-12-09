@@ -155,7 +155,7 @@ describe('P2-2 SB5 — asignacionesASenalar: la señal apunta a la ASIGNACIÓN a
 describe('ajuste 1 — con alcance_desactualizado la utilidad NO muestra número', () => {
   const p = {
     id: 'x', estado: 'ejecutado',
-    preliquidacion: { valor_venta: 1_000_000, valor_contratista: 700_000, anticipo_pct: 50, definida_por: 'u', fecha_definicion: Timestamp.now() },
+    preliquidacion: { valor_venta: 1_000_000, valor_venta_antes_iva: 1_000_000, valor_contratista: 700_000, anticipo_pct: 50, definida_por: 'u', fecha_definicion: Timestamp.now() },
   } as unknown as Proyecto
 
   it('sin flag → utilidad real normal; con flag → null (pendiente de revisar)', () => {

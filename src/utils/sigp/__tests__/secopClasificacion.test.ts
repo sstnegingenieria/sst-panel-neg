@@ -30,8 +30,10 @@ import {
   construirResumenCorrida, CAMPO_SECOP, texto,
   CLASES_CON_ADJUDICACION_NEG, CATALOGO_UNSPC_NEG, FAMILIAS_RUP_NEG,
   origenCodigoNeg, esDepartamentoObservado, DEPARTAMENTOS_OBSERVADOS,
+  estadoFuenteDe,
   type FilaSecop,
 } from '../secopMapeo'
+import { ESTADOS_FUENTE_SECOP } from '../../../types/sigp/licitacion'
 
 const hash = (s: string) => createHash('sha1').update(s, 'utf8').digest('hex').slice(0, 8)
 type Caso = { consulta: string; filas: FilaSecop[] }
@@ -377,22 +379,23 @@ describe('las tres CLASES con adjudicación probada (B.1c)', () => {
     expect(origenCodigoNeg('V1.30171706')).toBe('clase')
   })
 
-  it('con las filas REALES: 2 de los 3 ganados entran, el de Boyacá se cuenta', () => {
+  it('con las filas REALES: desde el 4-dic-2026 entran LOS TRES ganados', () => {
+    // Este caso es el que mejor muestra lo que cambió. Son tres contratos que
+    // NEG GANÓ de verdad; los tres califican por código. Hasta el 3-dic-2026
+    // entraban dos, y el de Boyacá se quedaba fuera del territorio y solo se
+    // contaba. Con Boyacá dentro del radar, entra también.
     const filas = caso('ganados_neg_fuera_de_familia')
     expect(filas).toHaveLength(3)
     const rep = ingerirSecop(filas, hash)
     expect(rep.procesos_vistos).toBe(3)
-    // Los tres son de las clases nuevas, así que por CÓDIGO ya califican…
     expect(rep.por_senal.codigo_fuera_de_familia).toBe(0)
-    // …pero uno está en Boyacá y el territorio lo deja afuera: 2 persistidos.
-    expect(rep.procesos).toBe(2)
+    expect(rep.procesos).toBe(3)
     const porClase = rep.por_senal.codigo_en_clase_con_texto + rep.por_senal.codigo_en_clase_sin_texto
-    expect(porClase).toBe(2)
-    expect(rep.descartes.fuera_de_territorio).toBe(1)
-    expect(rep.observados.total).toBe(1)
-    expect(rep.observados.habrian_calificado).toBe(1)
-    expect(rep.observados.ejemplos[0].departamento).toBe('Boyacá')
-    expect(rep.observados.ejemplos[0].senal_previa).toMatch(/^codigo_en_clase_/)
+    expect(porClase).toBe(3)
+    // Y ya no hay nada «dejado pasar» en este caso: cero fuera de territorio.
+    expect(rep.descartes.fuera_de_territorio).toBe(0)
+    expect(rep.observados.total).toBe(0)
+    expect(rep.observados.habrian_calificado).toBe(0)
   })
 
   it('los 3 que ganó SIN código entran como PROBABLE', () => {
@@ -464,19 +467,82 @@ describe('los que entran por evidencia sin que el texto lo diga', () => {
   })
 })
 
-describe('Antioquia y Boyacá: no se abren, se cuentan (B.1c)', () => {
-  it('los departamentos observados son exactamente dos', () => {
-    expect(DEPARTAMENTOS_OBSERVADOS).toEqual(['Antioquia', 'Boyacá'])
-    expect(esDepartamentoObservado('antioquia')).toBe(true)
-    expect(esDepartamentoObservado('BOYACA')).toBe(true)      // sin tilde
+describe('estado_fuente — lo que la ENTIDAD dice del proceso (4-dic-2026)', () => {
+  const conEstado = (crudo: string | undefined): FilaSecop => ({
+    ...una('minima_limpia'),
+    ...(crudo === undefined ? {} : { estado_del_procedimiento: crudo }),
+  })
+
+  it('traduce los nueve valores medidos del dataset', () => {
+    const esperado: Record<string, string> = {
+      'Seleccionado': 'seleccionado', 'Publicado': 'publicado',
+      'Evaluación': 'evaluacion', 'Cancelado': 'cancelado',
+      'Borrador': 'borrador', 'Abierto': 'abierto', 'Aprobado': 'aprobado',
+      'En aprobación': 'en_aprobacion', 'Suspendido': 'suspendido',
+    }
+    expect(Object.keys(esperado)).toHaveLength(ESTADOS_FUENTE_SECOP.length)
+    for (const [crudo, limpio] of Object.entries(esperado)) {
+      expect(estadoFuenteDe(crudo), crudo).toBe(limpio)
+    }
+  })
+
+  it('tolera las tildes perdidas, que es la trampa que ya costó una medición', () => {
+    expect(estadoFuenteDe('EVALUACION')).toBe('evaluacion')
+    expect(estadoFuenteDe('evaluación')).toBe('evaluacion')
+    expect(estadoFuenteDe('  Cancelado  ')).toBe('cancelado')
+    expect(estadoFuenteDe('en aprobacion')).toBe('en_aprobacion')
+  })
+
+  it('un valor nuevo o ausente da null, NO un «desconocido» inventado', () => {
+    // Si SECOP agrega un décimo estado, el campo dice la verdad —no se pudo
+    // leer— en vez de meterlo al vocabulario como si se hubiera medido.
+    expect(estadoFuenteDe('Reformulado')).toBeNull()
+    expect(estadoFuenteDe('')).toBeNull()
+    expect(estadoFuenteDe(null)).toBeNull()
+    expect(estadoFuenteDe(undefined)).toBeNull()
+  })
+
+  it('el documento que nace lleva el estado de la fuente', () => {
+    const rep = ingerirSecop([conEstado('Cancelado')], hash)
+    expect(rep.registros).toHaveLength(1)
+    expect(rep.registros[0].doc.estado_fuente).toBe('cancelado')
+    // Y el estado de NEG nace donde siempre: en detectada, intacto.
+    expect(rep.registros[0].doc.estado).toBe('detectada')
+  })
+
+  it('las fixtures REALES ya traen la columna, y se lee', () => {
+    // `minima_limpia` es una fila real del dataset: trae 'Seleccionado'.
+    // Vale fijarlo, porque es la prueba de que la columna existe en el origen
+    // y no solo en el `Record` de arriba.
+    const rep = ingerirSecop([una('minima_limpia')], hash)
+    expect(rep.registros[0].doc.estado_fuente).toBe('seleccionado')
+  })
+
+  it('sin la columna, el documento nace con null y no se rompe', () => {
+    const sinColumna = { ...una('minima_limpia') } as Record<string, unknown>
+    delete sinColumna.estado_del_procedimiento
+    const rep = ingerirSecop([sinColumna as FilaSecop], hash)
+    expect(rep.registros[0].doc.estado_fuente).toBeNull()
+  })
+})
+
+describe('la frontera de territorio, con Boyacá y Antioquia dentro (4-dic-2026)', () => {
+  it('ya no quedan departamentos OBSERVADOS, y la lista vacía es a propósito', () => {
+    // Antioquia y Boyacá eran los dos únicos. Entraron al radar, así que la
+    // lista quedó vacía. El mecanismo NO se borró: sirve para el próximo
+    // departamento que alguien quiera mirar sin abrir.
+    expect(DEPARTAMENTOS_OBSERVADOS).toEqual([])
+    expect(esDepartamentoObservado('antioquia')).toBe(false)
+    expect(esDepartamentoObservado('BOYACA')).toBe(false)
     expect(esDepartamentoObservado('Cundinamarca')).toBe(false)
   })
 
   it('el territorio se aplica DESPUÉS de clasificar: por eso hay qué contar', () => {
     // Al revés no habría nada que medir — y lo que se mide es exactamente
-    // "qué estamos dejando pasar".
+    // "qué estamos dejando pasar". El departamento de la prueba se movió a
+    // Atlántico: Antioquia ya está dentro y no deja nada afuera.
     const c = clasificarProceso('V1.72101500', 'MANTENIMIENTO DE CUBIERTAS', TERMINOS_NEG,
-      { departamento: 'Antioquia' })
+      { departamento: 'Atlántico' })
     expect(c.veredicto).toBe('no')
     expect(c.senal).toBe('fuera_de_territorio')
     expect(c.habria_calificado).toBe(true)
@@ -485,13 +551,26 @@ describe('Antioquia y Boyacá: no se abren, se cuentan (B.1c)', () => {
 
   it('lo que NO habría calificado igual no cuenta como pérdida', () => {
     const c = clasificarProceso('V1.90101600', 'SUMINISTRO DE REFRIGERIOS', TERMINOS_NEG,
-      { departamento: 'Boyacá' })
+      { departamento: 'Valle del Cauca' })
     expect(c.senal).toBe('fuera_de_territorio')
     expect(c.habria_calificado).toBe(false)
   })
 
+  it('BOYACÁ Y ANTIOQUIA YA NO SE MARCAN FUERA', () => {
+    // El corazón de la corrección. Si alguien revierte `DEPARTAMENTOS_NEG`
+    // sin darse cuenta, cae acá.
+    for (const d of ['Boyacá', 'Antioquia', 'boyaca', 'ANTIOQUIA']) {
+      const c = clasificarProceso('V1.72101500', 'MANTENIMIENTO DE CUBIERTAS',
+        TERMINOS_NEG, { departamento: d })
+      expect(c.veredicto, d).toBe('si')
+      expect(c.senal, d).not.toBe('fuera_de_territorio')
+      expect(c.habria_calificado, d).toBe(false)
+    }
+  })
+
   it('en el territorio nada se marca fuera', () => {
-    for (const d of ['Distrito Capital de Bogotá', 'Cundinamarca', 'distrito capital de bogota']) {
+    for (const d of ['Distrito Capital de Bogotá', 'Cundinamarca', 'distrito capital de bogota',
+      'Boyacá', 'Antioquia']) {
       const c = clasificarProceso('V1.72101500', 'MANTENIMIENTO', TERMINOS_NEG, { departamento: d })
       expect(c.veredicto, d).toBe('si')
       expect(c.habria_calificado, d).toBe(false)
@@ -693,9 +772,78 @@ describe('agregado de la corrida', () => {
     expect(rep.descartes.codigo_fuera_de_familia).toBe(40)
     expect(rep.descartes.con_texto_coincidente).toBe(40)
     expect(rep.descartes.ejemplos_con_texto_coincidente).toHaveLength(10)
+
+    // 4-dic-2026: los 40 siguen siendo descartes para NACER —la cifra de
+    // arriba no se movió— y además quedan disponibles para REFRESCAR un
+    // documento que ya exista. Las dos listas son disjuntas.
+    expect(rep.registros).toHaveLength(0)
+    expect(rep.registros_solo_refresco).toHaveLength(40)
+    const ids = new Set(rep.registros.map(r => r.meta.doc_id))
+    for (const r of rep.registros_solo_refresco) expect(ids.has(r.meta.doc_id)).toBe(false)
+  })
+
+  it('v1.2: CUALQUIER descarte entra a la lista de refresco, no solo el de familia', () => {
+    // CAMBIO DE PREMISA (4-dic-2026, aprobado). Hasta la v1.1 la lista era
+    // solo para el caso medido —código UNSPSC fuera de la familia— porque
+    // territorio, veto de texto y «sin código ni texto» no se habían medido.
+    //
+    // La premisa era la equivocada, no la medición: **los filtros deciden el
+    // NACIMIENTO, no la vida.** Un documento que ya existe en la colección lo
+    // está trabajando alguien, y dejar de refrescarlo porque hoy falla un
+    // filtro de nacimiento lo congela con los datos del día en que entró —el
+    // cierre, la fase, el estado de la fuente— sin que nadie se entere. El
+    // piso de $20M ya se comportaba así desde #303; esto extiende la misma
+    // regla a las demás señales.
+    //
+    // Lo que NO cambia, y es la mitad del punto: el descarte sigue contado
+    // como descarte, y refrescar NUNCA crea. Quien no tenga documento no
+    // aparece: eso lo garantiza el paso 4 de `functions-radar/src/index.ts`,
+    // que solo refresca lo que encuentra en el índice de identidad.
+    const fuera: FilaSecop = {
+      ...una('minima_limpia'),
+      departamento_entidad: 'Amazonas',
+    }
+    const rep = ingerirSecop([fuera], hash)
+    expect(rep.descartes.fuera_de_territorio).toBe(1)   // la cifra no se movió
+    expect(rep.registros).toHaveLength(0)               // no nace
+    expect(rep.registros_solo_refresco).toHaveLength(1) // pero se refresca si existe
+  })
+
+  it('las dos listas son DISJUNTAS: nada nace y se refresca a la vez', () => {
+    // Es la invariante que hace que la cifra del resumen de corrida se pueda
+    // leer: `refrescados` y `creados` nunca cuentan el mismo proceso.
+    const rep = ingerirSecop([
+      una('minima_limpia'),
+      { ...una('minima_limpia'), id_del_proceso: 'CO1.REQ.VETO1', departamento_entidad: 'Amazonas' },
+      { ...una('minima_limpia'), id_del_proceso: 'CO1.REQ.VETO2', codigo_principal_de_categoria: 'V1.81112200' },
+    ], hash)
+    const nacen = new Set(rep.registros.map(r => r.meta.doc_id))
+    expect(nacen.size).toBeGreaterThan(0)
+    expect(rep.registros_solo_refresco).toHaveLength(2)
+    for (const r of rep.registros_solo_refresco) {
+      expect(nacen.has(r.meta.doc_id)).toBe(false)
+    }
   })
 
   it('la muestra del contador territorial también está acotada', () => {
+    // Atlántico en vez de Antioquia: desde el 4-dic-2026 Antioquia está DENTRO
+    // del radar y no deja nada afuera que contar.
+    const base: FilaSecop = {
+      ...una('minima_limpia'),
+      departamento_entidad: 'Atlántico',
+    }
+    const muchas: FilaSecop[] = []
+    for (let i = 0; i < 25; i++) muchas.push({ ...base, id_del_proceso: `CO1.REQ.ATL${i}` })
+    const rep = ingerirSecop(muchas, hash)
+    expect(rep.observados.total).toBe(25)
+    expect(rep.observados.habrian_calificado).toBe(25)
+    expect(rep.observados.ejemplos).toHaveLength(10)
+    expect(rep.procesos).toBe(0)
+  })
+
+  it('los MISMOS procesos, con Antioquia, ahora SÍ entran', () => {
+    // El contraste que vale la pena fijar: lo único que cambió es el
+    // departamento. Antes los 25 se contaban y se tiraban; ahora nacen.
     const base: FilaSecop = {
       ...una('minima_limpia'),
       departamento_entidad: 'Antioquia',
@@ -703,9 +851,8 @@ describe('agregado de la corrida', () => {
     const muchas: FilaSecop[] = []
     for (let i = 0; i < 25; i++) muchas.push({ ...base, id_del_proceso: `CO1.REQ.ANT${i}` })
     const rep = ingerirSecop(muchas, hash)
-    expect(rep.observados.total).toBe(25)
-    expect(rep.observados.habrian_calificado).toBe(25)
-    expect(rep.observados.ejemplos).toHaveLength(10)
-    expect(rep.procesos).toBe(0)
+    expect(rep.observados.total).toBe(0)
+    expect(rep.descartes.fuera_de_territorio).toBe(0)
+    expect(rep.procesos).toBe(25)
   })
 })

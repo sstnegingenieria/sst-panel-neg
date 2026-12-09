@@ -1,0 +1,556 @@
+{
+ "medido_en": "2026-12-03T03:29:07.336Z",
+ "ventana_dias": 90,
+ "sin_fecha": 2854,
+ "vivos_sin_desenlace": 54822,
+ "percentiles_habiles": {
+  "p25": 78,
+  "p50": 93.5,
+  "p75": 115.75,
+  "p90": 130.5,
+  "p95": 143.5,
+  "p99": 164.24999999999991
+ },
+ "dias": [
+  {
+   "dia": "2026-08-28",
+   "portafolios": 74,
+   "filas": 74,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-08-29",
+   "portafolios": 2,
+   "filas": 2,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-08-30",
+   "portafolios": 1,
+   "filas": 1,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-08-31",
+   "portafolios": 74,
+   "filas": 74,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-01",
+   "portafolios": 94,
+   "filas": 94,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-02",
+   "portafolios": 85,
+   "filas": 85,
+   "sinCategoria": 1
+  },
+  {
+   "dia": "2026-09-03",
+   "portafolios": 76,
+   "filas": 76,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-04",
+   "portafolios": 78,
+   "filas": 78,
+   "sinCategoria": 1
+  },
+  {
+   "dia": "2026-09-05",
+   "portafolios": 2,
+   "filas": 2,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-06",
+   "portafolios": 4,
+   "filas": 4,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-07",
+   "portafolios": 85,
+   "filas": 85,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-08",
+   "portafolios": 77,
+   "filas": 77,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-09",
+   "portafolios": 82,
+   "filas": 82,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-10",
+   "portafolios": 77,
+   "filas": 77,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-11",
+   "portafolios": 85,
+   "filas": 85,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-12",
+   "portafolios": 1,
+   "filas": 1,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-13",
+   "portafolios": 3,
+   "filas": 3,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-14",
+   "portafolios": 84,
+   "filas": 84,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-15",
+   "portafolios": 94,
+   "filas": 94,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-16",
+   "portafolios": 83,
+   "filas": 83,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-17",
+   "portafolios": 73,
+   "filas": 73,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-18",
+   "portafolios": 78,
+   "filas": 78,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-19",
+   "portafolios": 1,
+   "filas": 1,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-20",
+   "portafolios": 2,
+   "filas": 2,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-21",
+   "portafolios": 85,
+   "filas": 85,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-22",
+   "portafolios": 70,
+   "filas": 70,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-23",
+   "portafolios": 75,
+   "filas": 75,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-24",
+   "portafolios": 69,
+   "filas": 69,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-25",
+   "portafolios": 65,
+   "filas": 66,
+   "sinCategoria": 1
+  },
+  {
+   "dia": "2026-09-26",
+   "portafolios": 6,
+   "filas": 6,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-27",
+   "portafolios": 1,
+   "filas": 1,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-28",
+   "portafolios": 82,
+   "filas": 82,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-29",
+   "portafolios": 69,
+   "filas": 69,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-09-30",
+   "portafolios": 93,
+   "filas": 93,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-01",
+   "portafolios": 84,
+   "filas": 85,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-02",
+   "portafolios": 98,
+   "filas": 98,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-03",
+   "portafolios": 4,
+   "filas": 4,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-04",
+   "portafolios": 2,
+   "filas": 2,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-05",
+   "portafolios": 96,
+   "filas": 96,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-06",
+   "portafolios": 115,
+   "filas": 115,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-07",
+   "portafolios": 90,
+   "filas": 90,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-08",
+   "portafolios": 77,
+   "filas": 77,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-09",
+   "portafolios": 90,
+   "filas": 90,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-10",
+   "portafolios": 1,
+   "filas": 1,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-11",
+   "portafolios": 2,
+   "filas": 2,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-12",
+   "portafolios": 2,
+   "filas": 2,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-13",
+   "portafolios": 118,
+   "filas": 118,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-14",
+   "portafolios": 103,
+   "filas": 103,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-15",
+   "portafolios": 91,
+   "filas": 91,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-16",
+   "portafolios": 75,
+   "filas": 75,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-17",
+   "portafolios": 1,
+   "filas": 1,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-18",
+   "portafolios": 3,
+   "filas": 3,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-19",
+   "portafolios": 100,
+   "filas": 100,
+   "sinCategoria": 1
+  },
+  {
+   "dia": "2026-10-20",
+   "portafolios": 118,
+   "filas": 118,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-21",
+   "portafolios": 104,
+   "filas": 104,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-22",
+   "portafolios": 95,
+   "filas": 95,
+   "sinCategoria": 1
+  },
+  {
+   "dia": "2026-10-23",
+   "portafolios": 86,
+   "filas": 86,
+   "sinCategoria": 1
+  },
+  {
+   "dia": "2026-10-24",
+   "portafolios": 3,
+   "filas": 3,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-25",
+   "portafolios": 6,
+   "filas": 6,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-26",
+   "portafolios": 96,
+   "filas": 96,
+   "sinCategoria": 1
+  },
+  {
+   "dia": "2026-10-27",
+   "portafolios": 97,
+   "filas": 97,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-10-28",
+   "portafolios": 125,
+   "filas": 125,
+   "sinCategoria": 2
+  },
+  {
+   "dia": "2026-10-29",
+   "portafolios": 103,
+   "filas": 104,
+   "sinCategoria": 4
+  },
+  {
+   "dia": "2026-10-30",
+   "portafolios": 115,
+   "filas": 115,
+   "sinCategoria": 2
+  },
+  {
+   "dia": "2026-10-31",
+   "portafolios": 5,
+   "filas": 5,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-11-01",
+   "portafolios": 1,
+   "filas": 1,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-11-02",
+   "portafolios": 2,
+   "filas": 2,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-11-03",
+   "portafolios": 87,
+   "filas": 87,
+   "sinCategoria": 1
+  },
+  {
+   "dia": "2026-11-04",
+   "portafolios": 106,
+   "filas": 106,
+   "sinCategoria": 2
+  },
+  {
+   "dia": "2026-11-05",
+   "portafolios": 111,
+   "filas": 111,
+   "sinCategoria": 4
+  },
+  {
+   "dia": "2026-11-06",
+   "portafolios": 120,
+   "filas": 120,
+   "sinCategoria": 3
+  },
+  {
+   "dia": "2026-11-07",
+   "portafolios": 2,
+   "filas": 2,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-11-08",
+   "portafolios": 1,
+   "filas": 1,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-11-09",
+   "portafolios": 117,
+   "filas": 117,
+   "sinCategoria": 2
+  },
+  {
+   "dia": "2026-11-10",
+   "portafolios": 116,
+   "filas": 116,
+   "sinCategoria": 4
+  },
+  {
+   "dia": "2026-11-11",
+   "portafolios": 145,
+   "filas": 145,
+   "sinCategoria": 2
+  },
+  {
+   "dia": "2026-11-12",
+   "portafolios": 117,
+   "filas": 117,
+   "sinCategoria": 3
+  },
+  {
+   "dia": "2026-11-13",
+   "portafolios": 122,
+   "filas": 122,
+   "sinCategoria": 7
+  },
+  {
+   "dia": "2026-11-14",
+   "portafolios": 3,
+   "filas": 3,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-11-16",
+   "portafolios": 3,
+   "filas": 3,
+   "sinCategoria": 0
+  },
+  {
+   "dia": "2026-11-17",
+   "portafolios": 159,
+   "filas": 159,
+   "sinCategoria": 6
+  },
+  {
+   "dia": "2026-11-18",
+   "portafolios": 116,
+   "filas": 116,
+   "sinCategoria": 8
+  },
+  {
+   "dia": "2026-11-19",
+   "portafolios": 137,
+   "filas": 140,
+   "sinCategoria": 7
+  },
+  {
+   "dia": "2026-11-20",
+   "portafolios": 139,
+   "filas": 139,
+   "sinCategoria": 3
+  },
+  {
+   "dia": "2026-11-21",
+   "portafolios": 3,
+   "filas": 3,
+   "sinCategoria": 1
+  },
+  {
+   "dia": "2026-11-23",
+   "portafolios": 174,
+   "filas": 174,
+   "sinCategoria": 9
+  },
+  {
+   "dia": "2026-11-24",
+   "portafolios": 153,
+   "filas": 153,
+   "sinCategoria": 16
+  },
+  {
+   "dia": "2026-11-25",
+   "portafolios": 136,
+   "filas": 136,
+   "sinCategoria": 12
+  },
+  {
+   "dia": "2026-11-26",
+   "portafolios": 113,
+   "filas": 113,
+   "sinCategoria": 16
+  },
+  {
+   "dia": "2026-11-27",
+   "portafolios": 122,
+   "filas": 122,
+   "sinCategoria": 30
+  }
+ ]
+}

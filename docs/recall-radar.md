@@ -34,6 +34,133 @@ cada pérdida, porque arreglar la equivocada no cambia nada:
 
 ---
 
+## 1-bis. La puerta que la inferencia NO puede cerrar
+
+> **Regla de negocio de Giovanny, 7-dic-2026.** La creación del proceso
+> nunca se suprime por inferencia de manifestación; solo el cierre de ofertas
+> vencido al nacer suprime el T0. Ante duda, se crea, se marca
+> `MANIFESTACION_SIN_CONFIRMAR` y se audita.
+
+Las cuatro puertas de arriba son las únicas que deciden si un proceso NACE, y
+ninguna de ellas mira la manifestación de interés. Esta sección existe para
+que eso no se reabra por buena intención: la tentación es real —si la fase
+dice «presentación de oferta» y hubo manifestación antes, *parece* que la
+puerta ya cerró y que crear el documento es ruido— y ceder a ella es
+exactamente el descarte silencioso que el panel no debe hacer.
+
+El principio es de Giovanny: **un proceso donde la manifestación todavía
+podría ser viable no debe salir de la bandeja en silencio.** Tiene que quedar
+visible para que alguien lo audite. Eso manda sobre la inferencia de fase.
+
+### La asimetría, en una línea cada una
+
+| qué se sabe | de dónde sale | qué le pasa al proceso |
+|---|---|---|
+| **Dato duro**: el cierre de ofertas ya estaba vencido cuando el radar lo encontró | `cronograma.cierre` contra `creado_en`, las dos fechas en el documento | No nace, y si ya existe no se le reclama: no hay T0. Es la lógica «nació vencida» |
+| **Inferencia**: la fase sugiere que la manifestación cerró, pero no hay fecha que lo pruebe (`cronograma.manifestacion: null`) | `radar.fase` + `radar.fases_previas` | **Nace igual.** Queda visible en la bandeja, en el grupo que le corresponda, para auditoría |
+
+La diferencia no es de grado: una es una fecha comparada con otra fecha, y la
+otra es un razonamiento sobre el flujo de la menor cuantía. El límite de
+manifestación **no está en datos abiertos** (medido: ausente en el 85,8 % de
+10.421 procesos), así que la inferencia nunca va a poder probar lo que afirma.
+
+### Dónde está esto en el código
+
+- **La puerta del nacimiento no puede ver la manifestación.**
+  `clasificarProceso` en `src/utils/sigp/secopMapeo.ts` recibe
+  `(categoria, objeto, terminos, contexto, negativos)`: ni fase, ni
+  cronograma. No es que no la consulte — es que no la tiene.
+- **El plan de escritura tampoco.** `planearEscritura` en
+  `src/utils/sigp/radarCorrida.ts` tiene dos ramas que no crean: el filtro de
+  familia (los de `soloRefresco`, que refrescan si ya existen y nada más) y el
+  piso de $20M. Ninguna lee `cronograma.manifestacion`, `radar.fase` ni
+  `radar.fases_previas`.
+- **Y la prueba más fuerte es de construcción:** `secopMapeo` escribe
+  `cronograma.manifestacion: null` en **todos** los procesos que nacen del
+  radar, porque esa fecha no existe en la fuente. Si `null` suprimiera la
+  creación, el radar no crearía ni uno.
+- **La inferencia existe, y corre después.** `manifestacionCerrada` —fase de
+  presentación de oferta **y** manifestación entre las fases previas— solo se
+  usa en `clasificarManifestacion` (para elegir en qué grupo se muestra) y en
+  `porQueNoAlcanza` (para la frase de la fila). Las dos corren en el panel,
+  leyendo documentos que ya existen.
+- **Nada sale de la vista.** `repartirRadar` es una partición exhaustiva en
+  **cuatro** grupos —sin fecha, vigentes, no alcanza, revisión de gerencia— y
+  los cuatro se pintan. Un proceso no puede caer en ninguno. *(Eran cinco: el
+  quinto, «llegaron tarde», lo eliminó la instrucción 15; ver abajo.)*
+
+### ⚠ REVISADO el 8-dic-2026 por la instrucción 15 — el amarillo ya cubre al inferido
+
+Lo que decía esta subsección quedó **obsoleto**, y se deja dicho en vez de
+reescribirlo en silencio, porque el cambio es de criterio y no de redacción.
+
+**Decía:** que `MANIFESTACION_SIN_CONFIRMAR` se levanta solo cuando la puerta
+está abierta ahora (`fase === FASE_MANIFESTACION`), y que el proceso que ya
+pasó a presentación de oferta no lo levanta porque tiene su propio grupo,
+«llegaron tarde» — «pedir la fecha de un proceso que nadie pudo alcanzar es
+trabajo inútil con forma de obligación».
+
+**Giovanny decidió lo contrario el 7-dic-2026:**
+
+> Solo llegan al panel los vigentes y los de fecha no confirmada; el muerto
+> confirmado por cierre vencido no llega. **El inferido no es muerto: se marca
+> y se audita.**
+
+El argumento del «trabajo inútil» suponía como cierto justamente lo que no se
+puede probar. Si la puerta solo se infiere cerrada, **pudo no estarlo**, y
+entonces no era trabajo inútil: era una oportunidad apartada con una frase que
+afirmaba más de lo que el dato sostiene. El rótulo de la sección decía «No
+había nada que hacer», y eso es falso bajo inferencia.
+
+**Lo que cambió en el código (instrucción 15):**
+
+- El grupo «llegaron tarde» **ya no existe**. `clasificarManifestacion` perdió
+  el paso que devolvía `llego_tarde`, y la variante salió del tipo.
+- El motivo `manifestacion_cerrada` **salió de `porQueNoAlcanza`**. Era la
+  segunda mitad del problema: aunque la fila ya no se apartara a un grupo,
+  este motivo la mandaba a «ya no alcanza», que dice «no hay nada que hacer en
+  ellos». Lo que aparta una fila vuelve a ser solo el **tiempo**.
+- El caso inferido cae ahora en `sin_confirmar` — **marcado, visible y
+  trabajable, en la bandeja normal**.
+- El subtítulo «No había nada que hacer» se borró. La sección que queda en
+  pantalla es el contador del #316, que **sí** se apoya en un dato duro.
+
+**Lo que NO cambió, y es la mitad que sostiene la asimetría:** la exclusión
+«nació vencida» del #316 sigue intacta. El muerto confirmado por cierre de
+ofertas vencido al nacer **no se crea**. Dato duro suprime; inferencia marca.
+
+Las dos salidas siguen abiertas en todos los casos: la compuerta de la fecha
+bloquea los tres estados de compromiso, nunca `en_evaluacion` ni `descartada`.
+
+**El inferido cuyo cierre ya pasó mientras estaba en la cola — RESUELTO el
+8-dic-2026 por Giovanny.** Al caer el paso que lo desviaba, ese proceso baja la
+escalera y termina en `revision_gerencia`. Se planteó como pregunta porque
+nadie lo había decidido, y la respuesta fue: **se queda en revisión de
+gerencia, pero el texto cambia.**
+
+La cola decía «se pudo y no se hizo». Con el caso inferido adentro eso afirma
+más de lo que se sabe: si la puerta solo se *infiere* cerrada, puede que no se
+hubiera podido. El texto de pantalla pasa a llevar el hedge adelante:
+
+> **«Posiblemente se podía y no se hizo:** la manifestación venció sin registro
+> ni descarte. Gerencia revisa y deja la justificación.»
+
+Sigue sin nombrar a nadie —la regla de siempre: el texto habla del proceso, no
+de la persona— y ahora tampoco afirma una capacidad que no se puede probar. Hay
+una prueba que fija el *Posiblemente* y que rechaza un «se pudo» sin hedge, para
+que no se vuelva a endurecer sin leer esto.
+
+### El límite de esta verificación, dicho
+
+CATAM —el caso que motivó todo esto— **no puede ejercitar el marcado**. Su
+documento lo escribió una corrida del 13-nov-2026, anterior a la captura de
+fase y portafolio, así que no tiene `radar.fase`: `clasificarManifestacion` le
+devuelve `no_aplica` y se queda en la bandeja normal, trabajable. Visible, que
+es lo que la regla exige; sin marca, porque el dato con el que marcarlo no
+está en el documento. Lo mismo vale para los 32 documentos de la sección 6-bis.
+
+---
+
 ## 2. Las tres fuentes de verdad
 
 ### (a1) Los 23 procesos que NEG ganó en SECOP II
@@ -272,3 +399,163 @@ desplegado hay que decidir qué hacer con los 16 ya escritos.
   ventana del universo consultado. Un año distinto daría números distintos.
 - **Nada de esto mide si un proceso traído se habría GANADO.** Recall es
   «¿lo habríamos visto?», no «¿nos habría servido?».
+
+---
+
+## 8. Distribución de valor de lo que el competidor GANA — para calibrar el tope
+
+*Medido el 08-dic-2026 contra `p6dx-8zbt` (procesos) y `jbjy-vk9h` (contratos).
+Recalculable con `scripts/sigp/distribucion-valor-competidor.mjs`.*
+
+Giovanny subió hoy el tope de valor de las áreas de interés de SECOP II de
+**$600M a $5.000M**, con el objetivo explícito de «llegar al nivel de SOLTEC y
+más». Esta sección ancla ese tope a dato medido, no a intuición.
+
+### 8.1 · Las tres cifras, porque el tope no se compara contra la que uno cree
+
+El tope de las áreas de interés es un filtro del **portal de SECOP II**, y el
+portal lo compara contra el **valor publicado del proceso** (`precio_base`), no
+contra lo que el proceso termina adjudicando ni contra lo que se firma. Así que
+hay tres distribuciones distintas, y la que manda para el tope es la primera.
+
+| | n | mínimo | mediana | promedio | **máximo** | suma |
+|---|---:|---:|---:|---:|---:|---:|
+| **`precio_base`** del proceso ganado | 59 | $ 0 | $ 86.190.283 | $ 243.842.533 | **$ 1.700.000.000** | $ 14.386.709.423 |
+| **adjudicado** (`valor_total_adjudicacion`) | 59 | $ 860.000 | $ 82.823.780 | $ 230.899.507 | **$ 1.700.000.000** | $ 13.623.070.884 |
+| **firmado** (`valor_del_contrato`) | 62 | $ 5.122.950 | $ 122.421.510 | $ 326.727.747 | **$ 3.438.027.475** | $ 20.257.120.302 |
+
+El `precio_base` en $0 es una fila sola, y es la basura ya documentada en
+`secopMapeo.ts` (trampa 8), no un proceso gratis.
+
+El universo son los procesos con `nombre_del_proveedor` exactamente igual al del
+competidor (59) y los contratos con `proveedor_adjudicado` igual (62). La
+reconciliación de noviembre reportó **58** procesos adjudicados por $13.553M
+porque emparejó por NIT más nombre corroborado; acá el emparejamiento es por
+nombre exacto y entra un proceso más (~$70M de diferencia). **Las dos cifras son
+correctas** — distinto emparejamiento, no distinto hecho. Rango temporal:
+adjudicaciones de 2017-04-21 a 2026-07-28, firmas de 2018-11-19 a 2026-08-01.
+
+### 8.2 · Bandas de valor
+
+| banda | adjudicado (n / %) | firmado (n / %) |
+|---|---:|---:|
+| ≤ $600M | 53 · **89,8 %** | 51 · **82,3 %** |
+| $600M – $1.000M | 4 · 6,8 % | 8 · 12,9 % |
+| $1.000M – $2.000M | 2 · 3,4 % | 1 · 1,6 % |
+| $2.000M – $5.000M | 0 · 0,0 % | 2 · 3,2 % |
+| **> $5.000M** | **0 · 0,0 %** | **0 · 0,0 %** |
+
+Cuantiles del lado firmado, que es el más completo: p50 $120.000.000 ·
+p75 $391.398.386 · p90 $661.001.048 · p95 $765.158.903 · p99 $3.438.027.475.
+
+### 8.3 · La respuesta directa a la pregunta
+
+> *¿El tope de $5.000M cubre todo lo que el competidor gana, o gana contratos
+> por encima de $5.000M?*
+
+**Lo cubre todo. Cero contratos por encima de $5.000M, en las tres
+distribuciones.** No hay nada que subir ni que quitar por este motivo.
+
+El tope queda **1,45 veces por encima del contrato más grande que el competidor
+ha firmado** ($3.438.027.475) y **2,94 veces por encima del proceso más grande
+que ha ganado** ($1.700.000.000). Dicho de otro modo: con $5.000M el objetivo de
+«llegar al nivel de SOLTEC y más» ya está cumplido con holgura, y se habría
+cumplido también con un tope de **$3.500M**.
+
+Por cobertura de valor, no de conteo:
+
+| tope | adjudicado | firmado |
+|---|---|---|
+| $600M | 89,8 % de los procesos · **57,0 % del valor** | 82,3 % · **36,9 % del valor** |
+| $1.000M | 96,6 % · 77,7 % del valor | 95,2 % · 63,3 % del valor |
+| **$5.000M** | **100 % · 100 %** | **100 % · 100 %** |
+
+Ahí está el argumento real de la subida: el tope viejo de $600M dejaba pasar casi
+nueve de cada diez procesos del competidor **en conteo**, pero solo **el 37 % de
+su plata**. Lo que el tope viejo escondía no era «muchos procesos»: era **los
+pocos grandes, que son donde está la facturación**.
+
+### 8.4 · El contrato más grande no lo tapaba el tope — lo tapan el territorio y la modalidad
+
+El mayor contrato del competidor, **$3.438.027.475** firmado el 29-jul-2026 con
+CACOM-4, es **Licitación pública Obra Pública en Tolima**. El radar no lo ve, y
+el tope no tiene nada que ver:
+
+- **Tolima no está en `DEPARTAMENTOS_NEG`** (Bogotá, Cundinamarca, Boyacá,
+  Antioquia).
+- **«Licitación pública» no está en `MODALIDADES_INGESTA`** (mínima cuantía,
+  menor cuantía con y sin manifestación, régimen especial con ofertas).
+
+Dos puertas independientes, y ninguna es el valor. Es 2,3 veces el siguiente
+contrato del competidor y el 17 % de todo lo que ha firmado en su historia. Si
+la meta es «el nivel de SOLTEC y más», **subir el tope no alcanza para la pieza
+más grande de SOLTEC**: eso sería decisión de territorio y de modalidad, que es
+otra conversación y no es esta.
+
+### 8.5 · Lo que cuesta la subida, para que la decisión tenga las dos caras
+
+En el universo del radar —las tres familias, los cuatro departamentos, las
+cuatro modalidades— en los 12 meses del 08-dic-2025 al 08-dic-2026:
+
+| banda de `precio_base` | procesos en 12 meses |
+|---|---:|
+| > $1M y ≤ $600M (lo que ya entraba) | **5.290** |
+| **> $600M y ≤ $5.000M (lo que agrega la subida)** | **686** |
+| > $5.000M (lo que seguiría afuera) | 57 |
+
+La subida agrega **686 procesos al año, +13,0 %** sobre los 5.290 que ya
+entraban. Esa cifra es **antes del léxico**: para los correos del portal de
+SECOP II es el número de alertas extra tal cual (unas 57 más al mes), porque el
+portal no tiene léxico; para la cola de Karen el léxico la reduce después, y
+cuánto no se midió acá.
+
+Quitar el tope del todo agregaría **57 más** (+1,1 %), y son los que por tamaño
+difícilmente son de una MiPyme.
+
+### 8.6 · La brecha de facturación, como contexto (cifras ya medidas, no recalculadas)
+
+De `docs/reconciliacion-competidor.md` (medición de noviembre, PR #302), sin
+volver a medirlas:
+
+| | competidor | NEG | brecha |
+|---|---:|---:|---:|
+| histórico FIRMADO | $ 20.257.120.302 (62) | $ 1.683.399.411 (23) | **12,0 ×** |
+| histórico ADJUDICADO | $ 13.553.188.210 (58) | $ 1.176.447.833 (24) | 11,5 × |
+| ventana 12 m FIRMADO | $ 7.615.612.078 (9) | $ 117.509.163 (2) | **64,8 ×** |
+| ventana 12 m ADJUDICADO | $ 3.361.228.906 (7) | $ 104.944.350 (2) | 32,0 × |
+
+Las razones por las que ADJUDICADO y FIRMADO no coinciden —conjunto, campo,
+reloj y cobertura distintos— están en esa misma medición y no se repiten acá.
+Las brechas son aritmética sobre esas cifras citadas.
+
+### 8.7 · La recomendación, con número
+
+**Dejar el tope en $5.000M.** Cubre el 100 % de lo que el competidor gana con
+45 % de margen sobre su contrato más grande, y cuesta 686 procesos al año
+(+13,0 %) en el universo del portal.
+
+Lo que **no** se recomienda, y por qué:
+
+- **Quitar el tope**: agrega 57 procesos al año que por tamaño no son de una
+  MiPyme, y no hay un solo caso del competidor que lo justifique.
+- **Bajarlo a $3.500M**: cubriría igual el 100 % medido, pero el margen sobre el
+  máximo se reduce a 1,8 % y el primer contrato grande del competidor por encima
+  de eso rompería el tope. No vale el ahorro.
+
+**Giovanny decide.** Lo que esta medición entrega es la distribución; el tope es
+decisión de negocio.
+
+### 8.8 · Límites de esta sección
+
+- **El emparejamiento es por nombre exacto**, no por NIT. Lo ganado en consorcio
+  o bajo otra grafía no aparece, y el lado adjudicado es un **piso** por la
+  misma razón ya documentada: el NIT del adjudicado viene vacío en el 52,7 % de
+  las filas adjudicadas del conjunto.
+- **«Lo que gana» no es «lo que factura»**: un contrato firmado puede crecer con
+  adiciones (`ultima_actualizacion` existe como campo) y puede no ejecutarse
+  completo. De los 62 contratos, 26 están terminados, 18 modificados, 10
+  cerrados, 4 en ejecución, 3 aprobados y 1 suspendido.
+- **El tope es del portal, no del código.** Nada de esta sección se implementa:
+  `src/` no se tocó y el radar no tiene tope de valor por arriba.
+- **Los 686 son del universo sin léxico.** No son 686 filas que lleguen a la
+  bandeja.

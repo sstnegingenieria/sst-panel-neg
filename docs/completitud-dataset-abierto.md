@@ -352,3 +352,151 @@ no puede correrse hoy.
 > ⚠ Estos números no se comparan con los del forense: ése contó **dos**
 > modalidades y éste cuatro. Los números de esta tabla son mayores por eso, no
 > porque haya llegado nada nuevo.
+
+---
+
+# 7 · La corrida, ejecutada el 2 de diciembre de 2026
+
+> Estaba programada para el 18-nov y no se hizo. Se corrió el **2-dic-2026**,
+> con el plazo cumplido con creces, siguiendo el protocolo de §6 al pie: los
+> **siete** casos, referencia exacta, **sin filtro de fecha**, sobre todo el
+> dataset.
+
+## 7.1 · El resultado
+
+**Siete de siete están hoy en el conjunto.** Cada referencia devolvió
+exactamente **1 fila** por coincidencia exacta sobre
+`upper(trim(referencia_del_proceso))`, y exactamente 1 por el control de
+referencia *contenida* (que atrapa sufijos de fase y adornos). Ni una ausencia,
+ni un duplicado.
+
+**Veredicto, según la tabla de §6: RETRASO.** La hipótesis de pérdida queda
+**refutada para estos siete**. Lo que el forense del 14-nov midió como ausencia
+era latencia de carga, no datos perdidos.
+
+| referencia | publicado | `id_del_proceso` | `id_del_portafolio` | entidad (NIT) | depto | modalidad | `precio_base` |
+|---|---|---|---|---|---|---|---|
+| `TMSA-MIN-14-2026` | 2026-11-13 18:20:54 | CO1.REQ.11371658 | CO1.BDOS.11181314 | TRANSMILENIO S.A. (830063506) | Bogotá | Mínima cuantía | 175.000.000 |
+| `MC-CIC-9226-446-2026` | 2026-11-12 20:55:15 | CO1.REQ.11361970 | CO1.BDOS.11171473 | SENA TOLIMA 1 (899999034) | Tolima | Mínima cuantía | 19.999.632 |
+| `IECR-008-2026` | 2026-11-13 17:13:15 | CO1.REQ.11375134 | CO1.BDOS.11184566 | I.E. COSTA RICA (900250546) | Sucre | Contratación régimen especial | 11.633.371 |
+| `IEGM-015-2026` | 2026-11-13 16:45:49 | CO1.REQ.11374826 | CO1.BDOS.11184515 | I.E. GABRIELA MISTRAL. (900063726) | Valle del Cauca | Contratación régimen especial | 6.011.000 |
+| `53025223` | 2026-11-13 08:33:12 | CO1.REQ.11370895 | CO1.BDOS.11180493 | BANCO DE LA REPUBLICA (860005216) | Bogotá | Contratación régimen especial | 23.307.000 |
+| `4143.091.26.30.2026` | 2026-11-12 15:42:47 | CO1.REQ.11367858 | CO1.BDOS.11177514 | I.E. NUEVO LATIR (900452278) | Valle del Cauca | Contratación régimen especial | 13.276.782 |
+| `CW404232` | 2026-11-13 21:15:36 | CO1.REQ.11376086 | CO1.BDOS.11185589 | EMPRESAS PUBLICAS DE MEDELLIN E.S.P. (890904996) | Antioquia | Contratación régimen especial | 2.725.118.746 |
+
+Los siete están en fase **«Presentación de oferta»** y cada uno trae su propio
+`id_del_portafolio`. De paso queda resuelto lo que §2 dejó abierto sobre los dos
+casos «no concluyentes» por la forma del identificador: `53025223` y `CW404232`
+son referencias legítimas del dataset, no identificadores de otro portal.
+
+## 7.2 · Cuánto tardaron: un intervalo, no un número
+
+El protocolo pide «cuántos días hábiles tardó cada uno». Con **una sola
+observación** eso no se puede dar como punto, y §6 ya lo advertía: *una sola
+observación da un intervalo, no un dato*. De cada caso consta que **estaba
+ausente el 14-nov** y que **está presente el 2-dic**; la fecha de llegada está
+en algún lugar entre las dos y nadie la observó.
+
+Días hábiles contados con el calendario del repositorio
+(`src/utils/sigp/calendarioColombia.ts`), no a mano. Único festivo en la
+ventana: **lunes 16-nov-2026** (Independencia de Cartagena, trasladada por Ley
+Emiliani desde el miércoles 11). Convención declarada: días hábiles (L–V no
+festivos) en el intervalo **semiabierto** `(publicación, observación]`.
+
+| referencia | publicado | mínimo (al 14-nov) | máximo (al 2-dic) |
+|---|---|---|---|
+| `TMSA-MIN-14-2026` | 13-nov | **0** | 12 |
+| `MC-CIC-9226-446-2026` | 12-nov | **1** | 13 |
+| `IECR-008-2026` | 13-nov | **0** | 12 |
+| `IEGM-015-2026` | 13-nov | **0** | 12 |
+| `53025223` | 13-nov | **0** | 12 |
+| `4143.091.26.30.2026` | 12-nov | **1** | 13 |
+| `CW404232` | 13-nov | **0** | 12 |
+
+**Lo que no vale es el punto medio.** «Tardó 6 días» sería una fecha de llegada
+inventada.
+
+## 7.3 · El mínimo es cero, y eso dice algo del forense
+
+Mírese la columna del mínimo: para **cinco de los siete**, entre su publicación
+y la medición del 14-nov **no había transcurrido ni un solo día hábil**. Los
+otros dos llevaban **uno**.
+
+Es decir: la ausencia que el forense registró el 14-nov **nunca pudo sostener la
+hipótesis de pérdida**, ni siquiera provisionalmente. Un conjunto que se refresca
+por lotes no puede haber perdido lo que todavía no tuvo oportunidad de cargar. El
+propio documento lo sabía a medias cuando escribió, en su último párrafo, que el
+13 «sigue en cero nueve horas después» y que «por eso la prueba no puede correrse
+hoy» — y por eso el protocolo fijó el 18 como fecha mínima, *tres días hábiles
+tras la última publicación en juego*.
+
+La corrección que esto deja escrita, por si vuelve a pasar, en la formulación
+del usuario — más exacta que la mía, que decía «no-dato»:
+
+> **Registrar algo como «ausencia» antes de que su plazo se cumpla no produce un
+> dato débil: produce un dato falso en dirección alarmante.**
+
+No es un dato que valga menos. Es un dato que **apunta al lado equivocado con la
+fuerza de un hallazgo**, y que nadie revisa porque confirma el miedo. Es la
+hermana de la lección que este mismo documento ya traía en §2 —no correr una
+prueba antes de su plazo—, y la diferencia entre las dos es el punto: aquella
+habla de **cuándo se corre la medición**, esta de **cómo se etiqueta el
+resultado intermedio**.
+
+El error no estuvo en el protocolo —que puso la fecha correcta, el 18— sino en
+el nombre del casillero: se registraron los siete casos como «ausencias» en
+lugar de «todavía no exigibles». **Un protocolo correcto no protege de una
+etiqueta equivocada.**
+
+Las dos quedan recogidas, con las demás, en `docs/lecciones-de-medicion.md`.
+
+## 7.4 · Y cuántos de los siete le importaban al radar
+
+Separado del veredicto de completitud, porque es otra pregunta y conviene no
+mezclarlas: de los siete, **uno solo** cae dentro de lo que el radar ingiere.
+
+El radar filtra por **territorio** (`esTerritorioNeg` en
+`src/utils/sigp/semaforo.ts`: Bogotá y Cundinamarca, nada más) y por
+**modalidad** (`MODALIDADES_INGESTA` en `src/utils/sigp/secopConsulta.ts`).
+
+| referencia | ¿territorio? | ¿modalidad? | ¿lo ingeriría el radar? |
+|---|---|---|---|
+| `TMSA-MIN-14-2026` | Bogotá ✔ | Mínima cuantía ✔ | **sí** |
+| `53025223` | Bogotá ✔ | régimen especial *sin* «(con ofertas)» ✘ | no |
+| `MC-CIC-9226-446-2026` | Tolima ✘ | Mínima cuantía ✔ | no |
+| `IECR-008-2026` | Sucre ✘ | régimen especial plano ✘ | no |
+| `IEGM-015-2026` | Valle ✘ | régimen especial plano ✘ | no |
+| `4143.091.26.30.2026` | Valle ✘ | régimen especial plano ✘ | no |
+| `CW404232` | Antioquia ✘ | régimen especial plano ✘ | no |
+
+El detalle de modalidad merece decirse con precisión porque es fácil leerlo como
+un defecto y no lo es. En el dataset **coexisten dos etiquetas distintas**:
+`Contratación régimen especial` (3.782.909 filas al 2-dic) y `Contratación
+régimen especial (con ofertas)` (54.800). El radar ingiere **solo la segunda**, y
+es una decisión **medida y documentada** en `secopConsulta.ts`: el régimen
+especial completo aportaría 1.599 procesos calificables al año —un 63 % más de
+cola de un golpe, y en su mayoría contratación directa donde no hay a qué
+presentarse— mientras «con ofertas» aporta 67, que son los colegios y
+universidades con competencia abierta. Los cinco casos de régimen especial de
+esta tabla llevan la etiqueta **plana**: quedan fuera por diseño, no por descuido.
+
+> Esto **no** cambia nada del veredicto de §7.1. La completitud del conjunto
+> abierto es una propiedad del conjunto, no del uso que le demos. Pero sí ajusta
+> la medida del susto: la pregunta de Giovanny —si el dataset pierde procesos que
+> el radar necesita— tiene por respuesta, en estos siete, que no perdió ninguno,
+> y que de todos modos seis de los siete nunca iban a entrar.
+
+## 7.5 · Lo que esta corrida NO dice
+
+- **No dice que el dataset no pierda nunca.** Dice que estos siete casos no se
+  perdieron. Siete casos presentes refutan la pérdida *de estos siete*; no
+  demuestran completitud.
+- **No dice cuánto tardó cada uno.** Da un intervalo con dos extremos observados
+  (§7.2). Cualquier cifra puntual sería inventada.
+- **No mide la latencia típica.** Para eso hace falta la medición (b) que §6-bis
+  dejó planteada, con series densas y de un solo dueño. Esta corrida es de siete
+  casos escogidos por un testimonio, no una muestra.
+- **No habla del encogimiento del conjunto.** El tamaño total del dataset es otra
+  medición y vive en `docs/tamano-dataset-serie-diaria.md`. Que estos siete estén
+  presentes no implica que no falte nada más.
+

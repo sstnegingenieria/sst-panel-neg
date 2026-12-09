@@ -88,14 +88,19 @@ export default function CotizacionAcciones({ cotizacion, efectivo, puedeGestiona
       const version = vSnap.data() as VersionCotizacion
       let clienteNombre: string | undefined
       let clienteNit: string | undefined
+      let clienteIdent: { tipo?: string; pendiente?: boolean } | undefined
       if (cotizacion.cliente_id) {
         const c = await getDoc(doc(db, 'clientes', cotizacion.cliente_id))
         if (c.exists()) {
           clienteNombre = c.data().nombre as string
           clienteNit = (c.data().nit as string) || undefined
+          clienteIdent = {
+            tipo: c.data().tipo_identificacion as string | undefined,
+            pendiente: c.data().identificacion_pendiente === true,
+          }
         }
       }
-      return construirSnapshotProyecto(cotizacion, version, clienteNombre, clienteNit)
+      return construirSnapshotProyecto(cotizacion, version, clienteNombre, clienteNit, clienteIdent)
     } catch (e) {
       console.error('No se pudo construir el snapshot del proyecto:', e)
       return null

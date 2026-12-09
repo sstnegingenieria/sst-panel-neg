@@ -26,6 +26,7 @@ import { db, storage } from '../../../firebase/config'
 import { useAuth } from '../../../contexts/AuthContext'
 import { useConsecutivo } from '../../../hooks/sigp/useConsecutivo'
 import { toast } from '../../shared/Toast'
+import { importarModulo, ErrorVersionNueva } from '../../../utils/cargaPerezosa'
 import Modal from '../../shared/Modal'
 import TextField from '../../shared/TextField'
 import SelectField from '../../shared/SelectField'
@@ -34,14 +35,15 @@ import { fmtMoney } from '../../../utils/sigp/formato'
 import {
   ESTADO_OC_LABEL, ESTADO_OC_COLOR,
   valorLineaDe, subtotalDe, ivaTotalDe, totalConIvaDe, validarOcParaEmitir,
-  construirSnapshotProveedor, puedeEditarOc, pdfDescargable, pdfMarcado,
+  construirSnapshotProveedor, indiceContactoEnSnapshot, puedeEditarOc, pdfDescargable, pdfMarcado,
   IVA_PCT_OPCIONES, IVA_PCT_DEFAULT,
 } from '../../../types/sigp/ordenCompra'
+import { contactosDe, etiquetaContacto } from '../../../types/sigp/proveedor'
 import { CONFIG_EMPRESA_DOC, faltantesConfigEmpresa } from '../../../types/sigp/configEmpresa'
 import type { ConfigEmpresa } from '../../../types/sigp/configEmpresa'
 import { puedeCrearOcUI, apruebaOcUI, puedeRevisarOcUI, veOcUI } from '../../../types/sigp/permisos'
 import type { OrdenCompra, LineaOrdenCompra, DespachoOC, CondicionesOC } from '../../../types/sigp/ordenCompra'
-import type { Proveedor } from '../../../types/sigp/proveedor'
+import type { Proveedor, ContactoProveedor } from '../../../types/sigp/proveedor'
 import type { Proyecto } from '../../../types/sigp/proyecto'
 
 const MAX_ARCHIVO_BYTES = 10 * 1024 * 1024
@@ -145,6 +147,8 @@ export default function OrdenesCompraProyecto({ proyecto, reload }: Props) {
   const [guardando, setGuardando] = useState(false)
 
   const proveedorSeleccionado = proveedoresActivos.find(p => p.id === proveedorId)
+  const [contactoIdx, setContactoIdx] = useState(0)
+  const [proveedorEdicion, setProveedorEdicion] = useState<Proveedor | null>(null)
   const lineasFormDerivadas = lineasDe(lineasForm)
   const subtotalForm = subtotalDe(lineasFormDerivadas)
   const ivaForm = ivaTotalDe(lineasFormDerivadas)
@@ -172,6 +176,8 @@ export default function OrdenesCompraProyecto({ proyecto, reload }: Props) {
   const abrirCrear = async () => {
     setFormTarget(null)
     setProveedorId('')
+    setContactoIdx(0)
+    setProveedorEdicion(null)
     setLineasForm([lineaFormVacia()])
     setFormOpen(true)
     try {
@@ -187,10 +193,24 @@ export default function OrdenesCompraProyecto({ proyecto, reload }: Props) {
   const abrirEditar = (oc: OrdenCompra) => {
     setFormTarget(oc)
     setProveedorId(oc.proveedor_id)
+    setContactoIdx(0)
+    setProveedorEdicion(null)
     setProveedoresActivos([{
       id: oc.proveedor_id, identificacion: oc.proveedor_snapshot?.identificacion ?? '',
       razon_social: oc.proveedor_snapshot?.razon_social ?? '—',
     } as Proveedor])
+    // dic-2026 — editar un borrador permite RE-ELEGIR el contacto (y
+    // re-congela). Lectura puntual del doc público del proveedor; si falla,
+    // el snapshot congelado queda intacto (degradación silenciosa).
+    void (async () => {
+      try {
+        const s = await getDoc(doc(db, 'proveedores', oc.proveedor_id))
+        if (!s.exists()) return
+        const p = { id: s.id, ...s.data() } as Proveedor
+        setProveedorEdicion(p)
+        setContactoIdx(indiceContactoEnSnapshot(contactosDe(p), oc.proveedor_snapshot))
+      } catch { /* sin lectura: no se ofrece re-elegir */ }
+    })()
     setLineasForm((oc.lineas ?? []).length
       ? oc.lineas.map(l => ({
           descripcion: l.descripcion,
@@ -211,6 +231,21 @@ export default function OrdenesCompraProyecto({ proyecto, reload }: Props) {
 
   const puedeGuardarForm = proveedorId !== ''
 
+  // dic-2026 — contactos del proveedor (migración perezosa vía contactosDe).
+  // Crear: del proveedor seleccionado. Editar: del doc leído al abrir.
+  const proveedorContactos = formTarget ? proveedorEdicion : proveedorSeleccionado
+  const contactosForm: ContactoProveedor[] = proveedorContactos ? contactosDe(proveedorContactos) : []
+  const snapshotReelegido = (() => {
+    if (!formTarget || !proveedorEdicion || contactosForm.length < 2) return null
+    const nuevo = construirSnapshotProveedor(proveedorEdicion, contactosForm[contactoIdx])
+    const viejo = formTarget.proveedor_snapshot
+    const igual = (nuevo.contacto_nombre ?? '') === (viejo?.contacto_nombre ?? '')
+      && (nuevo.contacto_telefono ?? '') === (viejo?.contacto_telefono ?? '')
+      && (nuevo.contacto_correo ?? '') === (viejo?.contacto_correo ?? '')
+      && (nuevo.contacto_ciudad ?? '') === (viejo?.contacto_ciudad ?? '')
+    return igual ? null : nuevo
+  })()
+
   const guardarForm = async () => {
     if (!puedeGuardarForm || !proveedorSeleccionado) return
     setGuardando(true)
@@ -225,6 +260,9 @@ export default function OrdenesCompraProyecto({ proyecto, reload }: Props) {
         // exige): líneas + total.
         await updateDoc(doc(db, 'ordenes_compra', formTarget.id), {
           lineas, valor_total: valorTotal, fecha_actualizacion: ahora,
+          // dic-2026: re-congela el contacto elegido SOLO si cambió (los
+          // borradores que no se tocan conservan su snapshot byte-idéntico).
+          ...(snapshotReelegido ? { proveedor_snapshot: snapshotReelegido } : {}),
         })
         toast('Orden de compra actualizada')
       } else {
@@ -235,7 +273,8 @@ export default function OrdenesCompraProyecto({ proyecto, reload }: Props) {
           proveedor_id: proveedorSeleccionado.id,
           // Whitelist (identidad + contacto del doc PÚBLICO) — los datos
           // bancarios del sub-doc privado JAMÁS entran al snapshot.
-          proveedor_snapshot: construirSnapshotProveedor(proveedorSeleccionado),
+          // dic-2026: congela el contacto ELEGIDO (default = predeterminado).
+          proveedor_snapshot: construirSnapshotProveedor(proveedorSeleccionado, contactosForm[contactoIdx]),
           lineas, valor_total: valorTotal,
           cotizacion_proveedor_url: '',
           estado: 'borrador',
@@ -384,7 +423,7 @@ export default function OrdenesCompraProyecto({ proyecto, reload }: Props) {
   const descargarPdf = async (oc: OrdenCompra) => {
     setDescargandoId(oc.id)
     try {
-      const { cargarAssetsPdf, generarPdfOrdenCompra } = await import('../../../utils/sigp/ordenCompraPdf')
+      const { cargarAssetsPdf, generarPdfOrdenCompra } = await importarModulo(() => import('../../../utils/sigp/ordenCompraPdf'))
       // Firmante = CREADOR de la orden (nombre/cargo/correo/celular de users).
       let firmante: { nombre: string; cargo?: string; correo?: string; celular?: string } = { nombre: '—' }
       try {
@@ -414,6 +453,7 @@ export default function OrdenesCompraProyecto({ proyecto, reload }: Props) {
         proveedor: {
           razonSocial: oc.proveedor_snapshot?.razon_social ?? '—',
           identificacion: oc.proveedor_snapshot?.identificacion ?? '—',
+          tipoIdentificacion: oc.proveedor_snapshot?.tipo_identificacion,
           contactoNombre: oc.proveedor_snapshot?.contacto_nombre,
           contactoTelefono: oc.proveedor_snapshot?.contacto_telefono,
           contactoCorreo: oc.proveedor_snapshot?.contacto_correo,
@@ -435,6 +475,7 @@ export default function OrdenesCompraProyecto({ proyecto, reload }: Props) {
       a.click()
       setTimeout(() => URL.revokeObjectURL(url), 30_000)
     } catch (e) {
+      if (e instanceof ErrorVersionNueva) return   // el aviso accionable ya salió
       console.error('Error generando el PDF de la orden de compra:', e)
       toast('No se pudo generar el documento', 'error')
     } finally { setDescargandoId(null) }
@@ -700,9 +741,18 @@ export default function OrdenesCompraProyecto({ proyecto, reload }: Props) {
         ]}
       >
         <div className="space-y-4">
-          <SelectField label="Proveedor" value={proveedorId} onChange={setProveedorId}
+          <SelectField label="Proveedor" value={proveedorId} onChange={v => { setProveedorId(v); setContactoIdx(0) }}
             required disabled={!!formTarget} placeholder="Selecciona un proveedor activo"
             options={proveedoresActivos.map(p => ({ value: p.id, label: `${p.razon_social} — ${p.identificacion}` }))} />
+          {/* dic-2026 — con 0–1 contactos NADA nuevo; con >1 un select ya
+              resuelto en el predeterminado (índice 0). La ciudad se VE. */}
+          {contactosForm.length > 1 && (
+            <SelectField label="Contacto del proveedor" value={String(contactoIdx)}
+              onChange={v => setContactoIdx(Number(v))}
+              options={contactosForm.map((c, i) => ({
+                value: String(i), label: `${etiquetaContacto(c)}${i === 0 ? ' (predeterminado)' : ''}`,
+              }))} />
+          )}
           {!formTarget && proveedoresActivos.length === 0 && (
             <p className="text-xs text-amber-700 bg-amber-50 rounded px-2 py-1.5">
               No hay proveedores activos — regístralos primero en Compras · Proveedores.
@@ -748,7 +798,7 @@ export default function OrdenesCompraProyecto({ proyecto, reload }: Props) {
                     </div>
                     <div className="col-span-3">
                       {i === 0 && <label className="text-sm font-medium text-gray-700 block mb-1">Vr. unitario</label>}
-                      <InputExpresion valor={l.valor_unitario} onValor={v => patchLinea(i, { valor_unitario: v })}
+                      <InputExpresion valor={l.valor_unitario} onValor={v => patchLinea(i, { valor_unitario: v })} enPesos
                         className="w-full text-sm px-3 py-2 border border-gray-300 rounded-lg text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-300" />
                     </div>
                     <div className="col-span-2">

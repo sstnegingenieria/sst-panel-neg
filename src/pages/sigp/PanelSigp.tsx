@@ -24,7 +24,7 @@ import {
   SEMAFORO_COLOR, ACENTOS, etiquetaPeriodo, ultimosPeriodos,
   indPlanTrabajo, indCalidad, indPresupuesto, indSatisfaccion, indSst, indMargenReal,
   embudoDelMes, preventivosDelMes, gruposDonut,
-  METAS_ISO_DEFAULT, metasIsoDe,
+  METAS_ISO_DEFAULT, metasIsoDe, ventaBaseDe,
 } from '../../utils/sigp/indicadores'
 import type { Periodo, ValorIndicador, Semaforo, MetasIso } from '../../utils/sigp/indicadores'
 import {
@@ -32,6 +32,8 @@ import {
   puedeRegistrarIndicadoresUI, editaMetasIsoUI,
 } from '../../types/sigp/permisos'
 import type { Proyecto } from '../../types/sigp/proyecto'
+import { ventaAntesIvaDe, alcanzoEjecutado } from '../../types/sigp/proyecto'
+import type { VersionCotizacion } from '../../types/sigp/cotizacion'
 import type { Solicitud } from '../../types/sigp/solicitud'
 import { estadoCensoConsecutivos } from '../../types/sigp/censoConsecutivos'
 import type { CensoConsecutivos } from '../../types/sigp/censoConsecutivos'
@@ -236,7 +238,25 @@ export default function PanelSigp() {
       // El conteo se conserva y se muestra: excluidos, no desaparecidos.
       const todosPr = pr as Proyecto[]
       setCanceladosExcluidos(todosPr.filter(x => x.estado === 'cancelado').length)
-      setProyectos(todosPr.filter(x => x.estado !== 'cancelado'))  // sin acceso a proyectos → siempre []
+      const vivosPr = todosPr.filter(x => x.estado !== 'cancelado')  // sin acceso a proyectos → siempre []
+      // 01-dic — margen sobre venta ANTES de IVA: los snapshots históricos no
+      // traen valor_venta_antes_iva y se DERIVA de la versión de cotización
+      // (inmutable), SOLO EN MEMORIA (cero escrituras sobre snapshots).
+      // Acotado a los que pueden entrar al margen (desde 'ejecutado'); sin
+      // versión legible, el proyecto queda FUERA del margen — jamás un
+      // número con el IVA contado como utilidad.
+      await Promise.all(vivosPr
+        .filter(p => ventaBaseDe(p) == null && p.cotizacion_id && alcanzoEjecutado(p.estado))
+        .map(async p => {
+          try {
+            const v = await getDoc(doc(db, 'cotizaciones', p.cotizacion_id!, 'versiones', String(p.cotizacion_version ?? 1)))
+            if (v.exists()) {
+              const base = ventaAntesIvaDe(v.data() as Pick<VersionCotizacion, 'totales'>)
+              if (base != null) p.snapshot.valor_venta_antes_iva = base
+            }
+          } catch { /* sin lectura → fuera del margen, honesto */ }
+        }))
+      setProyectos(vivosPr)
       setSolicitudes(so as Solicitud[])
       setVisitas(vi as DocConFecha[])
       setCotizaciones(co as DocConFecha[])
@@ -653,7 +673,14 @@ export default function PanelSigp() {
                     <p className="text-xs text-gray-400 mt-2">Dato económico — requiere permisos de compras</p>
                   </div>
                 ) : margenReal.valor === null ? (
-                  <p className="text-sm text-gray-400 py-6 text-center flex-1">Sin datos aún</p>
+                  <div className="flex-1 py-6 text-center">
+                    <p className="text-sm text-gray-400">Sin datos aún</p>
+                    {margenReal.excluidos_sin_base > 0 && (
+                      <p className="text-[11px] text-amber-700 mt-1" data-margen="excluidos-sin-base">
+                        {margenReal.excluidos_sin_base} proyecto(s) excluido(s) por falta de base
+                      </p>
+                    )}
+                  </div>
                 ) : (
                   <div className="flex-1">
                     <div className="flex items-center gap-2 flex-wrap mb-1.5">
@@ -666,6 +693,14 @@ export default function PanelSigp() {
                       utilidad {fmtMoney(margenReal.utilidad)} de {fmtMoney(margenReal.venta)} · {margenReal.proyectos} proyecto(s) ejecutado(s)+
                     </p>
                     <p className="text-[11px] text-gray-400 mt-1">venta pactada − costo real (canasta completa de compras)</p>
+                    {/* Punto C (02-dic): la exclusión por falta de base se DICE —
+                        excluir sin avisar movería el agregado en silencio. */}
+                    {margenReal.excluidos_sin_base > 0 && (
+                      <p className="text-[11px] text-amber-700 mt-1" data-margen="excluidos-sin-base"
+                        title="Proyectos ejecutados sin venta antes de IVA legible (ni congelada ni derivable de su versión de cotización): quedan fuera del agregado en vez de contarse con el IVA adentro.">
+                        {margenReal.excluidos_sin_base} proyecto(s) excluido(s) por falta de base
+                      </p>
+                    )}
                   </div>
                 )}
 

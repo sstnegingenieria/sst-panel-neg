@@ -17,9 +17,10 @@
 //    sin config el bloque se omite y la UI lo advierte.
 import { PDFDocument, PDFFont, PDFPage, degrees, rgb } from 'pdf-lib'
 import fontkit from '@pdf-lib/fontkit'
-import { partir, partirMax, cargarAssetsPdf } from './cotizacionPdf'
+import { partir, partirMax, lineasCodigo, cargarAssetsPdf } from './cotizacionPdf'
 import { ORDEN_COMPRA as ISO } from './isoControl'
 import { fmtNum } from './formato'
+import { rotuloIdentificacionDe } from './rotuloIdentificacion'
 import {
   type LineaOrdenCompra,
   type DespachoOC,
@@ -49,6 +50,43 @@ const fMoneda = (n: number) => '$ ' + fmtNum(n || 0)
 const fFechaLarga = (d: Date) =>
   d.toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' })
 
+// ── Geometría de la tabla de líneas (exportada para test) ──
+// columnas (derecha → izquierda): VR. TOTAL · IVA% (solo si discrimina) ·
+// VR. UNITARIO · CANT · UND · DESCRIPCIÓN · CÓDIGO
+export const ALTURA_LINEA_FILA_OC = 11
+const GAP_CODIGO_DESC = 4
+
+export function columnasOC(conIva: boolean) {
+  const wTot = 74, wIva = conIva ? 34 : 0, wUnit = 64, wCant = 36, wUnd = 30, wCod = 46
+  const xTotDer = ANCHO - MARGEN - 6
+  const xIvaDer = xTotDer - wTot
+  const xUnitDer = xIvaDer - wIva
+  const xCantDer = xUnitDer - wUnit
+  const xUnd = xCantDer - wCant - wUnd + 6
+  const xCod = MARGEN + 6
+  const xDesc = MARGEN + wCod
+  const wDesc = xUnd - xDesc - 8
+  /** Ancho útil del código: termina GAP antes de que empiece la descripción. */
+  const wCodTexto = xDesc - xCod - GAP_CODIGO_DESC
+  return { xTotDer, xIvaDer, xUnitDer, xCantDer, xUnd, xCod, xDesc, wDesc, wCodTexto }
+}
+
+/**
+ * Líneas de una fila de la OC: el CÓDIGO partido dentro de su columna (nunca
+ * invade la descripción) y la DESCRIPCIÓN completa con ajuste de línea (sin
+ * tope ni «…» — es el alcance comprado). Alto = el mayor de los dos bloques.
+ */
+export function lineasFilaOC(
+  l: Pick<LineaOrdenCompra, 'codigo' | 'descripcion'>,
+  fR: PDFFont, fS: PDFFont, conIva: boolean,
+): { codigo: string[]; descripcion: string[]; nLineas: number; alto: number } {
+  const { wDesc, wCodTexto } = columnasOC(conIva)
+  const codigo = lineasCodigo(l.codigo, fS, 7.5, wCodTexto)
+  const descripcion = partir(l.descripcion, fR, 8, wDesc)
+  const nLineas = Math.max(codigo.length, descripcion.length, 1)
+  return { codigo, descripcion, nLineas, alto: nLineas * ALTURA_LINEA_FILA_OC + 10 }
+}
+
 /** DTO del documento — SOLO lo que el proveedor debe ver. Sin salvedad, sin
  *  aprobador, sin datos bancarios: los campos no existen en este tipo. */
 export interface DatosPdfOrdenCompra {
@@ -58,6 +96,9 @@ export interface DatosPdfOrdenCompra {
   proveedor: {
     razonSocial: string
     identificacion: string
+    /** dic-2026: rótulo NIT / C.C. / C.E. (ausente en OCs previas →
+     *  «IDENTIFICACIÓN», sin adivinar). */
+    tipoIdentificacion?: string
     contactoNombre?: string
     contactoTelefono?: string
     contactoCorreo?: string
@@ -191,7 +232,7 @@ export async function generarPdfOrdenCompra(
     }
     const filasProv: [string, string][] = [
       ['RAZÓN SOCIAL', datos.proveedor.razonSocial],
-      ['IDENTIFICACIÓN', datos.proveedor.identificacion],
+      [rotuloIdentificacionDe(datos.proveedor.tipoIdentificacion, 'generico'), datos.proveedor.identificacion],
       ['CONTACTO', [datos.proveedor.contactoNombre, datos.proveedor.contactoTelefono].filter(Boolean).join(' · ')],
       ['CORREO', datos.proveedor.contactoCorreo ?? ''],
     ]
@@ -208,16 +249,7 @@ export async function generarPdfOrdenCompra(
 
   // ── Tabla de líneas ──
   const conIva = discriminaIva(datos.lineas)
-  // columnas (derecha → izquierda): VR. TOTAL · IVA% (solo si discrimina) ·
-  // VR. UNITARIO · CANT · UND · DESCRIPCIÓN · CÓDIGO
-  const wTot = 74, wIva = conIva ? 34 : 0, wUnit = 64, wCant = 36, wUnd = 30, wCod = 46
-  const xTotDer = ANCHO - MARGEN - 6
-  const xIvaDer = xTotDer - wTot
-  const xUnitDer = xIvaDer - wIva
-  const xCantDer = xUnitDer - wUnit
-  const xUnd = xCantDer - wCant - wUnd + 6
-  const xDesc = MARGEN + wCod
-  const wDesc = xUnd - xDesc - 8
+  const { xTotDer, xIvaDer, xUnitDer, xCantDer, xUnd, xDesc, xCod } = columnasOC(conIva)
 
   asegurar(60)
   page.drawRectangle({ x: MARGEN, y: y - 15, width: CONTENIDO, height: 19, color: VERDE })
@@ -230,22 +262,47 @@ export async function generarPdfOrdenCompra(
   textoDer('VR. TOTAL', xTotDer, y - 7.8, 6.5, fS, BLANCO)
   y -= 24
 
+  // dic-2026 — FIX: el código del ítem se dibujaba en una sola línea y, si
+  // era más ancho que su columna, PISABA la descripción. Ahora el código
+  // también se parte (dentro de su columna) y la fila crece al mayor de los
+  // dos bloques; la descripción va COMPLETA (wrap, jamás truncada). Una fila
+  // más alta que una hoja entera se reparte en tramos por página.
+  const PASO = ALTURA_LINEA_FILA_OC
+  const altoUtilPagina = (ALTO - 46 - 28) - MARGEN_INF
   let fila = 0
   for (const l of datos.lineas) {
-    const lineas = partir(l.descripcion, fR, 8, wDesc)
-    const hFila = lineas.length * 11 + 10
-    asegurar(hFila)
-    if (fila % 2 === 1)
-      page.drawRectangle({ x: MARGEN, y: y - hFila + 3, width: CONTENIDO, height: hFila, color: ZEBRA })
-    const yTop = y - 10
-    if (l.codigo) page.drawText(l.codigo, { x: MARGEN + 6, y: yTop, size: 7.5, font: fS, color: GRIS_MEDIO })
-    lineas.forEach((t, i) => page.drawText(t, { x: xDesc, y: yTop - i * 11, size: 8, font: fR, color: TINTA }))
-    page.drawText(l.unidad || '—', { x: xUnd, y: yTop, size: 8, font: fR, color: GRIS })
-    textoDer(fmtNum(l.cantidad), xCantDer, yTop, 8, fR, GRIS)
-    textoDer(fMoneda(l.valor_unitario), xUnitDer, yTop, 8, fR, GRIS)
-    if (conIva) textoDer(`${fmtNum(l.iva_pct ?? 0)}%`, xIvaDer, yTop, 8, fR, GRIS)
-    textoDer(fMoneda(l.valor), xTotDer, yTop, 8, fS, TINTA)
-    y -= hFila
+    const { codigo, descripcion, nLineas, alto: hFila } = lineasFilaOC(l, fR, fS, conIva)
+    let desde = 0
+    let primerTramo = true
+    while (desde < nLineas) {
+      let n: number
+      if (primerTramo && hFila <= altoUtilPagina) {
+        asegurar(hFila)                    // caso normal: la fila entera, como siempre
+        n = nLineas
+      } else {
+        const caben = Math.floor((y - MARGEN_INF - 10) / PASO)
+        if (caben < Math.min(3, nLineas - desde)) { nuevaPagina(); continue }
+        n = Math.min(caben, nLineas - desde)
+      }
+      const hTramo = n * PASO + 10
+      if (fila % 2 === 1)
+        page.drawRectangle({ x: MARGEN, y: y - hTramo + 3, width: CONTENIDO, height: hTramo, color: ZEBRA })
+      const yTop = y - 10
+      codigo.slice(desde, desde + n).forEach((t, i) =>
+        page.drawText(t, { x: xCod, y: yTop - i * PASO, size: 7.5, font: fS, color: GRIS_MEDIO }))
+      descripcion.slice(desde, desde + n).forEach((t, i) =>
+        page.drawText(t, { x: xDesc, y: yTop - i * PASO, size: 8, font: fR, color: TINTA }))
+      if (primerTramo) {
+        page.drawText(l.unidad || '—', { x: xUnd, y: yTop, size: 8, font: fR, color: GRIS })
+        textoDer(fmtNum(l.cantidad), xCantDer, yTop, 8, fR, GRIS)
+        textoDer(fMoneda(l.valor_unitario), xUnitDer, yTop, 8, fR, GRIS)
+        if (conIva) textoDer(`${fmtNum(l.iva_pct ?? 0)}%`, xIvaDer, yTop, 8, fR, GRIS)
+        textoDer(fMoneda(l.valor), xTotDer, yTop, 8, fS, TINTA)
+      }
+      y -= hTramo
+      desde += n
+      primerTramo = false
+    }
     fila++
   }
   page.drawLine({ start: { x: MARGEN, y: y + 3 }, end: { x: MARGEN + CONTENIDO, y: y + 3 }, color: BORDE, thickness: 1.1 })

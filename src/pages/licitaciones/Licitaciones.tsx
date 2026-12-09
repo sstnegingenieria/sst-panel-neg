@@ -17,7 +17,9 @@ import { useAuth } from '../../contexts/AuthContext'
 import { toast } from '../../components/shared/Toast'
 import Modal from '../../components/shared/Modal'
 import SelectField from '../../components/shared/SelectField'
-import { useLicitaciones, useConfigLicitaciones } from '../../hooks/sigp/useLicitaciones'
+import {
+  useLicitaciones, useConfigLicitaciones, useRadarNacieronVencidas,
+} from '../../hooks/sigp/useLicitaciones'
 import { gestionaLicitacionesUI } from '../../types/sigp/permisos'
 import {
   MODALIDAD_LICITACION_LABEL, ESTADO_LICITACION_LABEL,
@@ -34,8 +36,11 @@ import type { FechasFormulario } from '../../components/sigp/licitaciones/ModalA
 import {
   SECCIONES_BANDEJA, SECCION_LABEL, SEMAFORO_CHIP, SENAL_CHIP,
   seccionDe, ordenarPorCierre, repartirRadar, capacidadSemanal,
-  avisoAlFilo, faltaFechaManifestacion, FASE_MANIFESTACION, avisoDeCobertura,
+  avisoAlFilo, FASE_MANIFESTACION, avisoDeCobertura,
+  clasificarManifestacion, TEXTO_MANIFESTACION,
+  CITA_FUENTE_RADAR,
   repartirPorCapacidad, coincideBusqueda,
+  fueraDeZonaPrincipal, ETIQUETA_FUERA_DE_ZONA, lecturaDeLaFuente,
   contarSecciones, planIntercambioCupo, patchLiberarCupo,
 } from '../../utils/sigp/bandejaLicitaciones'
 import type {
@@ -71,6 +76,7 @@ export default function Licitaciones() {
 
   const { licitaciones, cargando, error, recargar } = useLicitaciones(true)
   const { capacidad, horasUtilesDia } = useConfigLicitaciones(true)
+  const nacieronVencidas = useRadarNacieronVencidas(true)
 
   const [busqueda, setBusqueda] = useState('')
   const [filtroMotivo, setFiltroMotivo] = useState('')
@@ -110,6 +116,12 @@ export default function Licitaciones() {
     [filtradas, seccion, hoy, horasUtilesDia],
   )
   const hayEnRadar = radar.sinFecha.length + radar.vigentes.length + radar.noAlcanza.length
+    + radar.revisionGerencia.length
+  // La sección de «llegaron tarde» también se muestra sin documentos en la
+  // cola, cuando la última corrida dejó de crear alguno: la cifra de los que
+  // llegan tarde no puede desaparecer porque ya no se creen.
+  const vencidasCorrida = nacieronVencidas && nacieronVencidas.procesos > 0
+    ? nacieronVencidas : null
   // La medición de capacidad se cuenta sobre TODA la colección, no sobre la
   // cola: una que se venció esperando y después se descartó sigue contando.
   const perdidas = useMemo(() => capacidadSemanal(licitaciones, hoy), [licitaciones, hoy])
@@ -413,6 +425,14 @@ export default function Licitaciones() {
             Lo que el radar trajo y todavía no es de nadie. No compite por el cupo
             de la semana: admitir uno es justamente lo que lo pone a competir.
           </p>
+          {/* LA CITA DE FUENTE — obligación, no cortesía (directriz 2, que dice
+              «inmediatamente»). Va en el ENCABEZADO de la sección y no por fila:
+              cada fila ya muestra su procedencia, y una cita repetida 60 veces
+              deja de leerse en una semana. Lo que se cita es de dónde salieron
+              TODAS estas filas, que es una propiedad de la sección, no del
+              renglón. Queda arriba y fuera de cualquier condicional de datos:
+              con el radar vacío la fuente igual se declara. */}
+          <p className="text-[11px] text-gray-500">{CITA_FUENTE_RADAR}</p>
           {/* Hasta dónde llega la cola, DERIVADO de la publicación más reciente
               que hay en ella. Si el retraso de SECOP baja, el texto lo dice
               solo; si sube, también. Una frase escrita a mano envejece sin que
@@ -463,6 +483,63 @@ export default function Licitaciones() {
                 <Fila
                   key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia}
                   puedeGestionar={puedeGestionar} enRadar atenuada noAlcanza={porque}
+                  onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
+                  ocupado={guardando}
+                />
+              ))}
+            </section>
+          )}
+
+          {/* ── 15 (8-dic-2026) · Lo que no entró a la cola ──
+              Antes esta sección era «Llegaron tarde» y LISTABA filas: las que
+              el radar trajo con la manifestación inferida como cerrada, bajo el
+              rótulo «No había nada que hacer». Por decisión de Giovanny del
+              7-dic-2026 esas filas ya no se apartan — están en la bandeja,
+              marcadas `MANIFESTACION_SIN_CONFIRMAR` y trabajables — y la frase
+              se borró por falsa: cuando solo se infiere, la puerta podría estar
+              abierta.
+              Lo que queda es el contador del #316, que no es inferencia: el
+              cierre de ofertas vencido es un dato de la fuente. Por eso la
+              sección ya no tiene filas ni contador de cola, solo la cifra de la
+              última corrida. */}
+          {vencidasCorrida !== null && (
+            <section className="space-y-2 pt-4">
+              <h2 className="text-sm font-semibold text-gray-500">
+                {TEXTO_MANIFESTACION.seccion_no_creadas}
+              </h2>
+              <p className="text-xs text-gray-500">
+                {TEXTO_MANIFESTACION.subtitulo_no_creadas}
+              </p>
+              <p className="text-xs text-gray-500">
+                La última corrida del radar ({vencidasCorrida.dia_corrida}) dejó
+                de crear <strong>{vencidasCorrida.procesos}</strong> documento(s)
+                {' '}por este motivo ({fmtMoney(vencidasCorrida.valor_total)} en
+                {' '}total).
+              </p>
+            </section>
+          )}
+
+          {/* ── v1.2 · Revisión de gerencia ──
+              La única sección de este bloque que señala una omisión nuestra, y
+              por eso es la única donde el texto se cuidó frase por frase: habla
+              del PROCESO («venció sin registro»), no de quién lo tenía. */}
+          {radar.revisionGerencia.length > 0 && (
+            <section className="space-y-2 pt-4">
+              <h2 className="text-sm font-semibold text-gray-500">
+                {TEXTO_MANIFESTACION.seccion_revision}
+                <span className="ml-2 font-normal text-gray-400">
+                  {radar.revisionGerencia.length}
+                </span>
+              </h2>
+              <p className="text-xs text-gray-500">
+                {TEXTO_MANIFESTACION.subtitulo_revision}{' '}
+                Cada fila se abre para dejar la justificación; marcarla revisada
+                es un acto aparte, de gerencia.
+              </p>
+              {radar.revisionGerencia.map(l => (
+                <Fila
+                  key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia}
+                  puedeGestionar={puedeGestionar} enRadar atenuada
                   onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
                   ocupado={guardando}
                 />
@@ -663,7 +740,13 @@ function Fila({
   // Informar, no decidir: la fila se queda donde está y dice en qué se mete
   // quien la tome. Mismo criterio que el rojo informado.
   const alFilo = noAlcanza ? null : avisoAlFilo(l, hoy, horasUtilesDia)
-  const faltaManifestacion = !noAlcanza && faltaFechaManifestacion(l)
+  // v1.2 · El chip solo sale en `sin_confirmar`. En «llegaron tarde» y en la
+  // cola de gerencia el encabezado de la sección ya lo dice, y repetir ahí
+  // «falta la fecha» convertiría en reclamo lo que no lo es: en el primero
+  // nadie pudo registrarla, y en el segundo el dato ya no sirve de nada.
+  const faltaManifestacion = !noAlcanza
+    && clasificarManifestacion(l, hoy) === 'sin_confirmar'
+  const fuente = lecturaDeLaFuente(l)
   const haySorteo = l.cronograma.sorteo !== null
   const sorteo = haySorteo ? frasesSorteo(l.manifestaciones, probabilidadSorteo(l.manifestaciones)) : null
 
@@ -739,9 +822,44 @@ function Fila({
         {l.presupuesto_oficial > 0 ? ` · ${fmtMoney(l.presupuesto_oficial)}` : ''}
       </p>
 
+      {/* Fuera de la zona principal (4-dic-2026): se MUESTRA, no se filtra.
+          Boyacá y Antioquia entran al radar porque NEG tiene cuadrilla y ya
+          ganó en los dos; la etiqueta está para que quien mira sepa que esa
+          fila no es de Bogotá antes de abrirla, no para penalizarla. Lleva el
+          departamento al lado porque «fuera de zona» sin decir de dónde
+          obliga a abrir la fila para averiguarlo. */}
+      {fueraDeZonaPrincipal(l) && (
+        <p className="mt-1">
+          <span
+            className="inline-block px-2 py-0.5 rounded text-[11px] bg-gray-100
+                       text-gray-700 border border-gray-300"
+            title={'NEG está domiciliada en Bogotá. Este proceso es de otro '
+              + 'departamento de la zona de operación: si saliera limitado a '
+              + 'MiPyme del territorio, NEG quedaría fuera.'}
+          >
+            📍 {ETIQUETA_FUERA_DE_ZONA} · {l.entidad.departamento}
+          </span>
+        </p>
+      )}
+
       {enRadar && l.radar && <Procedencia radar={l.radar} />}
 
       <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+        {/* Lo que dice la FUENTE (4-dic-2026). Va PRIMERO entre los chips: si
+            la entidad canceló el proceso, es lo primero que hay que saber
+            antes de mirar cuántos días quedan. Y el texto cambia según haya
+            o no una decisión de NEG encima — nunca la contradice. */}
+        {fuente.detenido && (
+          <span
+            className={fuente.decidido_por_persona
+              ? 'px-2 py-0.5 rounded bg-gray-100 text-gray-700 border border-gray-300'
+              : 'px-2 py-0.5 rounded bg-red-50 text-red-800 border border-red-200 font-medium'}
+            title={'Dato de SECOP II (`estado_del_procedimiento`), refrescado '
+              + 'en cada corrida del radar. El estado de NEG no se toca.'}
+          >
+            ⛔ {fuente.frase}
+          </span>
+        )}
         {alFilo && (
           <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">
             ⏱ {alFilo}
@@ -749,8 +867,8 @@ function Fila({
         )}
         {faltaManifestacion && (
           <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200"
-            title="El límite de manifestación no viene en los datos del SECOP: está en el pliego.">
-            Falta la fecha de manifestación
+            title={TEXTO_MANIFESTACION.tooltip_sin_confirmar}>
+            {TEXTO_MANIFESTACION.chip_sin_confirmar}
           </span>
         )}
         {noAlcanza ? (

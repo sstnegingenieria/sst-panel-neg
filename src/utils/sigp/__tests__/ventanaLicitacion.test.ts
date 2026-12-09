@@ -115,8 +115,45 @@ describe('diasHabilesEntre', () => {
     expect(diasHabilesEntre('2026-02-30', '2026-08-24')).toBeNull()
   })
 
-  it('cruza meses y años sin perder la cuenta', () => {
-    expect(diasHabilesEntre('2026-12-28', '2027-01-04')).toBe(5)
+  it('cruza meses y años sin perder la cuenta, y descuenta el 1 de enero', () => {
+    // Del lun 28-dic al lun 4-ene hay 5 días L-V: 29, 30, 31, 1-ene y 4.
+    // El 1 de enero es festivo FIJO, así que quedan 4. Antes del 4-dic-2026
+    // este caso daba 5 — el conteo no conocía los festivos.
+    expect(diasHabilesEntre('2026-12-28', '2027-01-04')).toBe(4)
+  })
+
+  // ── Festivos (corrección del 4-dic-2026) ──────────────────────────────
+
+  it('no cuenta un festivo TRASLADADO al lunes', () => {
+    // 6-ene-2027 cae miércoles, así que la Ley Emiliani lo corre al lunes
+    // 11-ene. Del vie 8 al mar 12: lun 11 (festivo) y mar 12 → 1 hábil.
+    expect(diasHabilesEntre('2027-01-08', '2027-01-12')).toBe(1)
+  })
+
+  it('no cuenta un festivo que NO se traslada', () => {
+    // 20 de julio es fijo. En 2027 cae martes. Del lun 19 al mié 21:
+    // mar 20 (festivo) y mié 21 → 1 hábil.
+    expect(diasHabilesEntre('2027-07-19', '2027-07-21')).toBe(1)
+  })
+
+  it('no cuenta Jueves ni Viernes Santo, que salen de Pascua', () => {
+    // Pascua 2027 = 28-mar, así que Jueves Santo es el 25 y Viernes Santo el
+    // 26, los dos festivos y ninguno trasladable. Del mié 24 al lun 29 los
+    // candidatos son jue 25, vie 26 y lun 29 → queda 1 hábil.
+    expect(diasHabilesEntre('2027-03-24', '2027-03-29')).toBe(1)
+  })
+
+  it('el SÁBADO no es hábil, aunque el calendario de obra le dé media jornada', () => {
+    // Del vie 7 al dom 9 de mayo de 2027 no hay ningún hábil: sáb y dom.
+    // `JORNADA` de calendarioColombia daría 0,5 por el sábado; un plazo de
+    // licitación no admite medios días hábiles.
+    expect(diasHabilesEntre('2027-05-07', '2027-05-09')).toBe(0)
+    expect(Number.isInteger(diasHabilesEntre('2027-05-07', '2027-05-14'))).toBe(true)
+  })
+
+  it('una semana sin festivos sigue dando 5', () => {
+    // Control: la corrección no puede cambiar el caso normal.
+    expect(diasHabilesEntre('2027-02-07', '2027-02-14')).toBe(5)
   })
 })
 

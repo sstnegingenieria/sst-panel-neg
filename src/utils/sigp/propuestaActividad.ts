@@ -62,6 +62,8 @@ export async function emitirVersionPropuesta(input: EmisionPropuestaInput): Prom
     asunto: input.asunto,
     clienteNombre: cliente.nombre,
     ...(cliente.nit ? { clienteNit: cliente.nit } : {}),
+    ...(cliente.tipo_identificacion ? { clienteTipoIdentificacion: cliente.tipo_identificacion } : {}),
+    ...(cliente.identificacion_pendiente === true ? { clienteIdentificacionPendiente: true } : {}),
     ...(solicitantes.length === 1 ? { contacto: solicitantes[0] } : {}),
     fechaEmision: new Date(),
     validezDias: input.condiciones.validez_dias || VALIDEZ_DIAS_DEFAULT,
