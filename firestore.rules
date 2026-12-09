@@ -1260,17 +1260,6 @@ service cloud.firestore {
               && p.get('fecha', null) == timestamp.date(int(dia.split('-')[0]), int(dia.split('-')[1]), int(dia.split('-')[2])) + duration.value(17, 'h')
               && p.get('fecha', null) <= mediodiaHoyBogota();
         }
-        // ⚠ TRANSICIÓN (FASE 1) — forma VIEJA del panel (fecha_registro del
-        // cliente en el elemento, ventana de 5 min). Solo para pestañas del
-        // panel viejo abiertas durante el despliegue. RETIRAR en la FASE 2
-        // (ver PR): queda la forma de hora del servidor como única vía.
-        function pagoSaldoFormaVieja(p) {
-          return !('fecha_pago' in p)
-              && request.resource.data.get('pagos_saldo_registro', {}) == resource.data.get('pagos_saldo_registro', {})
-              && p.get('fecha_registro', timestamp.date(2000, 1, 1)) <= request.time
-              && p.get('fecha_registro', timestamp.date(2000, 1, 1)) > request.time - duration.value(5, 'm')
-              && p.get('fecha', request.time) < request.time + duration.value(1, 'd');
-        }
 
         // CREATE — tres nacimientos, cada uno con su guardia:
         // (a) REGISTRO HISTÓRICO retroactivo (condición Giovanny 03-sep):
@@ -1411,7 +1400,7 @@ service cloud.firestore {
             // (dic-2026) la HORA DE REGISTRO es la del SERVIDOR — mapa
             // `pagos_saldo_registro` == request.time — con la fecha real como
             // día de calendario no futuro en Bogotá (pagoSaldoHoraServidor;
-            // la forma vieja solo durante la transición, pagoSaldoFormaVieja).
+            // única vía: ya no se acepta la forma vieja).
             // Correcciones/anulaciones (tamaño igual) quedan acotadas por
             // rol+estado — su traza la imponen los builders — y NO tocan el
             // mapa de registro (la hora de registro jamás se reescribe).
@@ -1423,9 +1412,8 @@ service cloud.firestore {
                          && request.resource.data.get('pagos_saldo_registro', {}) == resource.data.get('pagos_saldo_registro', {}))
                         || (request.resource.data.get('pagos_saldo', []).size() == resource.data.get('pagos_saldo', []).size() + 1
                             && pagoSaldoComun(request.resource.data.get('pagos_saldo', [])[resource.data.get('pagos_saldo', []).size()])
-                            && (pagoSaldoHoraServidor(request.resource.data.get('pagos_saldo', [])[resource.data.get('pagos_saldo', []).size()],
-                                                      resource.data.get('pagos_saldo', []).size())
-                                || pagoSaldoFormaVieja(request.resource.data.get('pagos_saldo', [])[resource.data.get('pagos_saldo', []).size()]))))))
+                            && pagoSaldoHoraServidor(request.resource.data.get('pagos_saldo', [])[resource.data.get('pagos_saldo', []).size()],
+                                                      resource.data.get('pagos_saldo', []).size())))))
             // C2 (28-oct, anticipos múltiples): GIRAR, CORREGIR y ANULAR
             // anticipos es SOLO de gerencia_administrativa + admin — quien
             // avala no paga: gestion_integral (escribe el gate SST y aprueba
