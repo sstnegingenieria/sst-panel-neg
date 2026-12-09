@@ -11,7 +11,7 @@ import {
   avisoAlFilo, faltaFechaManifestacion, CITA_FUENTE_RADAR,
   fueraDeZonaPrincipal, ordenarZonaPrincipalPrimero, ETIQUETA_FUERA_DE_ZONA,
   lecturaDeLaFuente, FRASE_FUENTE,
-  clasificarManifestacion, llegoTarde, manifestacionAbiertaAlDetectar,
+  clasificarManifestacion, manifestacionAbiertaAlDetectar,
   enRevisionDeGerencia, compuertaManifestacion, TEXTO_MANIFESTACION,
   FASE_MANIFESTACION, FASE_PRESENTACION_OFERTA,
 } from '../bandejaLicitaciones'
@@ -511,28 +511,44 @@ describe('porQueNoAlcanza', () => {
     expect(porQueNoAlcanza(l, HOY, HU)?.motivo).toBe('plazo_vencido')
   })
 
-  it('el paso a fase de oferta se dice aunque el plazo siga abierto', () => {
-    // Es el caso que motiva todo el bloque: la fecha de cierre muestra días
-    // por delante y la puerta pudo haberse cerrado antes.
+  // 15 (8-dic-2026) · Estas dos pruebas fijaban el motivo
+  // `manifestacion_cerrada`, que sacaba la fila de la cola por una INFERENCIA.
+  // La decisión de Giovanny del 7-dic-2026 lo eliminó. Se reescriben para
+  // fijar lo contrario, que es lo que hay que proteger ahora.
+  it('el paso a fase de oferta YA NO saca la fila de la cola', () => {
+    // El caso EXACTO que motivaba el bloque: cierre 2026-11-30 con HOY
+    // 2026-11-12, o sea 18 días por delante, y la puerta PUDO haberse cerrado
+    // antes. Antes eso bastaba para apartarla con motivo
+    // `manifestacion_cerrada`; ahora no hay ninguna razón, y `null` es
+    // justamente la afirmación fuerte: la conjetura sola no aparta nada.
     const l = conFase('2026-11-30', 'menor_cuantia',
       'Presentación de oferta', ['Manifestación de interés (Menor Cuantía)'])
-    const r = porQueNoAlcanza(l, HOY, HU)
-    expect(r?.motivo).toBe('manifestacion_cerrada')
-    expect(r?.frase).toMatch(/pasó a fase de presentación de oferta/)
+    expect(porQueNoAlcanza(l, HOY, HU)).toBeNull()
   })
 
-  it('la frase NO afirma que el plazo de manifestación venció, y manda a mirar', () => {
-    // La asimetría, que es la razón del texto: el dato sostiene «pasó a fase
-    // de oferta» (hecho del origen) y NO sostiene «cerró» (inferencia del
-    // flujo normativo). Si decimos «cerró» y no cerró, Karen descarta y el
-    // error es invisible; si decimos «pasó a fase de oferta», abre y mira, y
-    // cuesta un clic. Este test existe para que nadie lo vuelva a endurecer
-    // sin leer esto.
-    const l = conFase('2026-11-30', 'menor_cuantia',
+  it('lo que SÍ la aparta sigue siendo el dato duro: el plazo vencido', () => {
+    // La contracara, para que la prueba de arriba no se lea como «ya nada
+    // aparta filas». El cierre pasado es dato, no inferencia.
+    const l = conFase('2026-11-05', 'menor_cuantia',
       'Presentación de oferta', ['Manifestación de interés (Menor Cuantía)'])
-    const frase = porQueNoAlcanza(l, HOY, HU)?.frase ?? ''
-    expect(frase).not.toMatch(/ya cerró|no se puede presentar/)
-    expect(frase).toMatch(/confirmar en el portal/)
+    expect(porQueNoAlcanza(l, HOY, HU)?.motivo).toBe('plazo_vencido')
+  })
+
+  it('ninguna razón de `porQueNoAlcanza` afirma ya que la manifestación cerró', () => {
+    // El cuidado del texto original sigue valiendo, y más fuerte: el dato
+    // sostiene «pasó a fase de oferta» (hecho del origen) y NO sostiene
+    // «cerró» (inferencia del flujo normativo). Antes eso se resolvía
+    // redactando con cuidado una frase que igual apartaba la fila; ahora la
+    // fila no se aparta y la frase no existe. La prueba cubre las dos razones
+    // que quedan, para que nadie reintroduzca la afirmación por otro lado.
+    const vencida = conFase('2026-11-30', 'menor_cuantia',
+      'Presentación de oferta', ['Manifestación de interés (Menor Cuantía)'])
+    const apretada = conFase('2026-12-06', 'menor_cuantia',
+      'Presentación de oferta', ['Manifestación de interés (Menor Cuantía)'])
+    for (const l of [vencida, apretada]) {
+      const frase = porQueNoAlcanza(l, '2026-12-05', HU)?.frase ?? ''
+      expect(frase).not.toMatch(/ya cerró|no se puede presentar|manifestación/i)
+    }
   })
 
   it('cierra HOY: no está vencida y no da tiempo', () => {
@@ -602,9 +618,11 @@ describe('repartirRadar', () => {
     // La forma exacta, a propósito: si mañana se agrega un grupo al reparto y
     // la pantalla no lo pinta, esta prueba es la que avisa. Por eso no se
     // relaja a `objectContaining`.
+    // 15 (8-dic-2026): `llegaronTarde` salió del reparto. La forma sigue
+    // siendo exacta a propósito, así que esta prueba es también la que avisa
+    // si alguien lo reintroduce sin pintarlo.
     expect(repartirRadar([], HOY, HU)).toEqual({
-      sinFecha: [], vigentes: [], noAlcanza: [],
-      llegaronTarde: [], revisionGerencia: [],
+      sinFecha: [], vigentes: [], noAlcanza: [], revisionGerencia: [],
     })
   })
 })
@@ -1038,10 +1056,12 @@ describe('clasificarManifestacion — las cuatro situaciones', () => {
     expect(clasificarManifestacion(l, HOY_M)).toBe('sin_confirmar')
   })
 
-  it('3 · YA CERRADA cuando el radar lo encontró: llego_tarde', () => {
+  // 15 (8-dic-2026) · Era el paso 3 de la escalera y devolvía `llego_tarde`.
+  // Ya no existe: el caso inferido baja por la escalera como cualquier otro.
+  it('3 · INFERIDA como cerrada, sin fecha: `sin_confirmar`, no un grupo aparte', () => {
     const l = conFase('2026-12-20', 'menor_cuantia',
       FASE_PRESENTACION_OFERTA, [FASE_MANIFESTACION])
-    expect(clasificarManifestacion(l, HOY_M)).toBe('llego_tarde')
+    expect(clasificarManifestacion(l, HOY_M)).toBe('sin_confirmar')
   })
 
   it('4 · ABIERTA, el plazo pasó y nadie registró ni descartó: revision_gerencia', () => {
@@ -1067,36 +1087,65 @@ describe('clasificarManifestacion — las cuatro situaciones', () => {
   })
 })
 
-describe('llegoTarde — se deriva y SOBREVIVE al triage', () => {
+// 15 (8-dic-2026) · Este bloque probaba `llegoTarde`, que era un alias de
+// `manifestacionCerrada` y desapareció con el grupo «llegaron tarde». La
+// PROPIEDAD que probaba sigue importando —es un hecho sobre la detección, no
+// sobre el estado— así que se conserva, apuntada a la función que queda.
+describe('manifestacionCerrada — se deriva y SOBREVIVE al triage', () => {
   it('sigue siendo verdadero después de que alguien lo descarte', () => {
     // Mismo argumento que `vencioEsperando`: es un hecho sobre la DETECCIÓN,
-    // y `radar` está protegido, así que no cambia nunca. Por eso el contador
-    // de la sección se puede leer hacia atrás en cualquier momento.
+    // y `radar` está protegido, así que no cambia nunca.
     for (const e of ['detectada', 'descartada', 'presentada'] as EstadoLicitacion[]) {
       const l = con(conFase('2026-11-20', 'menor_cuantia',
         FASE_PRESENTACION_OFERTA, [FASE_MANIFESTACION]), { estado: e })
-      expect(llegoTarde(l), e).toBe(true)
+      expect(manifestacionCerrada(l), e).toBe(true)
     }
   })
 
-  it('sin `radar` es false: no vino del radar, nadie llegó tarde a nada', () => {
-    expect(llegoTarde(lic({ radar: null }))).toBe(false)
+  it('sin `radar` es false: no vino del radar, no hay fase que inferir', () => {
+    expect(manifestacionCerrada(lic({ radar: null }))).toBe(false)
+  })
+
+  it('pero ya NO decide el grupo: seguir siendo true no aparta la fila', () => {
+    // La inferencia sobrevive como HECHO y pierde su CONSECUENCIA. Es
+    // exactamente lo que pidió Giovanny: se marca, no se esconde.
+    const l = conFase('2026-12-20', 'menor_cuantia',
+      FASE_PRESENTACION_OFERTA, [FASE_MANIFESTACION], { id: 'x' })
+    expect(manifestacionCerrada(l)).toBe(true)
+    expect(repartirRadar([l], HOY_M, 4).vigentes.map(x => x.id)).toEqual(['x'])
   })
 })
 
-describe('repartirRadar — los dos grupos nuevos y su contador', () => {
+describe('repartirRadar — la cola de gerencia, y el inferido que ya no se aparta', () => {
   const tarde = (id: string, iso: string) => conFase(iso, 'menor_cuantia',
     FASE_PRESENTACION_OFERTA, [FASE_MANIFESTACION], { id })
   const gerencia = (id: string, iso: string) => conFase(iso, 'menor_cuantia',
     FASE_MANIFESTACION, [], { id })
 
-  it('LLEGARON TARDE salen en su grupo, con contador, y NO en noAlcanza', () => {
+  // 15 (8-dic-2026) · Esta prueba decía lo contrario: que el inferido salía en
+  // su propio grupo «llegaron tarde» y NO en vigentes. La decisión de Giovanny
+  // del 7-dic-2026 la invirtió. Se reescribe en vez de borrarse, porque lo que
+  // hay que fijar es justamente que ya NO se aparta.
+  it('el INFERIDO va a vigentes —trabajable— y no a un grupo aparte ni a noAlcanza', () => {
     const r = repartirRadar(
       [tarde('t1', '2026-12-20'), tarde('t2', '2026-12-18')], HOY_M, 4)
-    expect(r.llegaronTarde.map(l => l.id)).toEqual(['t1', 't2'])
-    expect(r.llegaronTarde).toHaveLength(2)   // el contador es el largo
+    // Ojo al orden: `vigentes` ordena por cierre ASCENDENTE (lo que cierra
+    // antes, arriba). El grupo viejo ordenaba al revés —lo más reciente
+    // primero— porque era un contador, no una cola de trabajo. Al volver a la
+    // bandeja, el inferido se ordena como cualquier fila trabajable.
+    expect(r.vigentes.map(l => l.id)).toEqual(['t2', 't1'])
     expect(r.noAlcanza).toEqual([])
-    expect(r.vigentes).toEqual([])
+    expect(r.revisionGerencia).toEqual([])
+  })
+
+  it('y queda MARCADO: su situación es `sin_confirmar`, el amarillo que se audita', () => {
+    expect(clasificarManifestacion(tarde('t1', '2026-12-20'), HOY_M))
+      .toBe('sin_confirmar')
+  })
+
+  it('el motivo `manifestacion_cerrada` ya no existe: la inferencia no saca de la cola', () => {
+    // Lo que puede sacar una fila sigue siendo el TIEMPO, no la conjetura.
+    expect(porQueNoAlcanza(tarde('t1', '2026-12-20'), HOY_M, 4)).toBeNull()
   })
 
   it('REVISIÓN DE GERENCIA sale en su cola y NO se esconde en los vencidos', () => {
@@ -1196,15 +1245,29 @@ describe('TEXTO_MANIFESTACION — ningún texto de pantalla señala a nadie', ()
     }
   })
 
-  it('«llegaron tarde» dice explícitamente que no había nada que hacer', () => {
-    // Para que la sección no se lea como un reproche. Es la mitad del punto.
-    expect(TEXTO_MANIFESTACION.subtitulo_llego_tarde)
-      .toContain('No había nada que hacer')
+  // 15 (8-dic-2026) · Esta prueba EXIGÍA la frase «No había nada que hacer».
+  // Giovanny la declaró falsa para el caso inferido, así que ahora exige lo
+  // contrario: que la frase no esté en ningún texto de pantalla.
+  it('ningún texto afirma ya «no había nada que hacer»', () => {
+    for (const [clave, texto] of textos) {
+      expect(/nada que hacer/i.test(texto), `${clave}: ${texto}`).toBe(false)
+    }
+  })
+
+  it('el contador que queda se apoya en el dato duro, y lo dice', () => {
+    expect(TEXTO_MANIFESTACION.subtitulo_no_creadas).toContain('cierre de ofertas')
+    expect(TEXTO_MANIFESTACION.subtitulo_no_creadas).toContain('no una')
   })
 
   it('la cola habla del PROCESO, no de la persona', () => {
     expect(TEXTO_MANIFESTACION.subtitulo_revision).toContain('venció sin registro')
     expect(TEXTO_MANIFESTACION.seccion_revision).toBe('Revisión de gerencia')
+    // 15 (8-dic-2026, decisión de Giovanny): el POSIBLEMENTE va adelante,
+    // porque acá cae también el caso inferido y «se pudo» afirmaría más de lo
+    // que el dato sostiene. La prueba fija el hedge, no solo la frase.
+    expect(TEXTO_MANIFESTACION.subtitulo_revision)
+      .toContain('Posiblemente se podía y no se hizo')
+    expect(TEXTO_MANIFESTACION.subtitulo_revision).not.toMatch(/se pudo/)
   })
 })
 
@@ -1243,7 +1306,6 @@ describe('la inferencia de manifestación NUNCA saca un proceso de la vista', ()
     if (r.sinFecha.length) return 'sinFecha'
     if (r.vigentes.length) return 'vigentes'
     if (r.noAlcanza.length) return 'noAlcanza'
-    if (r.llegaronTarde.length) return 'llegaronTarde'
     if (r.revisionGerencia.length) return 'revisionGerencia'
     return 'DESAPARECIÓ'
   }
@@ -1255,7 +1317,10 @@ describe('la inferencia de manifestación NUNCA saca un proceso de la vista', ()
     // y la ausencia de dato no se convierte en un descarte.
     expect(grupoDe(sinFase)).toBe('vigentes')
     expect(grupoDe(abierta)).toBe('vigentes')
-    expect(grupoDe(inferida)).toBe('llegaronTarde')
+    // 15 (8-dic-2026) · Antes era 'llegaronTarde'. Ahora la regla de #320 —la
+    // inferencia NUNCA lo saca de la vista— se cumple más fuerte: ya no lo
+    // aparta ni siquiera a un rincón propio.
+    expect(grupoDe(inferida)).toBe('vigentes')
     expect(grupoDe(vencidaEsperando)).toBe('revisionGerencia')
   })
 
@@ -1264,7 +1329,7 @@ describe('la inferencia de manifestación NUNCA saca un proceso de la vista', ()
     const r = repartirRadar(todas, HOY_M, HORAS)
     const vistas = [
       ...r.sinFecha, ...r.vigentes, ...r.noAlcanza.map(x => x.l),
-      ...r.llegaronTarde, ...r.revisionGerencia,
+      ...r.revisionGerencia,
     ].map(x => x.id).sort()
     expect(vistas).toEqual(todas.map(x => x.id).sort())
   })
@@ -1279,11 +1344,92 @@ describe('la inferencia de manifestación NUNCA saca un proceso de la vista', ()
   })
 
   it('y la inferencia tampoco apaga el reloj: el cierre futuro sigue contando', () => {
-    // `llegaron tarde` describe la PUERTA, no el plazo. El cierre del proceso
+    // La inferencia describe la PUERTA, no el plazo. El cierre del proceso
     // inferido sigue en el futuro y el documento lo conserva — lo que se
     // suprime por dato duro es otra cosa (cierre vencido AL NACER).
     expect(nacioVencida(inferida)).toBe(false)
     expect(manifestacionCerrada(inferida)).toBe(true)
-    expect(clasificarManifestacion(inferida, HOY_M)).toBe('llego_tarde')
+    // 15 (8-dic-2026): antes acá decía 'llego_tarde'. La regla de #320 se
+    // cumple ahora más fuerte: el inferido no se aparta a ningún rincón.
+    expect(clasificarManifestacion(inferida, HOY_M)).toBe('sin_confirmar')
+  })
+})
+
+// ── INSTRUCCIÓN 15 · LA DECISIÓN DE GIOVANNY DEL 7-dic-2026 ───────────────
+//
+// «Solo llegan al panel los vigentes y los de fecha no confirmada; el muerto
+// confirmado por cierre vencido no llega. El inferido no es muerto: se marca y
+// se audita.»
+//
+// Esto REVISA la asimetría del #312. Las tres pruebas de abajo son las tres
+// mitades de la regla, y la tercera es la que protege al #316 de esta misma
+// instrucción: mover el inferido NO devolvió al panel al muerto confirmado.
+describe('instrucción 15 — el inferido se marca, el muerto confirmado no entra', () => {
+  const HORAS = 4
+
+  /**
+   * `nacioVencida` compara el cierre contra `creado_en`, NO contra hoy — es un
+   * hecho sobre el nacimiento. Así que el caso duro hay que fabricarlo con su
+   * fecha de nacimiento, o la prueba pasaría por el motivo equivocado.
+   */
+  const nacidaEn = (l: LicitacionConId, nacio: string): LicitacionConId => {
+    const d = new Date(`${nacio}T12:00:00`)
+    return {
+      ...l,
+      creado_en: { toMillis: () => d.getTime(), toDate: () => d } as unknown as Timestamp,
+    }
+  }
+
+  it('(a) INFERIDO → `sin_confirmar`, y en la bandeja trabajable', () => {
+    const l = conFase('2026-12-20', 'menor_cuantia',
+      FASE_PRESENTACION_OFERTA, [FASE_MANIFESTACION], { id: 'inf' })
+    // marcado…
+    expect(clasificarManifestacion(l, HOY_M)).toBe('sin_confirmar')
+    // …y trabajable: en `vigentes`, no apartado ni atenuado por la inferencia
+    expect(repartirRadar([l], HOY_M, HORAS).vigentes.map(x => x.id)).toEqual(['inf'])
+    expect(porQueNoAlcanza(l, HOY_M, HORAS)).toBeNull()
+    // …y las dos salidas siguen abiertas
+    expect(compuertaManifestacion(l, 'en_evaluacion', HOY_M).permite).toBe(true)
+    expect(compuertaManifestacion(l, 'descartada', HOY_M).permite).toBe(true)
+  })
+
+  it('(b) VIGENTE normal sigue normal: la 15 no lo tocó', () => {
+    const abierta = conFase('2026-12-20', 'menor_cuantia',
+      FASE_MANIFESTACION, [], { id: 'ab' })
+    expect(clasificarManifestacion(abierta, HOY_M)).toBe('sin_confirmar')
+    expect(repartirRadar([abierta], HOY_M, HORAS).vigentes.map(x => x.id)).toEqual(['ab'])
+
+    // Y una mínima cuantía, que nunca tuvo puerta, sigue en `no_aplica`.
+    const minima = conFase('2026-12-20', 'minima_cuantia', null, [], { id: 'mc' })
+    expect(clasificarManifestacion(minima, HOY_M)).toBe('no_aplica')
+  })
+
+  it('(c) NACIÓ VENCIDA por cierre duro: el #316 sigue en pie, NO regresó al panel', () => {
+    // La exclusión del #316 es sobre el dato duro —cierre de ofertas vencido al
+    // nacer— y vive en la creación, no acá. Esta prueba fija que la 15 no la
+    // tocó: la condición sigue siendo verdadera para el caso duro y falsa para
+    // el inferido, que es justo la asimetría que Giovanny mandó conservar.
+    const nacioMuerta = nacidaEn(conFase('2026-11-30', 'menor_cuantia',
+      FASE_PRESENTACION_OFERTA, [FASE_MANIFESTACION], { id: 'dura' }), '2026-12-02')
+    expect(nacioVencida(nacioMuerta)).toBe(true)
+
+    const inferido = nacidaEn(conFase('2026-12-20', 'menor_cuantia',
+      FASE_PRESENTACION_OFERTA, [FASE_MANIFESTACION], { id: 'inf' }), '2026-12-02')
+    expect(nacioVencida(inferido)).toBe(false)
+  })
+
+  it('la asimetría, dicha en una sola línea: dato duro suprime, inferencia marca', () => {
+    const duro = nacidaEn(conFase('2026-11-30', 'menor_cuantia',
+      FASE_PRESENTACION_OFERTA, [FASE_MANIFESTACION]), '2026-12-02')
+    const inferido = nacidaEn(conFase('2026-12-20', 'menor_cuantia',
+      FASE_PRESENTACION_OFERTA, [FASE_MANIFESTACION]), '2026-12-02')
+    // los dos comparten la MISMA inferencia…
+    expect(manifestacionCerrada(duro)).toBe(true)
+    expect(manifestacionCerrada(inferido)).toBe(true)
+    // …y se separan solo por el dato duro
+    expect(nacioVencida(duro)).toBe(true)
+    expect(nacioVencida(inferido)).toBe(false)
+    // el que no tiene dato duro queda marcado, no suprimido
+    expect(clasificarManifestacion(inferido, HOY_M)).toBe('sin_confirmar')
   })
 })

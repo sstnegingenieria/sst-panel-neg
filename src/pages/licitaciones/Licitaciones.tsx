@@ -116,7 +116,7 @@ export default function Licitaciones() {
     [filtradas, seccion, hoy, horasUtilesDia],
   )
   const hayEnRadar = radar.sinFecha.length + radar.vigentes.length + radar.noAlcanza.length
-    + radar.llegaronTarde.length + radar.revisionGerencia.length
+    + radar.revisionGerencia.length
   // La sección de «llegaron tarde» también se muestra sin documentos en la
   // cola, cuando la última corrida dejó de crear alguno: la cifra de los que
   // llegan tarde no puede desaparecer porque ya no se creen.
@@ -490,47 +490,32 @@ export default function Licitaciones() {
             </section>
           )}
 
-          {/* ── v1.2 · Llegaron tarde ──
-              Grupo propio y con contador: la cifra es la medida de cuánto llega
-              el radar después de que la puerta se cerró, y mezclarlos con «ya no
-              alcanza» borraría la diferencia entre «no se pudo» y «no se hizo».
-              Sin acción de auditoría: no hay nada que justificar. */}
-          {(radar.llegaronTarde.length > 0 || vencidasCorrida !== null) && (
+          {/* ── 15 (8-dic-2026) · Lo que no entró a la cola ──
+              Antes esta sección era «Llegaron tarde» y LISTABA filas: las que
+              el radar trajo con la manifestación inferida como cerrada, bajo el
+              rótulo «No había nada que hacer». Por decisión de Giovanny del
+              7-dic-2026 esas filas ya no se apartan — están en la bandeja,
+              marcadas `MANIFESTACION_SIN_CONFIRMAR` y trabajables — y la frase
+              se borró por falsa: cuando solo se infiere, la puerta podría estar
+              abierta.
+              Lo que queda es el contador del #316, que no es inferencia: el
+              cierre de ofertas vencido es un dato de la fuente. Por eso la
+              sección ya no tiene filas ni contador de cola, solo la cifra de la
+              última corrida. */}
+          {vencidasCorrida !== null && (
             <section className="space-y-2 pt-4">
               <h2 className="text-sm font-semibold text-gray-500">
-                {TEXTO_MANIFESTACION.seccion_llego_tarde}
-                <span className="ml-2 font-normal text-gray-400">
-                  {radar.llegaronTarde.length}
-                </span>
+                {TEXTO_MANIFESTACION.seccion_no_creadas}
               </h2>
               <p className="text-xs text-gray-500">
-                {TEXTO_MANIFESTACION.subtitulo_llego_tarde}{' '}
-                Es un contador: no hay acción que tomar aquí. Desde el 7-dic-2026
-                el radar ya no crea documentos para los que detecta con el cierre
-                pasado, así que esta lista solo tiene los que entraron antes de
-                esa regla. Lo que dice la fuente es la FASE; que la puerta ya
-                cerrara se sigue de ella, no está escrito en el dato.
+                {TEXTO_MANIFESTACION.subtitulo_no_creadas}
               </p>
-              {vencidasCorrida && (
-                <p className="text-xs text-gray-500">
-                  La última corrida del radar ({vencidasCorrida.dia_corrida}) dejó
-                  de crear <strong>{vencidasCorrida.procesos}</strong> documento(s)
-                  {' '}por este motivo ({fmtMoney(vencidasCorrida.valor_total)} en
-                  {' '}total). Es un número distinto del de arriba: ese cuenta lo
-                  {' '}que está en la cola; este, lo que ya no entra.
-                </p>
-              )}
-              {/* SIN botón de descartar (11, 7-dic-2026): la sección es un
-                  contador pasivo y el botón invitaba justo a lo que no se
-                  quiere — cerrar con un descarte un proceso en el que nadie
-                  pudo actuar, ensuciando el motivo. */}
-              {radar.llegaronTarde.map(l => (
-                <Fila
-                  key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia}
-                  puedeGestionar={puedeGestionar} enRadar atenuada
-                  ocupado={guardando}
-                />
-              ))}
+              <p className="text-xs text-gray-500">
+                La última corrida del radar ({vencidasCorrida.dia_corrida}) dejó
+                de crear <strong>{vencidasCorrida.procesos}</strong> documento(s)
+                {' '}por este motivo ({fmtMoney(vencidasCorrida.valor_total)} en
+                {' '}total).
+              </p>
             </section>
           )}
 
