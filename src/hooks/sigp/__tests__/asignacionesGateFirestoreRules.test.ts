@@ -675,23 +675,6 @@ describe('I. pagos_saldo: lista append-only, impuestos por regla, B5', () => {
     }))
   }, TIMEOUT)
 
-  it('I1e. TRANSICIÓN (fase 1): el panel VIEJO aún registra (fecha_registro −30 s); su reloj adelantado sigue cayendo — RETIRAR en fase 2', async () => {
-    await sembrarLiquidada()
-    await assertSucceeds(updateDoc(doc(db('marcela'), ASIG(P1)), {
-      pagos_saldo: [pagoViejo('marcela')], fecha_actualizacion: ts(),
-    }))
-    await sembrarLiquidada()
-    await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
-      pagos_saldo: [pagoViejo('marcela', { fecha_registro: Timestamp.fromMillis(Date.now() + 30_000) })],
-      fecha_actualizacion: ts(),
-    }))
-    // la forma vieja no puede traer `fecha_pago` (mezcla) ni sellar el mapa
-    await sembrarLiquidada()
-    await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
-      pagos_saldo: [pagoViejo('marcela', { fecha_pago: hoyBog() })], fecha_actualizacion: ts(),
-    }))
-  }, TIMEOUT)
-
   it('I2. [B3] nadie firma un pago con el nombre de OTRO: registrado_por ajeno → denegado', async () => {
     await sembrarLiquidada()
     await assertFails(updateDoc(doc(db('marcela'), ASIG(P1)), {
