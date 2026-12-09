@@ -41,7 +41,9 @@ import {
 } from '../../types/sigp/licitacion'
 import type { EstadoLicitacion } from '../../types/sigp/licitacion'
 import type { Rol } from '../../types/sigp/roles'
-import { diaSemanaDe, fechaIsoAUtc, sumarDias, festivosDe } from './calendarioColombia'
+import {
+  diaSemanaDe, fechaIsoAUtc, sumarDias, festivosDe, nacioVencidaEntreDias,
+} from './calendarioColombia'
 
 // ── 1 · Qué se vigila ───────────────────────────────────────────────────────
 
@@ -200,7 +202,14 @@ export const ROL_RESPALDO: Rol = 'admin'
  * `planearAviso`), porque «por qué T3 nunca salió» es la pregunta que nadie
  * recuerda tres meses después.
  */
-export function nivelDeAviso(utiles: number | null, cierreVencido: boolean): NivelAviso | null {
+export function nivelDeAviso(
+  utiles: number | null, cierreVencido: boolean, nacioVencido: boolean,
+): NivelAviso | null {
+  // El que NACIO vencido no genera NINGUN nivel, ni T0 ni T1: no hubo plazo
+  // que incumplir. El parametro es OBLIGATORIO a proposito — con un default
+  // `false`, un futuro llamador se olvidaria de pasarlo y el aviso volveria
+  // en silencio; asi el compilador nombra cada sitio.
+  if (nacioVencido) return null
   if (cierreVencido) return 'T0'
   if (utiles === null) return null
   if (utiles <= UMBRAL_T1) return 'T1'
@@ -333,6 +342,17 @@ export interface ProcesoParaAviso {
   estado: EstadoLicitacion
   /** 'YYYY-MM-DD' o `null` si el origen no trae fecha de cierre. */
   cierre_iso: string | null
+  /**
+   * Dia civil colombiano en que el documento NACIO ('YYYY-MM-DD'), o `null`
+   * si el documento no lo trae (los anteriores al censo).
+   *
+   * Esta aqui por la leccion CATAM al reves: el radar trae procesos CON EL
+   * CIERRE YA PASADO, y a esos T0 no les aplica — nadie los dejo vencer.
+   * Sin este campo, la primera corrida tras el despliegue le reclamaria a
+   * gerencia por cada proceso que el radar detecto tarde, que es ruido con
+   * forma de incumplimiento. Ver `nacioVencidaEntreDias`.
+   */
+  creado_en_iso: string | null
 }
 
 /** Nombre corto del proceso: el consecutivo si ya se quemó, si no el número. */
@@ -429,6 +449,7 @@ export type MotivoSinAviso =
   | 'sin_fecha_cierre'     // el origen no trae ninguna fecha
   | 'fecha_invalida'       // hay valor pero no es una fecha
   | 'lejos_del_umbral'     // todavía no cruza T3
+  | 'nacio_vencida'        // el cierre ya había pasado cuando se detectó
   | 'ya_enviado'           // T3/T0 son de un disparo; T1 ya salió hoy
 
 export interface PlanAviso {
@@ -481,11 +502,15 @@ export function planearAviso(
   }
 
   const vencido = p.cierre_iso < hoyIso
+  const nacioVencido = nacioVencidaEntreDias(p.cierre_iso, p.creado_en_iso)
   const utiles = vencido ? 0 : (diasHabilesLicitacion(hoyIso, p.cierre_iso) ?? 0)
-  const nivel = nivelDeAviso(utiles, vencido)
+  const nivel = nivelDeAviso(utiles, vencido, nacioVencido)
 
+  // `utiles` y `vencido` se devuelven igual en los dos casos: el plan no
+  // miente sobre el estado del proceso, solo sobre si hay que avisar.
   if (nivel === null) {
-    return { ...base, utiles, vencido, motivo: 'lejos_del_umbral' }
+    const motivo: MotivoSinAviso = nacioVencido ? 'nacio_vencida' : 'lejos_del_umbral'
+    return { ...base, utiles, vencido, motivo }
   }
 
   const yaSalio = prev.niveles[nivel]
@@ -622,6 +647,12 @@ export interface ResumenObligacion {
   sin_fecha_cierre_ids: string[]
   /** Procesos con fecha pero que no es una fecha válida. */
   fecha_invalida: number
+  /**
+   * Procesos vigilados que NACIERON vencidos: el radar los trajo con el
+   * cierre ya pasado. No se les avisa y el numero queda a la vista, porque
+   * un silencio sin cifra es indistinguible de un canal roto.
+   */
+  nacieron_vencidas: number
   avisados: number
   /** Avisos (documentos de `notificaciones`) escritos. */
   notificaciones: number
@@ -642,6 +673,7 @@ export const resumenVacio = (dia: string, diaNoHabil = false): ResumenObligacion
   sin_fecha_cierre: 0,
   sin_fecha_cierre_ids: [],
   fecha_invalida: 0,
+  nacieron_vencidas: 0,
   avisados: 0,
   notificaciones: 0,
   por_nivel: { T3: 0, T1: 0, T0: 0 },
@@ -675,6 +707,12 @@ export function resumenLegibleObligacion(r: ResumenObligacion): string {
     )
   }
   if (r.fecha_invalida > 0) partes.push(`${r.fecha_invalida} con fecha de cierre inválida`)
+  if (r.nacieron_vencidas > 0) {
+    partes.push(
+      `${r.nacieron_vencidas} nació/nacieron VENCIDO(S) — el radar los trajo con el `
+      + 'cierre ya pasado: no hay plazo que reclamar',
+    )
+  }
   if (r.cerrados_sin_movimiento > 0) {
     partes.push(`${r.cerrados_sin_movimiento} cerrado(s) SIN MOVIMIENTO`)
   }
@@ -764,28 +802,19 @@ export function tasaAvisosAbiertos(i: IndicadoresLectura): number | null {
   return i.enviados === 0 ? null : i.abiertos / i.enviados
 }
 
-// ── 11 · El día civil en Colombia ───────────────────────────────────────────
+// ── 11 · El día civil en Colombia ───────────────────────────────
 
 /**
- * Milisegundos de desfase de la hora civil colombiana respecto de UTC.
+ * MUDADOS a `calendarioColombia.ts` (7-dic-2026), y re-exportados aquí para
+ * no tocar a sus consumidores.
  *
- * Colombia está en UTC−5 **todo el año**: no aplica horario de verano desde
- * 1993 (el experimento de 1992-93 no se repitió). Por eso un desfase fijo es
- * correcto acá y no haría falta una librería de zonas horarias.
+ * El motivo de la mudanza: el radar también necesita el día civil en Bogotá
+ * (para no crear documentos de procesos que nacen vencidos), y hacer que el
+ * módulo del radar importe el módulo de la obligación por una cuenta de
+ * milisegundos habría metido todo el sistema de avisos dentro del bundle de
+ * la otra función. El calendario, que ya era hoja del grafo, es el sitio.
  */
-export const DESFASE_BOGOTA_MS = -5 * 3_600_000
-
-/**
- * El día civil en Bogotá de un instante, como 'YYYY-MM-DD'.
- *
- * ¿Por qué no `toISOString().slice(0,10)` directo? Porque a las 19:00 de
- * Bogotá ya es el día siguiente en UTC. La corrida de la mañana no se
- * equivocaría, pero una re-corrida manual al final del día sí — y escribiría
- * los avisos con el día de mañana, rompiendo la idempotencia por día.
- */
-export function isoEnBogota(instante: Date): string {
-  return new Date(instante.getTime() + DESFASE_BOGOTA_MS).toISOString().slice(0, 10)
-}
+export { DESFASE_BOGOTA_MS, isoEnBogota } from './calendarioColombia'
 
 /**
  * ¿Hoy es día hábil para la obligación?

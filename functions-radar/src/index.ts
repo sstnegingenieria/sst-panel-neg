@@ -97,6 +97,7 @@ import {
   resumenLegible, ACTOR_RADAR, ESTADO_RADAR_INICIAL,
 } from '../../src/utils/sigp/radarCorrida'
 import type { EstadoRadar } from '../../src/utils/sigp/radarCorrida'
+import { isoEnBogota } from '../../src/utils/sigp/calendarioColombia'
 
 if (getApps().length === 0) initializeApp()
 
@@ -252,6 +253,10 @@ async function corridaDelRadar(): Promise<void> {
   const token = appToken()
   const inicio = new Date()
   const corridaId = inicio.toISOString()
+  // EL DÍA DE LA DETECCIÓN, en Bogotá. Con el que se compara el cierre para
+  // decidir si un proceso nace vencido: la función corre en UTC y a las 7 p.m.
+  // de Bogotá el día UTC ya cambió.
+  const hoyIso = isoEnBogota(inicio)
 
   // ── 1. Estado y léxico ──
   const [snapEstado, snapVocab] = await Promise.all([
@@ -330,7 +335,7 @@ async function corridaDelRadar(): Promise<void> {
     )
     const registro = construirRegistroCorrida(resumen, ventanaOk, null,
       marcaSiguiente(ventana, false, estado.marca),
-      planearEscritura([], new Map()).excluidos_por_piso)
+      planearEscritura([], new Map(), hoyIso).excluidos_por_piso)
     await refEscritura(db, RUTA_ESTADO_RADAR).set(avanzarEstadoRadar(estado, registro), { merge: false })
     logger.warn('radar: NO se consultó la API', {
       motivo: ventanaOk.motivo, sugerencia: ventanaOk.sugerencia,
@@ -439,7 +444,7 @@ async function corridaDelRadar(): Promise<void> {
   // El plan es puro y se arma antes de la guarda para que también una corrida
   // detenida deje cuántos excluyó el piso de presupuesto.
   const plan = planearEscritura(
-    resuelto.registros, existentes, resueltoRefresco.registros)
+    resuelto.registros, existentes, hoyIso, resueltoRefresco.registros)
   if (plan.refresco_fuera_de_filtro.refrescados > 0
       || plan.refresco_fuera_de_filtro.no_creados > 0) {
     logger.info('radar: refrescados fuera del filtro de nacimiento', plan.refresco_fuera_de_filtro)
@@ -449,7 +454,7 @@ async function corridaDelRadar(): Promise<void> {
   // licitacion como dos nacimientos inflaria la guarda justo cuando el arreglo
   // esta haciendo su trabajo.
   const volumen = evaluarVolumen(
-    cuantosCrearia({ registros: resuelto.registros }, new Set(existentes.keys())),
+    cuantosCrearia({ registros: resuelto.registros }, new Set(existentes.keys()), hoyIso),
     ventana,
     { autorizado_manual: estado.autorizado_manual === true },
   )
@@ -458,7 +463,7 @@ async function corridaDelRadar(): Promise<void> {
     const motivo = volumen.motivo ?? reporte.senales.join(' · ')
     const registro = construirRegistroCorrida(resumen, volumen, null,
       marcaSiguiente(ventana, false, estado.marca), plan.excluidos_por_piso,
-      plan.refresco_fuera_de_filtro)
+      plan.refresco_fuera_de_filtro, plan.nacieron_vencidas)
     await refEscritura(db, RUTA_ESTADO_RADAR).set(avanzarEstadoRadar(estado, registro), { merge: false })
     logger.warn('radar: NO se escribió', { motivo, sugerencia: volumen.sugerencia })
     return
@@ -500,7 +505,7 @@ async function corridaDelRadar(): Promise<void> {
   }
   const registro = construirRegistroCorrida(resumen, volumen, escritura,
     marcaSiguiente(ventana, true, estado.marca), plan.excluidos_por_piso,
-    plan.refresco_fuera_de_filtro)
+    plan.refresco_fuera_de_filtro, plan.nacieron_vencidas)
   await refEscritura(db, RUTA_ESTADO_RADAR).set(avanzarEstadoRadar(estado, registro), { merge: false })
   logger.info('radar: ' + resumenLegible(registro))
 }

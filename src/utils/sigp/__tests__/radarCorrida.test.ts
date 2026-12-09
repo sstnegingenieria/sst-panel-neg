@@ -18,6 +18,7 @@ import {
   sellarParaEscritura, fechasATimestamp, ACTOR_RADAR,
   avanzarEstadoRadar, MAX_CORRIDAS_EN_HISTORIAL, ESTADO_RADAR_INICIAL,
   resolverPorPortafolio, lotesDePortafolios, TOPE_IN_FIRESTORE,
+  naceVencido,
 } from '../radarCorrida'
 import {
   ingerirSecop, construirResumenCorrida, colapsarPorProceso, mapearProceso,
@@ -30,6 +31,18 @@ const hash = (s: string) => createHash('sha1').update(s, 'utf8').digest('hex').s
 type Caso = { consulta: string; filas: FilaSecop[] }
 const casos = FIXTURES.casos as unknown as Record<string, Caso>
 const caso = (k: string): FilaSecop[] => casos[k].filas
+
+/**
+ * EL DÍA DE LA CORRIDA para las pruebas que NO miden la cuarta exclusión.
+ *
+ * Anterior al cierre más antiguo de las fixtures (2016-10-31), así que
+ * `naceVencido` es falso para todas y estas pruebas siguen midiendo lo que
+ * medían antes del 7-dic-2026. Las de la exclusión fijan su propio día.
+ *
+ * El parámetro es OBLIGATORIO en `planearEscritura` a propósito: un default
+ * habría dejado la exclusión apagada en silencio en cualquier llamador nuevo.
+ */
+const ANTES_DE_TODO_CIERRE = '2016-01-01'
 
 let fetchOriginal: typeof globalThis.fetch
 beforeAll(() => {
@@ -392,22 +405,22 @@ describe('plan de escritura', () => {
     const rep = reporte()
     const bajo = rep.registros.filter(r => bajoElPiso(r.doc.presupuesto_oficial))
     expect(bajo.length, 'las fixtures traen casos bajo el piso').toBeGreaterThan(0)
-    const plan = planearEscritura(rep.registros, new Map())
+    const plan = planearEscritura(rep.registros, new Map(), ANTES_DE_TODO_CIERRE)
     expect(plan.crear).toHaveLength(rep.registros.length - bajo.length)
     expect(plan.excluidos_por_piso.procesos).toBe(bajo.length)
     expect(plan.refrescar).toEqual([])
     expect(plan.sin_cambio).toBe(0)
-    expect(cuantosCrearia(rep, new Set())).toBe(plan.crear.length)
+    expect(cuantosCrearia(rep, new Set(), ANTES_DE_TODO_CIERRE)).toBe(plan.crear.length)
   })
 
   it('con todo ya escrito e idéntico, NO se escribe nada', () => {
     const rep = reporte()
     const existentes = new Map(rep.registros.map(r => [r.meta.doc_id, r.doc]))
-    const plan = planearEscritura(rep.registros, existentes)
+    const plan = planearEscritura(rep.registros, existentes, ANTES_DE_TODO_CIERRE)
     expect(plan.crear).toEqual([])
     expect(plan.refrescar).toEqual([])
     expect(plan.sin_cambio).toBe(rep.registros.length)
-    expect(cuantosCrearia(rep, new Set(existentes.keys()))).toBe(0)
+    expect(cuantosCrearia(rep, new Set(existentes.keys()), ANTES_DE_TODO_CIERRE)).toBe(0)
   })
 
   // ── El estado de la FUENTE sí se refresca (4-dic-2026) ────────────────
@@ -420,7 +433,7 @@ describe('plan de escritura', () => {
       [r.meta.doc_id, { ...r.doc, estado_fuente: 'seleccionado' }],
     ])
     const cancelado = { ...r, doc: { ...r.doc, estado_fuente: 'cancelado' as const } }
-    const plan = planearEscritura([cancelado], existentes)
+    const plan = planearEscritura([cancelado], existentes, ANTES_DE_TODO_CIERRE)
     expect(plan.refrescar).toHaveLength(1)
     expect(plan.refrescar[0].cambios).toEqual(['estado_fuente'])
     expect(plan.refrescar[0].patch.estado_fuente).toBe('cancelado')
@@ -448,7 +461,7 @@ describe('plan de escritura', () => {
     } as unknown as Partial<LicitacionDetectada>
     const existentes = new Map([[r.meta.doc_id, yaPresentada]])
     const cancelado = { ...r, doc: { ...r.doc, estado_fuente: 'cancelado' as const } }
-    const plan = planearEscritura([cancelado], existentes)
+    const plan = planearEscritura([cancelado], existentes, ANTES_DE_TODO_CIERRE)
     expect(plan.refrescar[0].patch).not.toHaveProperty('estado')
     expect(plan.refrescar[0].cambios).toEqual(['estado_fuente'])
   })
@@ -462,7 +475,7 @@ describe('plan de escritura', () => {
     const existentes = new Map<string, Partial<LicitacionDetectada>>([
       [r.meta.doc_id, { ...r.doc, presupuesto_oficial: 1 }],
     ])
-    const plan = planearEscritura([], existentes, [r])
+    const plan = planearEscritura([], existentes, ANTES_DE_TODO_CIERRE, [r])
     expect(plan.refrescar.map(x => x.doc_id)).toEqual([r.meta.doc_id])
     expect(plan.refrescar[0].cambios).toEqual(['presupuesto_oficial'])
     expect(plan.refresco_fuera_de_filtro.refrescados).toBe(1)
@@ -475,7 +488,7 @@ describe('plan de escritura', () => {
   it('un descartado SIN documento no se crea, pero queda contado', () => {
     const rep = reporte()
     const [r] = rep.registros.filter(x => !bajoElPiso(x.doc.presupuesto_oficial))
-    const plan = planearEscritura([], new Map(), [r])
+    const plan = planearEscritura([], new Map(), ANTES_DE_TODO_CIERRE, [r])
     expect(plan.crear).toEqual([])
     expect(plan.refrescar).toEqual([])
     expect(plan.refresco_fuera_de_filtro.no_creados).toBe(1)
@@ -487,7 +500,7 @@ describe('plan de escritura', () => {
   it('si existe y viene idéntico, el descartado no escribe', () => {
     const rep = reporte()
     const [r] = rep.registros.filter(x => !bajoElPiso(x.doc.presupuesto_oficial))
-    const plan = planearEscritura([], new Map([[r.meta.doc_id, r.doc]]), [r])
+    const plan = planearEscritura([], new Map([[r.meta.doc_id, r.doc]]), ANTES_DE_TODO_CIERRE, [r])
     expect(plan.refrescar).toEqual([])
     expect(plan.sin_cambio).toBe(1)
     expect(plan.refresco_fuera_de_filtro.sin_cambio).toBe(1)
@@ -502,7 +515,7 @@ describe('plan de escritura', () => {
     const existentes = new Map<string, Partial<LicitacionDetectada>>([
       [r.meta.doc_id, { ...r.doc, presupuesto_oficial: 1 }],
     ])
-    const plan = planearEscritura([r], existentes, [fuera])
+    const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE, [fuera])
     expect(plan.refrescar).toHaveLength(1)
     expect(plan.refrescar[0].patch.objeto).toBeUndefined()
     expect(plan.refresco_fuera_de_filtro.refrescados).toBe(0)
@@ -516,7 +529,7 @@ describe('plan de escritura', () => {
     const rep = reporte()
     const bajo = rep.registros.filter(x => bajoElPiso(x.doc.presupuesto_oficial))
     expect(bajo.length).toBeGreaterThan(0)
-    const plan = planearEscritura([], new Map(), bajo)
+    const plan = planearEscritura([], new Map(), ANTES_DE_TODO_CIERRE, bajo)
     expect(plan.crear).toEqual([])
     expect(plan.refresco_fuera_de_filtro.no_creados).toBe(bajo.length)
     expect(plan.excluidos_por_piso.procesos).toBe(0)
@@ -531,7 +544,7 @@ describe('plan de escritura', () => {
       [b.meta.doc_id, { ...b.doc, presupuesto_oficial: 1 }],   // cambió
       [c.meta.doc_id, c.doc],                                   // igual
     ])
-    const plan = planearEscritura([a, b, c], existentes)
+    const plan = planearEscritura([a, b, c], existentes, ANTES_DE_TODO_CIERRE)
     expect(plan.crear.map(x => x.doc_id)).toEqual([a.meta.doc_id])
     expect(plan.refrescar.map(x => x.doc_id)).toEqual([b.meta.doc_id])
     expect(plan.refrescar[0].cambios).toEqual(['presupuesto_oficial'])
@@ -544,7 +557,7 @@ describe('plan de escritura', () => {
     const existentes = new Map<string, Partial<LicitacionDetectada>>([
       [r0.meta.doc_id, { ...r0.doc, modalidad: 'otra' }],
     ])
-    const plan = planearEscritura([r0], existentes)
+    const plan = planearEscritura([r0], existentes, ANTES_DE_TODO_CIERRE)
     expect(plan.cambios_materiales).toEqual([{ doc_id: r0.meta.doc_id, campos: ['modalidad'] }])
     expect(plan.refrescar).toEqual([])
   })
@@ -566,7 +579,7 @@ describe('registro de la corrida', () => {
     return {
       ventana,
       registro: construirRegistroCorrida(resumen, volumen, escritura,
-        escribio ? ventana.hasta : null, planearEscritura(rep.registros, new Map()).excluidos_por_piso),
+        escribio ? ventana.hasta : null, planearEscritura(rep.registros, new Map(), ANTES_DE_TODO_CIERRE).excluidos_por_piso),
     }
   }
 
@@ -899,24 +912,24 @@ describe('piso de presupuesto — de la fila de SECOP al plan de escritura', () 
   ])('CLAVE: con presupuesto %s el proceso SÍ crea documento', (_n, precio) => {
     const rep = ingerirCon(precio)
     expect(rep.registros).toHaveLength(1)
-    const plan = planearEscritura(rep.registros, new Map())
+    const plan = planearEscritura(rep.registros, new Map(), ANTES_DE_TODO_CIERRE)
     expect(plan.crear).toHaveLength(1)
     expect(plan.excluidos_por_piso.procesos).toBe(0)
-    expect(cuantosCrearia(rep, new Set())).toBe(1)
+    expect(cuantosCrearia(rep, new Set(), ANTES_DE_TODO_CIERRE)).toBe(1)
   })
 
   it('con presupuesto conocido menor al piso NO crea documento, y se cuenta', () => {
     const rep = ingerirCon('6000000')
-    const plan = planearEscritura(rep.registros, new Map())
+    const plan = planearEscritura(rep.registros, new Map(), ANTES_DE_TODO_CIERRE)
     expect(plan.crear).toEqual([])
     expect(plan.excluidos_por_piso).toEqual({
       piso_cop: PISO_PRESUPUESTO_COP, procesos: 1, valor_total: 6_000_000,
     })
-    expect(cuantosCrearia(rep, new Set())).toBe(0)
+    expect(cuantosCrearia(rep, new Set(), ANTES_DE_TODO_CIERRE)).toBe(0)
   })
 
   it('exactamente el piso crea documento', () => {
-    const plan = planearEscritura(ingerirCon('20000000').registros, new Map())
+    const plan = planearEscritura(ingerirCon('20000000').registros, new Map(), ANTES_DE_TODO_CIERRE)
     expect(plan.crear).toHaveLength(1)
     expect(plan.excluidos_por_piso.procesos).toBe(0)
   })
@@ -927,7 +940,7 @@ describe('piso de presupuesto — de la fila de SECOP al plan de escritura', () 
       { ...filaBase, id_del_proceso: 'CO1.REQ.2', precio_base: '19999999' },
       { ...filaBase, id_del_proceso: 'CO1.REQ.3', precio_base: '90000000' },
     ] as FilaSecop[], hash)
-    const plan = planearEscritura(rep.registros, new Map())
+    const plan = planearEscritura(rep.registros, new Map(), ANTES_DE_TODO_CIERRE)
     expect(plan.crear).toHaveLength(1)
     expect(plan.excluidos_por_piso.procesos).toBe(2)
     expect(plan.excluidos_por_piso.valor_total).toBe(25_999_999)
@@ -939,7 +952,7 @@ describe('piso de presupuesto — de la fila de SECOP al plan de escritura', () 
     const r = rep.registros[0]
     const plan = planearEscritura(rep.registros, new Map<string, Partial<LicitacionDetectada>>([
       [r.meta.doc_id, { ...r.doc, presupuesto_oficial: 90_000_000 }],
-    ]))
+    ]), ANTES_DE_TODO_CIERRE)
     expect(plan.refrescar.map(x => x.doc_id)).toEqual([r.meta.doc_id])
     expect(plan.excluidos_por_piso.procesos).toBe(0)
   })
@@ -960,7 +973,7 @@ describe('piso de presupuesto — cada corrida deja el número', () => {
       { ...filaBase, id_del_proceso: 'CO1.REQ.1', precio_base: '6000000' },
       { ...filaBase, id_del_proceso: 'CO1.REQ.3', precio_base: '90000000' },
     ] as FilaSecop[], hash)
-    const plan = planearEscritura(rep.registros, new Map())
+    const plan = planearEscritura(rep.registros, new Map(), ANTES_DE_TODO_CIERRE)
     const ventana = ventanaIngesta('2026-11-01', AHORA)
     const resumen = construirResumenCorrida(rep, {
       ejecutada_en: AHORA.toISOString(), modo: 'radar', ventana,
@@ -987,5 +1000,120 @@ describe('piso de presupuesto — cada corrida deja el número', () => {
     const estado = avanzarEstadoRadar(null, corrida(false))
     expect(estado.corridas[0].escribio).toBe(false)
     expect(estado.corridas[0].excluidos_por_piso?.procesos).toBe(1)
+  })
+})
+
+describe('cuarta exclusión (11, 7-dic-2026) — los que nacen vencidos', () => {
+  // El día de la corrida de estas pruebas. Las fixtures cierran el 2025-01-24,
+  // así que para está corrida todas nacen vencidas salvo las que fijan fecha.
+  const HOY = '2026-12-07'
+  const base = caso('minima_limpia')[0]
+  const fila = (extra: Record<string, unknown>) =>
+    ({ ...base, precio_base: '90000000', ...extra }) as FilaSecop
+  const ingerir = (...filas: FilaSecop[]) => ingerirSecop(filas, hash)
+
+  it('CLAVE: cierre ya pasado al detectarlo → NO se crea documento, y se cuenta', () => {
+    const rep = ingerir(fila({ fecha_de_recepcion_de: '2026-10-08T00:00:00.000' }))
+    expect(rep.registros).toHaveLength(1)
+    const plan = planearEscritura(rep.registros, new Map(), HOY)
+    expect(plan.crear).toEqual([])
+    expect(plan.nacieron_vencidas).toEqual({
+      procesos: 1, valor_total: 90_000_000, dia_corrida: HOY,
+    })
+    // Y NO se le carga al piso: el proceso vale 90 millones.
+    expect(plan.excluidos_por_piso.procesos).toBe(0)
+  })
+
+  it('el cierre del MISMO día sí crea: se pudo trabajar, aunque fuera por horas', () => {
+    const rep = ingerir(fila({ fecha_de_recepcion_de: HOY + 'T00:00:00.000' }))
+    const plan = planearEscritura(rep.registros, new Map(), HOY)
+    expect(plan.crear).toHaveLength(1)
+    expect(plan.nacieron_vencidas.procesos).toBe(0)
+  })
+
+  it('sin fecha de cierre SI crea: la ausencia de dato no prueba que está vencido', () => {
+    const rep = ingerir(fila({ fecha_de_recepcion_de: undefined }))
+    const plan = planearEscritura(rep.registros, new Map(), HOY)
+    expect(plan.crear).toHaveLength(1)
+    expect(plan.nacieron_vencidas.procesos).toBe(0)
+  })
+
+  it('la guarda de volumen cuenta LO MISMO que se va a escribir', () => {
+    const rep = ingerir(
+      fila({ id_del_proceso: 'CO1.REQ.A', fecha_de_recepcion_de: '2026-10-08T00:00:00.000' }),
+      fila({ id_del_proceso: 'CO1.REQ.B', fecha_de_recepcion_de: '2027-02-01T00:00:00.000' }),
+    )
+    const plan = planearEscritura(rep.registros, new Map(), HOY)
+    expect(cuantosCrearia(rep, new Set(), HOY)).toBe(plan.crear.length)
+    expect(plan.crear).toHaveLength(1)
+  })
+
+  it('bajo el piso Y nacido vencido se cuenta UNA vez, en los vencidos', () => {
+    // Partición exacta: `crear + piso + vencidas` suma los candidatos nuevos.
+    const rep = ingerir(fila({
+      precio_base: '6000000', fecha_de_recepcion_de: '2026-10-08T00:00:00.000',
+    }))
+    const plan = planearEscritura(rep.registros, new Map(), HOY)
+    expect(plan.crear).toEqual([])
+    expect(plan.nacieron_vencidas.procesos).toBe(1)
+    expect(plan.excluidos_por_piso.procesos).toBe(0)
+  })
+
+  it('CLAVE: no crear NO es borrar — el que ya existe se sigue refrescando', () => {
+    // El límite declarado de está exclusión: los documentos que el radar ya
+    // creó vencidos no se arreglan no-creandolos. Siguen vivos y el radar
+    // sigue leyendoles el estado de la fuente.
+    const rep = ingerir(fila({ fecha_de_recepcion_de: '2026-10-08T00:00:00.000' }))
+    const r = rep.registros[0]
+    const existentes = new Map<string, Partial<LicitacionDetectada>>([
+      [r.meta.doc_id, { ...r.doc, estado_fuente: 'abierto' }],
+    ])
+    const plan = planearEscritura(rep.registros, existentes, HOY)
+    expect(plan.nacieron_vencidas.procesos).toBe(0)
+    expect(plan.crear).toEqual([])
+    expect(plan.refrescar.length + plan.sin_cambio).toBe(1)
+  })
+
+  it('en cero por construcción cuando no hay candidatos nuevos', () => {
+    expect(planearEscritura([], new Map(), HOY).nacieron_vencidas)
+      .toEqual({ procesos: 0, valor_total: 0, dia_corrida: HOY })
+  })
+
+  it('solo mira el CIERRE, no la manifestación: eso sería una inferencia', () => {
+    // Lo que la fuente dice es la FASE; que la puerta de manifestación ya
+    // cerró se SIGUE de ella, no está escrito en el dato. Y el mapeo deja
+    // `cronograma.manifestacion` en null siempre. CATAM entró con la
+    // manifestación ya corrida por fuera del panel: no crear por inferencia
+    // habría perdido justo ese caso.
+    expect(naceVencido(null, HOY)).toBe(false)
+    expect(naceVencido(undefined, HOY)).toBe(false)
+    expect(naceVencido('no es una fecha', HOY)).toBe(false)
+    expect(naceVencido('2026-12-06T23:00:00-05:00', HOY)).toBe(true)
+    expect(naceVencido('2026-12-07T00:00:00-05:00', HOY)).toBe(false)
+  })
+
+  it('a las 7 p.m. de Bogotá el día UTC ya cambió, y el conteo no se mueve', () => {
+    // 2026-12-07T19:00:00-05:00 es 2026-12-08T00:00 en UTC. Leído en UTC, el
+    // cierre parecería del día siguiente; leido en Bogotá es de hoy.
+    expect(naceVencido('2026-12-07T19:00:00-05:00', '2026-12-08')).toBe(true)
+    expect(naceVencido('2026-12-07T19:00:00-05:00', HOY)).toBe(false)
+  })
+
+  it('queda en el registro de la corrida y en la línea legible', () => {
+    const rep = ingerir(fila({ fecha_de_recepcion_de: '2026-10-08T00:00:00.000' }))
+    const plan = planearEscritura(rep.registros, new Map(), HOY)
+    const ventana = ventanaIngesta('2026-11-01', AHORA)
+    const resumen = construirResumenCorrida(rep, {
+      ejecutada_en: AHORA.toISOString(), modo: 'radar', ventana,
+    })
+    const registro = construirRegistroCorrida(resumen, evaluarVolumen(0, ventana),
+      { creados: 0, refrescados: 0, sin_cambio: 0, cambios_materiales: [] },
+      null, plan.excluidos_por_piso, plan.refresco_fuera_de_filtro,
+      plan.nacieron_vencidas)
+    expect(registro.nacieron_vencidas).toEqual(plan.nacieron_vencidas)
+    expect(resumenLegible(registro))
+      .toContain('nacieron vencidos (cierre pasado al 2026-12-07), no creados: 1')
+    const estado = avanzarEstadoRadar(null, registro)
+    expect(estado.ultima_corrida!.nacieron_vencidas!.procesos).toBe(1)
   })
 })

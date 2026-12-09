@@ -38,6 +38,9 @@ const proceso = (extra: Partial<ProcesoParaAviso> = {}): ProcesoParaAviso => ({
   objeto: 'Mantenimiento de redes eléctricas de media tensión en la sede principal',
   estado: 'detectada',
   cierre_iso: '2026-12-10',
+  // Nace 25 días antes del cierre: trabajable al nacer. Las pruebas que
+  // miden «nació vencida» lo sobrescriben.
+  creado_en_iso: '2026-11-15',
   ...extra,
 })
 
@@ -161,14 +164,14 @@ describe('días hábiles útiles [hoy, cierre)', () => {
     // mar 8 FESTIVO (no cuenta) · mié 9  →  3 días. CRUZA el umbral T3.
     const conFestivos = diasHabilesLicitacion(hoy, cierre)
     expect(conFestivos).toBe(3)
-    expect(nivelDeAviso(conFestivos, false)).toBe('T3')
+    expect(nivelDeAviso(conFestivos, false, false)).toBe('T3')
 
     // Y el festivo es lo que lo cruza: la MISMA ventana de seis días de
     // calendario, corrida una semana para dejar el festivo afuera, da cuatro
     // días y NO avisa. La diferencia es exactamente el 8 de diciembre.
     const sinFestivo = diasHabilesLicitacion('2026-12-11', '2026-12-17')
     expect(sinFestivo).toBe(4)
-    expect(nivelDeAviso(sinFestivo, false)).toBeNull()
+    expect(nivelDeAviso(sinFestivo, false, false)).toBeNull()
     expect((sinFestivo as number) - (conFestivos as number)).toBe(1)
   })
 
@@ -216,20 +219,20 @@ describe('los umbrales aprobados el 3-dic-2026', () => {
   it('CLAVE: son `<=`, no `==` — un festivo o una corrida saltada no apagan el aviso', () => {
     // Con `==` el umbral se salta y el aviso NUNCA sale. Con `<=` sale tarde,
     // pero sale.
-    expect(nivelDeAviso(4, false)).toBeNull()
-    expect(nivelDeAviso(3, false)).toBe('T3')
-    expect(nivelDeAviso(2, false)).toBe('T3')   // se saltó el 3: igual avisa
-    expect(nivelDeAviso(1, false)).toBe('T1')
-    expect(nivelDeAviso(0, false)).toBe('T1')   // «cierra hoy» lo cubre T1
+    expect(nivelDeAviso(4, false, false)).toBeNull()
+    expect(nivelDeAviso(3, false, false)).toBe('T3')
+    expect(nivelDeAviso(2, false, false)).toBe('T3')   // se saltó el 3: igual avisa
+    expect(nivelDeAviso(1, false, false)).toBe('T1')
+    expect(nivelDeAviso(0, false, false)).toBe('T1')   // «cierra hoy» lo cubre T1
   })
 
   it('el cierre vencido es T0, pase lo que pase con el conteo', () => {
-    expect(nivelDeAviso(0, true)).toBe('T0')
-    expect(nivelDeAviso(null, true)).toBe('T0')
+    expect(nivelDeAviso(0, true, false)).toBe('T0')
+    expect(nivelDeAviso(null, true, false)).toBe('T0')
   })
 
   it('sin conteo y sin vencimiento no hay nivel', () => {
-    expect(nivelDeAviso(null, false)).toBeNull()
+    expect(nivelDeAviso(null, false, false)).toBeNull()
   })
 
   it('T3 avisa a gerencia_general y admin; T1 ESCALA a gerencia_administrativa', () => {
@@ -536,6 +539,64 @@ describe('el plan de la corrida', () => {
       proceso({ cierre_iso: '2026-12-01', estado: 'presentada' }), null, HOY)
     expect(plan.enviar).toBe(false)
     expect(plan.motivo).toBe('no_vigilado')
+  })
+
+  // ── 11 · NACIÓ VENCIDA vs SE VENCIÓ ESPERANDO (7-dic-2026) ──────────────────
+  //
+  // La lección CATAM al revés. T0 dice «cerró sin movimiento», y eso es un
+  // reproche: solo tiene sentido cuando HUBO plazo y no se usó. Un proceso que
+  // el radar trajo con el cierre ya pasado nunca tuvo plazo, y reclamárselo a
+  // gerencia es ruido con forma de incumplimiento.
+
+  it('CLAVE: nació vencido (cierre ya pasado al detectarlo) -> NINGÚN aviso, ni T0', () => {
+    const p = proceso({ cierre_iso: '2026-11-20', creado_en_iso: '2026-11-25' })
+    const plan = planearAviso(p, null, HOY)
+    expect(plan.vencido).toBe(true)      // el plan no miente sobre el estado
+    expect(plan.nivel).toBeNull()
+    expect(plan.enviar).toBe(false)
+    expect(plan.motivo).toBe('nacio_vencida')
+    expect(plan.roles).toEqual([])
+  })
+
+  it('el mismo día NO es nacer vencido: entró el día que cerraba y sí se pudo trabajar', () => {
+    const p = proceso({ cierre_iso: '2026-12-01', creado_en_iso: '2026-12-01' })
+    expect(planearAviso(p, null, HOY).nivel).toBe('T0')
+  })
+
+  it('CLAVE: trabajable al nacer y vencido SIN decisión -> sí avisa T0', () => {
+    // 16 días de plazo desde que entró. Nadie lo presentó ni lo descartó.
+    const p = proceso({ cierre_iso: '2026-12-01', creado_en_iso: '2026-11-15' })
+    const plan = planearAviso(p, null, HOY)
+    expect(plan.nivel).toBe('T0')
+    expect(plan.enviar).toBe(true)
+  })
+
+  it('y los destinatarios de ese T0 siguen siendo gerencia/admin, NUNCA el área comercial', () => {
+    const p = proceso({ cierre_iso: '2026-12-01', creado_en_iso: '2026-11-15' })
+    const plan = planearAviso(p, null, HOY)
+    expect(plan.roles).toEqual(ROLES_POR_NIVEL.T0)
+    expect(plan.roles).not.toContain('operacion_comercial')
+    // Y con una persona de ese rol en la base, tampoco le llega.
+    const dest = resolverDestinatarios([
+      usuario('uid-ger', 'gerencia_general'),
+      usuario('uid-adm', 'admin'),
+      usuario('uid-gad', 'gerencia_administrativa'),
+      usuario('uid-com', 'operacion_comercial'),
+    ], plan.roles)
+    expect([...dest.uids].sort()).toEqual(['uid-adm', 'uid-gad', 'uid-ger'])
+    expect(dest.uids).not.toContain('uid-com')
+  })
+
+  it('sin `creado_en_iso` el aviso SALE: la ausencia de dato no prueba que nació vencido', () => {
+    const p = proceso({ cierre_iso: '2026-12-01', creado_en_iso: null })
+    expect(planearAviso(p, null, HOY).nivel).toBe('T0')
+  })
+
+  it('nacer vencido tampoco despierta T1 ni T3 por la puerta de atrás', () => {
+    expect(nivelDeAviso(0, true, true)).toBeNull()
+    expect(nivelDeAviso(0, false, true)).toBeNull()
+    expect(nivelDeAviso(1, false, true)).toBeNull()
+    expect(nivelDeAviso(3, false, true)).toBeNull()
   })
 
   it('CLAVE: un proceso SIN fecha de cierre no genera aviso, y el motivo se nombra', () => {

@@ -36,7 +36,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import { createHash } from 'node:crypto'
-import { ingerirSecop, type FilaSecop } from '../../src/utils/sigp/secopMapeo'
+import { ingerirSecop, bajoElPiso, type FilaSecop } from '../../src/utils/sigp/secopMapeo'
 import {
   TERMINOS_NEG, NEGATIVOS_NEG, VOCABULARIO_NEG_VERSION,
 } from '../../src/types/sigp/vocabularioNeg'
@@ -45,6 +45,8 @@ import { isoLocal } from '../../src/utils/sigp/ventanaLicitacion'
 import {
   ENDPOINT_SECOP, MODALIDADES_INGESTA, DEPARTAMENTOS_INGESTA, clausulaIn,
 } from '../../src/utils/sigp/secopConsulta'
+import { planearEscritura } from '../../src/utils/sigp/radarCorrida'
+import { isoEnBogota } from '../../src/utils/sigp/calendarioColombia'
 
 const HORAS_UTILES_DIA = 4
 const ESTADOS_ABIERTOS = [
@@ -177,6 +179,27 @@ describe('pozo vivo del radar — la cifra del día', () => {
       p(`  ${resumen(edades, 'días')}`)
       for (const u of [7, 14, 30]) p(`  más de ${u} días: ${frac(edades.filter(e => e > u).length, edades.length)}`)
     }
+    // ── LA CUARTA EXCLUSIÓN (11, 7-dic-2026), medida sobre el pozo completo ──
+    //
+    // Se usa `planearEscritura` REAL, con `existentes` vacío: la pregunta es
+    // «de todo lo que el radar consideraría nacer hoy, cuánto ya nace vencido».
+    // Reimplementar el criterio acá sería el defecto A.2b.
+    const hoyBogota = isoEnBogota(ahora)
+    const plan = planearEscritura(rep.registros, new Map(), hoyBogota)
+    const candidatos = plan.crear.length + plan.excluidos_por_piso.procesos
+      + plan.nacieron_vencidas.procesos
+    p(`Cuarta exclusión — día de corrida en Bogotá: ${hoyBogota}`)
+    p(`  candidatos nuevos (nada existe aún): ${candidatos}`)
+    p(`  NACEN VENCIDOS, no se crean: ${frac(plan.nacieron_vencidas.procesos, candidatos)}`)
+    p(`     valor que dejan afuera: $ ${plan.nacieron_vencidas.valor_total.toLocaleString('es-CO')}`)
+    p(`  bajo el piso de $20M (tras la 4ª): ${frac(plan.excluidos_por_piso.procesos, candidatos)}`)
+    p(`  SE CREARÍAN: ${frac(plan.crear.length, candidatos)}`)
+    const pisoSinLaCuarta = rep.registros
+      .filter(r => bajoElPiso(r.doc.presupuesto_oficial)).length
+    p(`  (el piso SOLO, como se contaba antes del 7-dic: ${frac(pisoSinLaCuarta, candidatos)})`)
+    p('  ⚠ el conteo del piso BAJA respecto de antes del 7-dic: los que estaban')
+    p('     bajo el piso Y nacían vencidos ahora caen en el otro balde.')
+    p()
     p('════════════════════════════════════════════════════════')
     console.log('\n' + L.join('\n') + '\n')
   }, 120_000)

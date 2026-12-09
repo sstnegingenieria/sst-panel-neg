@@ -125,7 +125,9 @@ const trozos = <T>(xs: readonly T[], n: number): T[][] => {
 const texto = (v: unknown): string => (typeof v === 'string' ? v : '')
 
 /**
- * La fecha de cierre del cronograma, como día civil colombiano.
+ * Un Timestamp de Firestore, como día civil colombiano — lo usan la fecha de
+ * cierre del cronograma y `creado_en`, con el mismo desfase y por la misma
+ * razón.
  *
  * SECOP publica `fecha_de_recepcion_de` como fecha flotante
  * (`'2026-10-02T00:00:00.000'`) y el panel la guardó interpretándola como hora
@@ -136,7 +138,7 @@ const texto = (v: unknown): string => (typeof v === 'string' ? v : '')
  * `null` cuando el origen no trae ninguna fecha — un caso declarado, no un
  * error (`ORIGEN_FECHA_LABEL` y el banner «el origen no trae ninguna fecha»).
  */
-function cierreIsoDe(valor: unknown): string | null {
+function diaCivilDe(valor: unknown): string | null {
   if (valor === null || valor === undefined) return null
   const ts = valor as { toDate?: () => Date }
   if (typeof ts.toDate !== 'function') return null
@@ -156,7 +158,8 @@ function proyectarProceso(id: string, raw: Record<string, unknown>): ProcesoPara
     entidad_nombre: texto(entidad.nombre),
     objeto: texto(raw.objeto),
     estado: raw.estado as ProcesoParaAviso['estado'],
-    cierre_iso: cierreIsoDe(cronograma.cierre),
+    cierre_iso: diaCivilDe(cronograma.cierre),
+    creado_en_iso: diaCivilDe(raw.creado_en),
   }
 }
 
@@ -221,6 +224,10 @@ export async function corridaDeLaObligacion(): Promise<void> {
       continue
     }
     if (plan.motivo === 'fecha_invalida') { resumen.fecha_invalida++; continue }
+    // El que nació vencido se cuenta y se calla: no hubo plazo que incumplir
+    // (ver `nacioVencidaEntreDias`). Sin el contador, el silencio de la
+    // obligación sobre estos procesos no se distinguiría de una falla.
+    if (plan.motivo === 'nacio_vencida') { resumen.nacieron_vencidas++; continue }
     if (!plan.enviar) continue
 
     const dest = resolverDestinatarios(usuarios, plan.roles)

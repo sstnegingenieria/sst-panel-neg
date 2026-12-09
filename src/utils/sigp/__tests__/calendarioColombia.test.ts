@@ -8,6 +8,7 @@ import {
   pascuaDe, festivosDe, festivosEnRango, festivosSetDe, tipoDia, JORNADA,
   diasHabilesEfectivos, sumarDias, diaSemanaDe, fechaIsoAUtc,
   nombrarFechas, fmtDiasHabiles, LETRA_DIA,
+  DESFASE_BOGOTA_MS, isoEnBogota, diaEnBogota, nacioVencidaEntreDias,
 } from '../calendarioColombia'
 
 describe('pascuaDe — cómputo de Meeus/Butcher', () => {
@@ -109,5 +110,65 @@ describe('fechas UTC — inmunes a la zona del navegador', () => {
     expect(sumarDias('2026-12-31', 1)).toBe('2027-01-01')
     expect(diaSemanaDe('2026-10-19')).toBe(1)   // lunes
     expect(LETRA_DIA[diaSemanaDe('2026-10-21')]).toBe('X') // miércoles
+  })
+})
+
+// ── El día civil en Bogotá, y «nació vencida» (mudados acá el 7-dic-2026) ──
+//
+// Los necesitan tres frentes que no se importan entre sí: la bandeja, la
+// obligación de cierre y el radar. Las dos funciones corren en UTC.
+
+describe('el día civil en Bogotá', () => {
+  it('Colombia está en UTC-5 todo el año: desfase fijo, sin horario de verano', () => {
+    expect(DESFASE_BOGOTA_MS).toBe(-5 * 3_600_000)
+  })
+
+  it('CLAVE: a las 7 p.m. de Bogotá el día UTC ya cambió, y el día civil no', () => {
+    // 2026-12-07T19:00-05:00 == 2026-12-08T00:00Z. Leerlo en UTC daría el día
+    // siguiente y rompería la idempotencia por día de los avisos.
+    expect(new Date('2026-12-08T00:00:00.000Z').toISOString().slice(0, 10))
+      .toBe('2026-12-08')
+    expect(isoEnBogota(new Date('2026-12-08T00:00:00.000Z'))).toBe('2026-12-07')
+  })
+
+  it('y a las 6 a.m. de Bogotá los dos coinciden', () => {
+    expect(isoEnBogota(new Date('2026-12-07T11:30:00.000Z'))).toBe('2026-12-07')
+  })
+
+  it('diaEnBogota acepta el texto ISO que trae el mapeo, con zona o con offset', () => {
+    expect(diaEnBogota('2026-12-01T19:00:00.000Z')).toBe('2026-12-01')
+    expect(diaEnBogota('2026-12-07T00:00:00-05:00')).toBe('2026-12-07')
+    expect(diaEnBogota('2026-12-07T19:00:00-05:00')).toBe('2026-12-07')
+  })
+
+  it('y de lo que no es un instante no concluye nada', () => {
+    expect(diaEnBogota(null)).toBeNull()
+    expect(diaEnBogota(undefined)).toBeNull()
+    expect(diaEnBogota('')).toBeNull()
+    expect(diaEnBogota('No Definido')).toBeNull()
+  })
+})
+
+describe('nacioVencidaEntreDias — la regla, sobre días civiles', () => {
+  it('el cierre de un día ANTERIOR al nacimiento: nació vencida', () => {
+    expect(nacioVencidaEntreDias('2026-11-20', '2026-11-25')).toBe(true)
+  })
+
+  it('CLAVE: el MISMO día no es nacer vencida — se pudo trabajar por horas', () => {
+    expect(nacioVencidaEntreDias('2026-12-01', '2026-12-01')).toBe(false)
+  })
+
+  it('cierre futuro: no', () => {
+    expect(nacioVencidaEntreDias('2026-12-20', '2026-12-01')).toBe(false)
+  })
+
+  it('CLAVE: con un null devuelve false — la ausencia de dato no es prueba', () => {
+    // De este predicado cuelgan dos decisiones que se equivocan caro: no crear
+    // un documento (radar) y no avisarle a gerencia (obligación). Ante la duda,
+    // las dos se resuelven hacia el lado que NO pierde el proceso.
+    expect(nacioVencidaEntreDias(null, '2026-12-01')).toBe(false)
+    expect(nacioVencidaEntreDias('2026-12-01', null)).toBe(false)
+    expect(nacioVencidaEntreDias(null, null)).toBe(false)
+    expect(nacioVencidaEntreDias(undefined, undefined)).toBe(false)
   })
 })

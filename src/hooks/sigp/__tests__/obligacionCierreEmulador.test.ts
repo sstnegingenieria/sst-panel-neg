@@ -54,6 +54,7 @@ import {
   TIPO_AVISO_CIERRE, type ProyeccionAviso, type ResumenObligacion,
 } from '../../../utils/sigp/obligacionCierre'
 import { diasHabilesEntre } from '../../../utils/sigp/ventanaLicitacion'
+import { festivosEntre } from '../../../utils/sigp/obligacionCierre'
 
 // El Admin SDK de la función necesita saber a qué proyecto habla; el emulador
 // lo inyecta por FIRESTORE_EMULATOR_HOST. Se fija ANTES de importar el módulo
@@ -184,16 +185,26 @@ describe('la obligación de cierre, día por día', () => {
   })
 
   it('viernes 4: el FESTIVO corre el umbral un día antes que el conteo lunes–viernes', async () => {
-    // El conteo plano (lunes–viernes SIN festivos) ve 4 días hasta el 10 y NO
-    // avisaría. El criterio de licitación, que resta el festivo del 8, ve 3 y
-    // avisa. La diferencia es exactamente un día — y es el día en que todavía
-    // se puede hacer algo.
-    // (Desde ceeef6b `diasHabilesEntre` YA conoce los festivos: dejó de ser
-    // el conteo plano que esta prueba usaba como contraste. El plano se
-    // cuenta aquí a mano, y `diasHabilesEntre` debe coincidir con la corrida.)
+    // Lo que mueve el umbral es el FESTIVO del 8 (Inmaculada): el conteo
+    // plano lunes–viernes ve 4 días del 4 al 10 y el aviso NO saldría; el
+    // criterio de licitación, que resta el festivo, ve 3 y avisa. La
+    // diferencia es exactamente un día — y es el día en que todavía se puede
+    // hacer algo.
+    //
+    // LAS DOS AFIRMACIONES SE CONSERVAN A PROPÓSITO (resolución del merge de
+    // #316 contra `main`, 7-dic-2026). La premisa original —que
+    // `diasHabilesEntre` ERA el conteo plano y devolvía 4— se venció el
+    // 4-dic, cuando esa función pasó a consumir el calendario colombiano (la
+    // «deuda pagada» del encabezado de `calendarioColombia`). Dos ramas
+    // arreglaron el mismo rojo por caminos distintos: #318 cuenta el plano a
+    // mano y #316 afirma que el festivo está en el calendario. No se eligió
+    // una: juntas prueban las dos mitades del criterio —la aritmética (4 vs
+    // 3) y que el sistema reconoce el 8 de diciembre como festivo—, y
+    // quedarse con una sola dejaría la otra mitad sin fijar.
     const lunesAViernes = ['2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10']
       .filter((d) => { const w = new Date(`${d}T12:00:00Z`).getUTCDay(); return w >= 1 && w <= 5 }).length
     expect(lunesAViernes).toBe(4)
+    expect(festivosEntre('2026-12-04', '2026-12-10')).toContain('2026-12-08')
     expect(diasHabilesEntre('2026-12-04', '2026-12-10')).toBe(3)
     expect((await avisosDe('catam'))[0].dias_habiles_utiles).toBe(3)
 
