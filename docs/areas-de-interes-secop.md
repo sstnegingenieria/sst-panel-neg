@@ -1108,3 +1108,422 @@ coinciden con el léxico. "En SECOP" = clase presente en los 15 códigos.
 Son **55 clases** con volumen en la ventana. Las 15 del área de SECOP aparecen
 todas; **las otras 40 no están en SECOP**, entre ellas la ingeniería (`8110`) y
 las tres clases adjudicadas. La lista de SECOP no está sobrada: está corta.
+
+---
+
+## 10. Reconciliación con el RUP
+
+*Medido el 8-dic-2026 sobre `p6dx-8zbt` (datos abiertos, sin credenciales).
+**Ventana: publicación entre el 8-dic-2025 y el 8-dic-2026 (365 días).**
+Territorio y modalidades de la ingesta del radar (Bogotá, Cundinamarca, Boyacá,
+Antioquia; las 4 modalidades), léxico v1.1 (43 términos, negativo `SOFTWARE`).
+La cosecha se verificó contra `count(*)`: 43.906 filas, 43.906 traídas, 43.903
+procesos distintos (unidad de conteo: id del proceso, como el radar). Controles
+de tilde: ningún departamento ni modalidad dio 0 (modalidades: 25.156 + 14.160 +
+98 + 4.492 filas).*
+
+**Qué se cruzó.** Las 431 clases UNSPSC (6 dígitos) del RUP de NEG
+(certificado de la Cámara de Comercio de Bogotá, corte 31/12/2025) contra:
+(a) las familias del radar (`FAMILIAS_RUP_NEG` + `CLASES_CON_ADJUDICACION_NEG`),
+(b) los procesos que NEG ganó (histórico completo), (c) las 21 clases hoy
+activas en las áreas de interés de SECOP y (d) el volumen del dataset en la
+ventana. Todas las filas pasan por `ingerirSecop()`: no se reimplementó ningún
+criterio. La medición es `scripts/sigp/rup-cruce.pozo.ts` (§10.8) y las 431
+clases viajan embebidas en el script, así que cualquiera que clone el repo la
+reproduce.
+
+**Esta sección NO decide el alcance.** Entrega una lista medida y los dudosos
+marcados. Qué se carga lo decide Giovanny.
+
+### 10.0 Tres advertencias de lectura
+
+1. **La ventana no es la de §1–§9.** Esas secciones cuentan 365 días desde el
+   7-dic; esta, desde el 8-dic. Los conteos **no son idénticos**. En lo que sí
+   se puede comparar —los «persistidos» de las 21 clases de referencia que
+   también están en el Anexo— coinciden todos (p. ej. 2.012, 693, 532, 511).
+   El denominador de §1 (43.905 procesos distintos) hoy da **43.903**; no
+   investigué la causa de la diferencia de 2. **Las cifras de §9 (telecom) no
+   se pueden contrastar con las de aquí:** §9 trae todo el país, cuenta el
+   código exacto de 8 dígitos y usa el léxico de telecom; aquí es la **clase**
+   de 6 dígitos, solo territorio y léxico NEG. No cuadran por construcción;
+   no hay contradicción ni confirmación.
+2. **Los valores típicos sesgan hacia abajo.** La ingesta del radar solo trae
+   mínima cuantía, menor cuantía y régimen especial con ofertas; **no** la
+   licitación pública, que es donde viven los contratos grandes. Una mediana de
+   `precio_base` de $50M describe esas modalidades, no la clase entera.
+   `precio_base` trae basura (trampa 5): 121 de 43.906 filas en 0 (0,3 %) y 0
+   negativas en esta ventana y territorio. Esos procesos (43.782 de 43.903 con
+   valor utilizable) no entran en ninguna mediana.
+3. **El capital de trabajo ordena, no excluye.** Capital de trabajo ≈
+   $1.087.612.740; techo realista de oferta sola ≈ $1.000M, estirable a
+   ~$2.000M; por encima, consorcio. Se usa para ordenar (§10.3). Los
+   montos del balance no se reproducen aquí.
+
+### 10.1 Las 431 clases, en tres grupos
+
+Criterio: la instrucción 19 da como trabajo real los segmentos **72, 81, 30, 95,
+39, 40, 73 y 43**. Todo lo demás es «relleno» **salvo** lo que tiene evidencia
+propia y no se puede meter ni sacar en silencio, que va a «a revisar»: el
+segmento 31, y las clases fuera de la lista que hoy están activas en SECOP o que
+el radar acepta por adjudicación (`831018`).
+
+| grupo | clases RUP | con ≥1 proceso en la ventana | procesos | con léxico | NEG ganó bajo |
+|---|---|---|---|---|---|
+| **trabajo real** (72, 81, 30, 95, 39, 40, 73, 43) | **249** | 196 | 10.559 | 3.075 | 8 clases |
+| **a revisar** (segmento 31: 43; más `831018`) | **44** | 27 | 341 | 93 | 1 clase |
+| **relleno excluido** | **138** | 117 | 4.533 | 450 | 1 clase |
+| **total** | **431** | 340 | 15.433 | 3.618 | 10 clases |
+
+Las 431 cubren 15.433 de los 43.722 procesos con código (35,3 %); los otros
+28.289 (64,7 %) llevan una clase que NEG no tiene en el RUP.
+
+**Segmento 31 (hallazgo explícito).** La instrucción no lista el 31 como trabajo
+real, pero `31162800` (Ferretería en general) **sí** es una de las 21 clases hoy
+activas. No lo metí ni lo saqué: queda «a revisar». El RUP trae 43 clases del 31;
+26 tienen volumen: 312 procesos, 90 con léxico. **Una sola clase, `311628`, pone
+137 de los 312 y 56 de los 90** (y NEG ganó 2 procesos ahí). Las otras 25 con
+volumen suman 175 procesos y 34 con léxico; las de más señal son `312115`
+Pinturas y tapa poros (50 / 17), `311623` Ferretería de montaje (10 / 5),
+`312119` Aplicadores de pintura (11 / 4) y `311615` Tornillos (9 / 2).
+`312015` Cinta adhesiva trae 45 procesos y 0 con léxico.
+
+### 10.2 La reconciliación en tres sentidos
+
+#### Sentido 2 (el que más importa): clases de las áreas que NO están en el RUP
+
+Verificado clase por clase, las 21:
+
+| código | clase | ¿en el RUP? | radar hoy | procesos | con léxico | NEG ganó | descripción |
+|---|---|---|---|---|---|---|---|
+| `72101500` | 721015 | sí | familia | 2.012 | 966 | 11 | Servicios de apoyo para la construcción |
+| `72102900` | 721029 | sí | familia | 511 | 292 | 2 | Mantenimiento y reparación de instalaciones |
+| `72103300` | 721033 | sí | familia | 532 | 211 | 0 | Mantenimiento y reparación de infraestructura |
+| `72151400` | 721514 | sí | familia | 9 | 6 | 0 | Construcción de recubrimientos de muros |
+| `72151500` | 721515 | sí | familia | 266 | 74 | 0 | Servicios de sistemas eléctricos |
+| `72151900` | 721519 | sí | familia | 53 | 20 | 0 | Albañilería y mampostería |
+| `72152000` | 721520 | sí | familia | 15 | 12 | 0 | Pañetado y drywall |
+| `72152200` | 721522 | sí | familia | 5 | 3 | 0 | Baldosas, terrazo, mármol y mosaicos |
+| `72152300` | 721523 | sí | familia | 13 | 7 | 0 | Carpintería |
+| `72152400` | 721524 | sí | familia | 20 | 8 | 0 | Montaje e instalación de ventanas y puertas |
+| `72152500` | 721525 | sí | familia | 20 | 20 | 0 | Instalación de pisos |
+| `72152600` | 721526 | sí | familia | 25 | 18 | 0 | Techado, paredes externas y láminas de metal |
+| `72152700` | 721527 | sí | familia | 83 | 26 | 0 | Instalación y reparación de concreto |
+| `72153200` | 721532 | sí | familia | 22 | 17 | 2 | Recubrimiento, impermeabilización, protección contra clima y fuego |
+| `72153900` | 721539 | sí | familia | 53 | 21 | 0 | Preparación de obras de construcción |
+| `81101500` | 811015 | sí | familia | 693 | 255 | 1 | Ingeniería civil |
+| `81101700` | 811017 | sí | familia | 195 | 13 | 1 | Ingeniería eléctrica y electrónica |
+| **`81102400`** | **811024** | **NO** | familia | 6 | 1 | 1 | Ingeniería de transmisión de energía eléctrica |
+| `72153700` | 721537 | sí | familia | 3 | 3 | 1 | Instalación, mantenimiento y reparación de equipos y parqueaderos |
+| `31162800` | 311628 | sí | clase adjudicada | 137 | 56 | 2 | Ferretería en general |
+| `30171700` | 301717 | sí | clase adjudicada | 3 | 0 | 1 | Productos de cristal |
+
+**Resultado: 20 de 21 están en el RUP. NO está `81102400` (clase `811024`,
+Ingeniería de transmisión de energía eléctrica).** Es un error posible, vivo en
+el portal si el área se activó con ese código. Lo que se sabe y lo que no:
+
+* El RUP cargado (corte 31/12/2025) no trae `811024`. La familia `8110` del RUP
+  trae solo 5 clases: `811015`, `811016`, `811017`, `811018`, `811027`.
+* **Pero NEG ganó un proceso bajo esa clase** (§1.A: `CO1.REQ.10971056`,
+  mínima cuantía, subestación eléctrica, Boyacá, $32,0 M). §1.A lo presentó
+  como «evidencia» para incluirla. La evidencia de adjudicación y la
+  habilitación por RUP son cosas distintas y aquí chocan.
+* No pude determinar por qué: puede ser que el RUP se haya ampliado después del
+  corte, o que el proceso no exigiera RUP (a mi entender, la mínima cuantía no
+  lo exige; **no lo verifiqué contra el pliego ni con el área jurídica**). Que
+  NEG haya ganado ahí **no prueba** que pueda ofertar a la clase en las demás
+  modalidades.
+* Queda para Giovanny: confirmar el RUP vigente y decidir si `81102400` se
+  quita del área o se mantiene con la nota de que depende de un RUP actualizado.
+  El radar la acepta hoy solo porque entra toda la familia `8110` (§ siguiente).
+
+Lectura inversa: de las 11 clases bajo las que NEG ganó (24 procesos), **10 están
+en el RUP** y 1 no (`811024`). Dos de las 10 no las acepta el radar ni están en
+SECOP: `731521` (Mantenimiento y reparación de equipo de manufactura) y
+`701717` (Riego), ambas en el RUP.
+
+#### Sentido 3: ¿`FAMILIAS_RUP_NEG` está alineado con el RUP?
+
+**No: queda corto, y apenas ancho.**
+
+| | clases del RUP | detalle |
+|---|---|---|
+| dentro del radar | **43** | 40 por familia (`7210`: 4, `7215`: 31, `8110`: 5) + 3 por clase adjudicada (`301717`, `311628`, `831018`) |
+| fuera del radar | **388** | de ellas 208 son de trabajo real |
+
+**Corto.** De las 249 clases de trabajo real, el radar cubre **41** (16,5 %) y
+deja **208** fuera: segmento 30: 66; 40: 49; 39: 29; 43: 25; 95: 13; 72: 9 (las
+familias `7211`, `7212` y `7214`); 73: 9; 81: 8. Bajo esas 208 hay **4.720
+procesos** en la ventana (915 con léxico) frente a 5.839 bajo las 41 que sí
+cubre: el radar no ve el 45 % del volumen de trabajo real.
+
+**Ancho.** Bajo las 3 familias el dataset trae **12 clases que NO están en el
+RUP**: 207 de los 6.043 procesos que el radar persiste por familia (3,4 %).
+`721545` (76), `721512` HVAC (59), `811022` (31), `811026` (17), `811024` (6),
+`811021` (5), `811025` (4), `721528`, `811020`, `721031`, `721533` (2 cada una)
+y `811019` (1). Es poco volumen, pero es volumen que NEG, por RUP de clase, no
+podría ofertar (con la salvedad de arriba sobre modalidades sin RUP).
+
+Las 3 clases adjudicadas están en el RUP. `831018` además es la que §1.A no
+pudo reproducir: **confirmado, ninguno de los 24 procesos que NEG ganó trae ese
+código** (29 procesos en la ventana, 3 con léxico).
+
+**NEG ganó: por NIT y por nombre.** 24 procesos por NIT `900975870`; por nombre
+(prefijo de razón social, solo donde el NIT viene vacío o es el propio): los
+mismos 24, ninguno adicional, ninguno con otro NIT. Para NEG, entonces, el NIT
+vacío no ocultó nada. Los 24 llevan código. Valor adjudicado (público, n=21):
+mediana $36,4M, máximo $107,9M; **ninguno sobre $1.000M**.
+
+#### Sentido 1: clases del RUP y de trabajo real que faltan en las áreas
+
+Candidatas = clases del RUP, de trabajo real o «a revisar», que no están en las
+21: **273** (230 de trabajo real, 43 «a revisar»). **203 tienen volumen** en la
+ventana (6.230 procesos, 1.140 con léxico) y **70 no tienen ni un proceso**
+(la gran mayoría tubería y accesorios `401xxx`, componentes `301xxx` y
+ensambles `313xxx`; el script las lista). **156 de las 203 quedan marcadas como dudosas** (criterios en
+§10.3).
+
+### 10.3 Candidatas, con volumen, señal y valor típico
+
+Orden: tramo de capital (A ≤ $1.000M de mediana, rango donde NEG gana sola; B
+$1.000M–$2.000M; C > $2.000M, consorcio) y, dentro del tramo, clases con más
+procesos con léxico primero. **El tramo casi no discrimina:** 200 de las 203
+caen en A, 2 en B y 1 en C, porque las modalidades de ingesta son de valor bajo
+(§10.0, punto 2). Lo que de verdad separa las clases es el volumen y la señal.
+Las tres fuera de A no tienen proceso con léxico.
+
+Columnas: «procesos» = procesos distintos con esa clase en la ventana;
+«persistidos hoy» = los que el radar guarda hoy; «con léxico» = los que además
+coinciden con el léxico; «señal» = con léxico / procesos; «NEG ganó» = procesos
+que NEG ganó bajo la clase (histórico); «radar hoy» = si el radar ya la acepta
+(`familia` o `clase`) o `no`.
+
+**Marcas.** DUDOSO = al menos una de: *ruido* (señal < 25 % con ≥ 5 procesos),
+*volumen < 5* (muy poco para juzgar), *sin nombre*, *fuera de la lista de la
+instrucción* (segmento 31/83). *Mediana > $2.000M (consorcio)* no cuenta como
+dudosa: ordena. «Limpia» = ninguna marca.
+
+Se imprimen las 75 de las 203 con **al menos 5 procesos con léxico**, **o** NEG
+ganó, **o** el radar ya las acepta; las otras 128 tienen 4 o menos con léxico
+(la lista completa sale del script). De las 75, **36 quedan limpias y 39
+dudosas**.
+
+| clase | descripción | grupo | procesos | persistidos hoy | con léxico | señal | mediana `precio_base` | NEG ganó | radar hoy | marcas |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `721214` | Servicios de construcción de edificios públicos especializados | real 72 | 185 | 0 | 116 | 62.7 % | $363.257.692 | 0 | no | limpia |
+| `721411` | Servicios de pavimentación y superficies de edificios de infraestructura | real 72 | 365 | 0 | 112 | 30.7 % | $310.000.000 | 0 | no | limpia |
+| `811118` | Servicios de sistemas y administración de componentes de sistemas | real 81 | 208 | 0 | 42 | 20.2 % | $120.595.086 | 0 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `721415` | Servicios de preparación de tierras | real 72 | 93 | 0 | 40 | 43.0 % | $259.181.150 | 0 | no | limpia |
+| `721540` | Servicios de edificios especializados y comercios | real 72 | 295 | 295 | 30 | 10.2 % | $28.619.103 | 0 | familia | **DUDOSO**: ruido (señal < 25 %) |
+| `951217` | Edificios y estructuras públicos | real 95 | 45 | 0 | 30 | 66.7 % | $86.024.383 | 0 | no | limpia |
+| `432115` | Computadores | real 43 | 329 | 0 | 29 | 8.8 % | $40.000.000 | 0 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `721021` | Control de plagas | real 72 | 348 | 348 | 27 | 7.8 % | $20.000.000 | 0 | familia | **DUDOSO**: ruido (señal < 25 %) |
+| `721211` | Servicios de construcción de edificios comerciales y de oficina | real 72 | 41 | 0 | 27 | 65.9 % | $299.999.999 | 0 | no | limpia |
+| `401417` | Material de ferretería y accesorios | real 40 | 55 | 0 | 20 | 36.4 % | $30.121.500 | 0 | no | limpia |
+| `721531` | Servicios de construcción de facilidades atléticas y recreativas | real 72 | 34 | 34 | 20 | 58.8 % | $255.035.426 | 0 | familia | limpia |
+| `301116` | Cemento y cal | real 30 | 54 | 0 | 19 | 35.2 % | $38.989.493 | 0 | no | limpia |
+| `721511` | Servicios de construcción de plomería | real 72 | 40 | 40 | 19 | 47.5 % | $211.630.545 | 0 | familia | limpia |
+| `401017` | Enfriamiento | real 40 | 136 | 0 | 18 | 13.2 % | $45.520.885 | 0 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `391217` | Ferretería eléctrica y suministros | real 39 | 63 | 0 | 17 | 27.0 % | $34.600.000 | 0 | no | limpia |
+| `312115` | Pinturas y tapa poros | revisar 31 | 50 | 0 | 17 | 34.0 % | $39.822.014 | 0 | no | **DUDOSO**: fuera de la lista de la instrucción |
+| `432332` | Software de seguridad y protección | real 43 | 218 | 0 | 16 | 7.3 % | $20.065.006 | 0 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `721513` | Servicios de pintura e instalación de papel de colgadura | real 72 | 20 | 20 | 16 | 80.0 % | $181.334.285 | 0 | familia | limpia |
+| `731521` | Servicios de mantenimiento y reparación de equipo de manufactura | real 73 | 246 | 0 | 15 | 6.1 % | $28.934.926 | 1 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `301515` | Material para tejados y techos | real 30 | 41 | 0 | 15 | 36.6 % | $47.159.700 | 0 | no | limpia |
+| `432018` | Dispositivos de almacenamiento | real 43 | 66 | 0 | 14 | 21.2 % | $75.000.000 | 0 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `391016` | Lámparas y bombillas | real 39 | 49 | 0 | 12 | 24.5 % | $49.000.000 | 0 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `811121` | Servicios de internet | real 81 | 215 | 0 | 11 | 5.1 % | $30.000.000 | 0 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `951116` | Vías de tráfico abierto | real 95 | 78 | 0 | 11 | 14.1 % | $163.287.023 | 0 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `391210` | Equipamiento para distribución y conversión de alimentación | real 39 | 66 | 0 | 11 | 16.7 % | $78.427.000 | 0 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `401715` | Tubos y tuberías comerciales | real 40 | 59 | 0 | 11 | 18.6 % | $49.025.340 | 0 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `721536` | Servicios de terminado interior, dotación y remodelación | real 72 | 56 | 56 | 11 | 19.6 % | $41.037.539 | 0 | familia | **DUDOSO**: ruido (señal < 25 %) |
+| `721516` | Servicios de sistemas especializados de comunicación | real 72 | 88 | 88 | 10 | 11.4 % | $52.004.190 | 0 | familia | **DUDOSO**: ruido (señal < 25 %) |
+| `301118` | Agregados | real 30 | 49 | 0 | 10 | 20.4 % | $100.000.000 | 0 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `301115` | Concreto y morteros | real 30 | 42 | 0 | 10 | 23.8 % | $321.035.914 | 0 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `391213` | Cuadros, registros y menaje para electricidad | real 39 | 31 | 0 | 10 | 32.3 % | $40.000.000 | 0 | no | limpia |
+| `432233` | Dispositivos y equipos para instalación de conectividad de redes y Datacom | real 43 | 26 | 0 | 10 | 38.5 % | $146.018.950 | 0 | no | limpia |
+| `301315` | Bloques | real 30 | 16 | 0 | 10 | 62.5 % | $43.326.657 | 0 | no | limpia |
+| `811016` | Ingeniería mecánica | real 81 | 57 | 57 | 9 | 15.8 % | $108.050.751 | 0 | familia | **DUDOSO**: ruido (señal < 25 %) |
+| `301617` | Suelos | real 30 | 11 | 0 | 9 | 81.8 % | $168.166.834 | 0 | no | limpia |
+| `432315` | Software funcional específico de la empresa | real 43 | 134 | 0 | 8 | 6.0 % | $40.798.850 | 0 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `391116` | Iluminación exterior y artefactos | real 39 | 94 | 0 | 8 | 8.5 % | $48.837.909 | 0 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `721412` | Servicios de construcción marina | real 72 | 14 | 0 | 8 | 57.1 % | $805.530.341 | 0 | no | limpia |
+| `721544` | Servicios de mantenimiento y fabricación de accesorios para tuberías | real 72 | 14 | 14 | 8 | 57.1 % | $302.487.720 | 0 | familia | limpia |
+| `731811` | Servicios de revestimiento | real 73 | 12 | 0 | 8 | 66.7 % | $154.879.469 | 0 | no | limpia |
+| `951219` | Edificios y estructuras educacionales y de administración | real 95 | 9 | 0 | 8 | 88.9 % | $70.064.184 | 0 | no | limpia |
+| `811415` | Control de calidad | real 81 | 140 | 0 | 7 | 5.0 % | $20.849.520 | 0 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `721543` | Servicios de mantenimiento y reparación de equipo motivo y generación de energía eléctrica | real 72 | 46 | 46 | 7 | 15.2 % | $54.496.925 | 0 | familia | **DUDOSO**: ruido (señal < 25 %) |
+| `301217` | Materiales de construcción de caminos y carrileras | real 30 | 27 | 0 | 7 | 25.9 % | $49.000.000 | 0 | no | limpia |
+| `301715` | Puertas | real 30 | 24 | 0 | 7 | 29.2 % | $55.568.530 | 0 | no | limpia |
+| `391118` | Accesorios de iluminación | real 39 | 21 | 0 | 7 | 33.3 % | $42.591.743 | 0 | no | limpia |
+| `391317` | Conductos eléctricos, electroductos y cables aéreos | real 39 | 17 | 0 | 7 | 41.2 % | $49.000.000 | 0 | no | limpia |
+| `301219` | Materiales para estabilización y refuerzo de suelos | real 30 | 16 | 0 | 7 | 43.8 % | $158.626.571 | 0 | no | limpia |
+| `391222` | Interruptores eléctricos y accesorios | real 39 | 14 | 0 | 7 | 50.0 % | $240.259.074 | 0 | no | limpia |
+| `301024` | Varillas | real 30 | 13 | 0 | 7 | 53.8 % | $49.025.340 | 0 | no | limpia |
+| `721210` | Servicios de construcción de edificios industriales y bodegas nuevas | real 72 | 8 | 0 | 7 | 87.5 % | $70.969.208 | 0 | no | limpia |
+| `432117` | Dispositivos informáticos de entrada de datos | real 43 | 90 | 0 | 6 | 6.7 % | $58.650.673 | 0 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `721529` | Servicios de montaje de acero estructural | real 72 | 26 | 26 | 6 | 23.1 % | $328.753.418 | 0 | familia | **DUDOSO**: ruido (señal < 25 %) |
+| `301036` | Productos estructurales | real 30 | 16 | 0 | 6 | 37.5 % | $164.188.756 | 0 | no | limpia |
+| `301216` | Asfaltos | real 30 | 16 | 0 | 6 | 37.5 % | $62.000.000 | 0 | no | limpia |
+| `301918` | Equipos y materiales para construcciones temporales y apoyo al mantenimiento | real 30 | 15 | 0 | 6 | 40.0 % | $49.000.000 | 0 | no | limpia |
+| `811120` | Servicios de datos | real 81 | 59 | 0 | 5 | 8.5 % | $76.923.210 | 0 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `721541` | Servicios de mantenimiento y reparación de equipo de sistemas de distribución y acondicionamiento | real 72 | 50 | 50 | 5 | 10.0 % | $67.499.979 | 0 | familia | **DUDOSO**: ruido (señal < 25 %) |
+| `432226` | Equipo de servicio de red | real 43 | 49 | 0 | 5 | 10.2 % | $172.611.013 | 0 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `391115` | Iluminación de interiores y artefactos | real 39 | 34 | 0 | 5 | 14.7 % | $336.239.380 | 0 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `721215` | Servicios de construcción de plantas industriales | real 72 | 21 | 0 | 5 | 23.8 % | $169.983.133 | 0 | no | **DUDOSO**: ruido (señal < 25 %) |
+| `311623` | Ferretería de montaje | revisar 31 | 10 | 0 | 5 | 50.0 % | $56.897.937 | 0 | no | **DUDOSO**: fuera de la lista de la instrucción |
+| `401716` | Tubos y tuberías industriales | real 40 | 9 | 0 | 5 | 55.6 % | $104.000.000 | 0 | no | limpia |
+| `301015` | Ángulos | real 30 | 8 | 0 | 5 | 62.5 % | $490.000.000 | 0 | no | limpia |
+| `721530` | Servicios de vidrios y ventanería | real 72 | 13 | 13 | 4 | 30.8 % | $78.319.712 | 0 | familia | limpia |
+| `721518` | Servicios de mantenimiento y reparación de instalación de máquinas | real 72 | 115 | 115 | 3 | 2.6 % | $49.000.000 | 0 | familia | **DUDOSO**: ruido (señal < 25 %) |
+| `831018` | Servicios eléctricos | revisar 83 | 29 | 29 | 3 | 10.3 % | $122.321.258 | 0 | clase | **DUDOSO**: fuera de la lista de la instrucción; ruido (señal < 25 %) |
+| `721517` | Servicios de instalación de sistemas de seguridad física e industrial | real 72 | 26 | 26 | 3 | 11.5 % | $98.301.492 | 0 | familia | **DUDOSO**: ruido (señal < 25 %) |
+| `811027` | Servicios de diseño e ingeniería de sistemas instrumentados de control | real 81 | 12 | 12 | 3 | 25.0 % | $60.686.553 | 0 | familia | limpia |
+| `721535` | Servicios de limpieza estructural externa | real 72 | 8 | 8 | 3 | 37.5 % | $270.232.775 | 0 | familia | limpia |
+| `721521` | Servicios acústicos y de aislamiento | real 72 | 4 | 4 | 2 | 50.0 % | $118.588.069 | 0 | familia | **DUDOSO**: volumen < 5 |
+| `721542` | Servicios de mantenimiento y reparación de instalación de instrumentación | real 72 | 24 | 24 | 1 | 4.2 % | $40.968.030 | 0 | familia | **DUDOSO**: ruido (señal < 25 %) |
+| `721510` | Servicios de construcción y mantenimiento de calderas y hornos | real 72 | 23 | 23 | 1 | 4.3 % | $77.800.415 | 0 | familia | **DUDOSO**: ruido (señal < 25 %) |
+| `721534` | Servicios de aparejamiento y andamiaje | real 72 | 4 | 4 | 0 | 0.0 % | $69.137.250 | 0 | familia | **DUDOSO**: volumen < 5 |
+| `811018` | Ingeniería química | real 81 | 3 | 3 | 0 | 0.0 % | $118.666.715 | 0 | familia | **DUDOSO**: volumen < 5 |
+
+**Nota de lectura de las que el radar ya acepta (`familia`).** `721540`,
+`721021`, `721516`, `721518`, `721536`, `721541`, `721543` y `811016` no
+necesitan entrar al radar: ya entran. Lo que se mide aquí es si valen la pena
+en **el área de SECOP**. Varias son ruido (`721021` Control de plagas: 348
+persistidos, 7,8 % de señal; `721540`: 295, 10,2 %; `721518`: 115, 2,6 %). Si se
+agregaran al área tal cual, el feed oficial traería ese ruido.
+
+**Lo que no hay.** De las candidatas con volumen, NEG solo ganó bajo `731521`
+(1 proceso; 246 procesos en la ventana, 6,1 % de señal: ruido). **No hay una
+sola candidata limpia con proceso ganado.** El criterio de inclusión de
+`CLASES_CON_ADJUDICACION_NEG` («evidencia por adjudicación») no respalda
+ninguna de las limpias; son candidatas por volumen y señal, no por evidencia.
+
+### 10.4 Lo que se excluyó como relleno, y por qué
+
+138 clases, 4.533 procesos en la ventana, 450 con léxico. **No se esconden:** la
+lista clase por clase (código, volumen, nombre) la imprime el script. Razón de
+la exclusión: no pertenecen a los segmentos que la instrucción 19 considera
+trabajo real de NEG (suministro de maquinaria, químicos, agricultura, mobiliario,
+servicios administrativos, etc.). Etiquetas de segmento aproximadas.
+
+| segmento | qué es | clases RUP | con volumen | procesos | con léxico | NEG ganó |
+|---|---|---|---|---|---|---|
+| 10 | Material vivo vegetal y animal | 2 | 2 | 40 | 6 | 0 |
+| 11 | Minerales, textiles y materiales no comestibles | 6 | 6 | 112 | 27 | 0 |
+| 12 | Químicos y gases | 9 | 3 | 10 | 3 | 0 |
+| 13 | Resinas, caucho y espumas | 3 | 3 | 7 | 0 | 0 |
+| 20 | Maquinaria de minería y perforación | 4 | 3 | 14 | 0 | 0 |
+| 21 | Maquinaria agrícola y forestal | 1 | 1 | 3 | 0 | 0 |
+| 22 | Maquinaria de construcción | 5 | 4 | 86 | 10 | 0 |
+| 23 | Maquinaria industrial y manufactura | 15 | 9 | 39 | 8 | 0 |
+| 24 | Manejo de materiales y transporte interno | 5 | 5 | 158 | 13 | 0 |
+| 25 | Vehículos | 2 | 2 | 5 | 0 | 0 |
+| 26 | Generación y distribución de energía (equipo) | 2 | 2 | 99 | 30 | 0 |
+| 27 | Herramientas y maquinaria general | 14 | 13 | 190 | 21 | 0 |
+| 32 | Componentes electrónicos | 10 | 9 | 70 | 7 | 0 |
+| 41 | Laboratorio y medición | 1 | 1 | 3 | 0 | 0 |
+| 42 | Equipo médico | 1 | 1 | 27 | 0 | 0 |
+| 45 | Imprenta y fotografía | 2 | 2 | 41 | 0 | 0 |
+| 46 | Defensa y seguridad | 4 | 4 | 424 | 13 | 0 |
+| 47 | Limpieza | 2 | 2 | 69 | 6 | 0 |
+| 52 | Electrodomésticos y electrónica de consumo | 8 | 7 | 147 | 12 | 0 |
+| 55 | Publicaciones | 2 | 1 | 26 | 4 | 0 |
+| 56 | Muebles y mobiliario | 15 | 14 | 311 | 34 | 0 |
+| 70 | Agricultura y pesca (servicios) | 6 | 6 | 174 | 33 | 1 |
+| 71 | Minería y petróleo (servicios) | 2 | 1 | 15 | 1 | 0 |
+| 76 | Limpieza industrial (servicios) | 5 | 5 | 323 | 28 | 0 |
+| 77 | Medio ambiente (servicios) | 1 | 1 | 69 | 0 | 0 |
+| 80 | Gestión y administración (servicios) | 4 | 4 | 1683 | 153 | 0 |
+| 83 | Servicios públicos y de utilidad (sin `831018`, que va en «a revisar») | 3 | 3 | 241 | 35 | 0 |
+| 86 | Educación (servicios) | 1 | 1 | 12 | 0 | 0 |
+| 92 | Defensa y orden público | 2 | 1 | 87 | 6 | 0 |
+| 94 | Organizaciones | 1 | 1 | 48 | 0 | 0 |
+
+El RUP de NEG trae esas 138 clases, pero que estén en el RUP no las hace
+trabajo real. **Excluidas, pero dignas de una segunda mirada por Giovanny**
+(señal o evidencia propia):
+
+* `701717` Riego (segmento 70): **NEG ganó 1 proceso** (`CO1.REQ.9012709`,
+  §1.A) y está en el RUP; el radar no la acepta. Cae en «relleno» solo por la
+  regla de segmento, pero §1.A la presenta como evidencia con 22 procesos y 3
+  con léxico. Es la tensión más clara entre la regla de la instrucción y la
+  evidencia.
+* `801016` Gerencia de proyectos: 387 procesos, 72 con léxico (más que muchas
+  candidatas limpias). Probablemente interventoría o gerencia de obra.
+* `801015` Consultoría de negocios y administración: 293 / 30. `831015`
+  Acueducto y alcantarillado: 163 / 28. `261216` Cables eléctricos: 91 / 28
+  (más cercano al segmento 39). `701117` Parques y jardines: 62 / 16.
+  `561017` Muebles de oficina: 119 / 16.
+* `801116` Personal temporal: 920 procesos, 48 con léxico. Es la clase de mayor
+  volumen del relleno; la señal (5,2 %) dice que es ruido.
+
+### 10.5 Dudosos para Giovanny
+
+1. **`81102400`** (en el área hoy, no está en el RUP): decidir si se mantiene.
+   Ver §10.2.
+2. **`83101800`**: el radar la acepta por «clase adjudicada»; la adjudicación no
+   se reproduce (0 de 24). Está en el RUP (29 procesos, 3 con léxico).
+3. **`731521` y `701717`**: NEG ganó, están en el RUP, el radar no las acepta;
+   la primera es ruido (6,1 %), la segunda cae en relleno por segmento.
+4. **Segmento 31 completo** (43 clases): la instrucción no lo lista, pero
+   `31162800` está activa. Una sola clase (`311628`) pone casi la mitad del
+   volumen y de la señal.
+5. **Segmento 43 (25 clases del RUP, 24 con volumen, 1.363 procesos):** la señal
+   es baja (117 con léxico). Lo grande es hardware y software de TI (`432115`
+   Computadores: 329 procesos, 29 con léxico, 8,8 %; `432332` Software de
+   seguridad: 218 / 16; `432315`: 134 / 8). Lo que más se acerca al telecom de §9 son
+   las clases de equipo de red `432233`, `432226`, `432217` y `432225`. Contrastar con §9 antes de cargar.
+6. **Segmentos 30, 39 y 40 son mayoritariamente suministro** (cemento, agregados,
+   tubería, lámparas, ferretería eléctrica), no obra. Están en la lista de la
+   instrucción, pero el léxico de NEG acierta poco en buena parte de ellas (la
+   señal va de 0 % a 100 % y muchas clases quedan bajo 25 %). Estos tres
+   segmentos aportan 67 de las 156 dudosas (43 %); el 31 aporta 26 y el 43, 22.
+7. **Familias `7211`/`7212`/`7214` y `95xx`** (construcción de edificios,
+   pavimentación, edificaciones): son las mejores por señal (`721214` 62,7 %,
+   `721211` 65,9 %, `951219` 88,9 %) y **no tienen un solo proceso ganado**
+   (confirma §8). Son la apuesta más grande y la menos respaldada.
+8. **`721021` Control de plagas**, `721540`, `721518`: ya entran por familia,
+   son ruido. No son «a añadir» sino «a vigilar».
+9. **Nombres:** 421 de las 431 clases traen nombre en `f789-7hwg` (SECOP I, no el
+   selector de SECOP II). Sin nombre: `232418`, `401737`, `401739`–`401745` y
+   `401747`; ninguna tiene procesos en la ventana.
+
+### 10.6 Lo que no cuadró, y afirmaciones previas que esta medición matiza
+
+* **`81102400` ya no es solo «evidencia».** §1.A la lista como evidencia (NEG
+  ganó) y no mira el RUP. Contra el RUP, **no está**.
+* **El radar no está «alineado»:** deja fuera 208 de las 249 clases de trabajo
+  real. §0 y §6 hablan de igualar SECOP con el radar; esta medición dice que el
+  radar mismo es más estrecho que el RUP.
+* **Denominador:** §1 dice 43.905 procesos; hoy 43.903 (ventana un día
+  desplazada). No investigué la causa.
+* **Confirmado:** `83101800` sin proceso reproducible (§1.A); 22 de 24 procesos
+  ganados caen dentro del radar (§0); las 21 de referencia coinciden con el
+  Anexo; `73152100` y `70171700` no entran al radar y sí están en el RUP.
+* **Cifras de §9 no contrastadas** (ver §10.0). No son una confirmación.
+
+### 10.7 Lo que NO se pudo medir
+
+* Si SECOP II empareja por clase o por código exacto (§0): sigue abierta. Esta
+  sección cuenta por clase.
+* Si el RUP vigente hoy difiere del certificado del 31/12/2025.
+* Si los procesos ganados sin RUP exigido (mínima cuantía, régimen especial)
+  habilitan o no la clase para otras modalidades.
+* El valor típico de la licitación pública: queda fuera de la ingesta del radar,
+  y por eso la mediana de cada clase está sesgada a la baja.
+* Si las clases con 0 procesos tienen demanda real: la ventana es de un año y
+  el territorio es de 4 departamentos.
+
+### 10.8 Cómo se recalcula
+
+```
+npx vitest run --config vitest.rup-cruce.config.ts
+```
+
+El script es `scripts/sigp/rup-cruce.pozo.ts` (`*.pozo.ts`, fuera de la suite
+por salir a la red) y se corre desde la raíz de `sst-panel-web`. Tarda unos 2–3
+minutos. La ventana está fija (8-dic-2025 a 8-dic-2026) para que sea
+reproducible; para moverla se cambian `DESDE` y `HASTA` en el script. Imprime
+los controles de tilde por departamento y modalidad (si alguno da 0, es la
+tilde), las 431 clases por grupo, la verificación de las 21, la alineación de
+familias, la lista completa de candidatas y la lista completa de relleno.
