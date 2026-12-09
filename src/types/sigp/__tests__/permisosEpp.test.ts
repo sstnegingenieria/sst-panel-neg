@@ -17,19 +17,11 @@ function rolesDelHelper(nombre: string): string[] {
 }
 
 describe('espejo UI ⟷ firestore.rules', () => {
+  // Quién puede leer/crear/firmar/modificar se prueba por COMPORTAMIENTO contra el emulador:
+  // hooks/sigp/__tests__/permisosEppFirestoreRules.test.ts. Aquí queda solo la guarda barata
+  // que corre en `npm test` y busca el helper por NOMBRE (no por posición en el archivo).
   it('ROLES_GESTIONA_EPP == gestionaEpp()', () => {
     expect([...ROLES_GESTIONA_EPP].sort()).toEqual(rolesDelHelper('gestionaEpp'))
-  })
-  it('las dos colecciones citan SOLO gestionaEpp() para escribir (ninguna lista de roles suelta)', () => {
-    const bloque = REGLAS.slice(REGLAS.indexOf('match /catalogo_epp/'), REGLAS.indexOf('CATCH-ALL'))
-    // Toda regla de escritura/lectura de actas pasa por gestionaEpp().
-    for (const verbo of ['allow create', 'allow update']) {
-      const idx = [...bloque.matchAll(new RegExp(verbo, 'g'))].map(m => m.index!)
-      expect(idx.length).toBeGreaterThanOrEqual(2)           // catálogo + actas
-      for (const i of idx) expect(bloque.slice(i, i + 80)).toContain('gestionaEpp()')
-    }
-    expect(bloque).toMatch(/match \/actas_epp\/\{actaId\}[\s\S]*?allow read: if gestionaEpp\(\)/)
-    expect(bloque.match(/allow delete: if false/g)).toHaveLength(2)
   })
 })
 
