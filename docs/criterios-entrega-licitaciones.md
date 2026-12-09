@@ -36,8 +36,21 @@ al byte para que un «mejoramos la redacción» no devuelva el incumplimiento.
 
 **Cómo se verifica:** cada acto con su corrida registrada, su conteo
 antes/después leído de producción y su post-verificación. El 1c (recálculo del
-semáforo a v1.1) se verifica además con el conteo por `semaforo_version`: cero
-documentos en `v1.0`.
+semáforo a **v1.2**) se verifica además con el conteo por `semaforo_version`:
+**cero documentos en `v1.0` y en `v1.1`**.
+
+> **Cambio del 6-dic-2026, decidido por Giovanny.** Este criterio decía «a
+> v1.1 … cero documentos en `v1.0`». La v1.2 entró a `main` el 6-dic (#312), y
+> con ella la versión vigente del criterio del semáforo pasó a ser v1.2: dejar
+> el texto viejo habría dado por verificado un 1c que deja ~111 documentos en
+> v1.1. Se cambia acá, en el documento, y no por la puerta de atrás de un
+> resumen.
+
+> ⏸ **El 1c no se corre antes del despliegue.** El semáforo lo calcula código
+> que vive en el bundle del radar: si 1c sella documentos en v1.2 mientras la
+> función desplegada sigue clasificando con v1.1, la corrida siguiente vuelve
+> a escribir v1.1 y queda media colección en cada versión. La compuerta está
+> en `docs/sesion-propietario.md`, acto 4.d.
 
 ### 4 · Badge de procesos sin revisar, con antigüedad
 
