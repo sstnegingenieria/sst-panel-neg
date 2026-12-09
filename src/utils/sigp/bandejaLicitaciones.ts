@@ -372,7 +372,6 @@ export const FASE_MANIFESTACION = 'Manifestación de interés (Menor Cuantía)'
 
 export type MotivoNoAlcanza =
   | 'plazo_vencido'
-  | 'manifestacion_cerrada'
   | 'ventana_insuficiente'
 
 export interface NoAlcanza {
@@ -440,17 +439,19 @@ export function manifestacionCerrada(l: Pick<Licitacion, 'radar'>): boolean {
 /**
  * ¿Por qué este proceso ya no se puede trabajar? `null` si sí se puede.
  *
- * Tres razones, y el orden importa porque la fila muestra UNA:
+ * DOS razones, y el orden importa porque la fila muestra UNA:
  *  1. el plazo pasó — el hecho más duro, no hay nada que agregar;
- *  2. pasó a fase de oferta — explica más que «no alcanza», porque no es un
- *     problema de tiempo sino de puerta. La frase afirma el hecho de la fase y
- *     pide confirmar en el portal: el dato NO sostiene que el plazo venció
- *     (ver `manifestacionCerrada`). El nombre del motivo sigue siendo
- *     `manifestacion_cerrada` porque es un identificador interno, no texto de
- *     pantalla;
- *  3. no da el tiempo — lo mide `evaluarVentana`, que existe desde el 1.4 y ya
+ *  2. no da el tiempo — lo mide `evaluarVentana`, que existe desde el 1.4 y ya
  *     cuenta días hábiles contra horas de armado por modalidad. No se inventa
  *     ningún umbral nuevo acá.
+ *
+ * ── POR QUÉ YA NO HAY UNA TERCERA (15, 8-dic-2026) ─────────────────────────
+ * Hubo un motivo `manifestacion_cerrada` que sacaba de la cola a todo proceso
+ * con la manifestación INFERIDA como cerrada. Lo quitó la decisión de Giovanny
+ * del 7-dic-2026: una inferencia no deja un proceso sin trabajar. Ahora ese
+ * caso sigue en la bandeja, marcado `MANIFESTACION_SIN_CONFIRMAR`, y lo que
+ * decide si se puede trabajar es el TIEMPO, no la conjetura sobre la puerta.
+ * El dato duro —cierre vencido— sigue mandando por la razón 1.
  */
 export function porQueNoAlcanza(
   l: Pick<Licitacion, 'cronograma' | 'modalidad' | 'radar'>,
@@ -459,13 +460,6 @@ export function porQueNoAlcanza(
   const v = evaluarVentana(cierreIsoDe(l), l.modalidad, hoy, horasUtilesDia)
 
   if (v.vencida) return { motivo: 'plazo_vencido', frase: 'El plazo ya pasó' }
-  if (manifestacionCerrada(l)) {
-    return {
-      motivo: 'manifestacion_cerrada',
-      frase: 'Ya pasó a fase de presentación de oferta — si la manifestación era requisito, '
-        + 'conviene abrirlo y confirmar en el portal',
-    }
-  }
   if (v.insuficiente) {
     const d = v.dias_habiles ?? 0
     return {
@@ -548,26 +542,6 @@ export function manifestacionAbiertaAlDetectar(l: Pick<Licitacion, 'radar'>): bo
 }
 
 /**
- * ¿LLEGÓ TARDE? La manifestación ya había pasado cuando el radar lo trajo.
- *
- * Sobrevive al triage, igual que `vencioEsperando`: es un hecho sobre la
- * detección, y sigue siendo verdadero después de que alguien lo descarte. Por
- * eso el contador de la sección se puede leer en cualquier momento.
- *
- * ⚠ HASTA DÓNDE LLEGA LA AFIRMACIÓN. Esto se apoya en `manifestacionCerrada`,
- * cuyo docblock explica que el ORIGEN dice la fase —hecho— y que «entonces la
- * puerta se cerró» es una inferencia del flujo normativo de la menor cuantía,
- * no un dato de la tabla. La sección se llama «llegaron tarde» porque es la
- * lectura honesta de ese hecho, pero NO es terminal y NO audita a nadie: la
- * fila sigue visible, sigue invitando a confirmar en el portal, y nadie queda
- * señalado. Si fuéramos a usar esto para juzgar a alguien, la inferencia no
- * alcanzaría; para contar lo que el radar trajo demasiado tarde, sí.
- */
-export function llegoTarde(l: Pick<Licitacion, 'radar'>): boolean {
-  return manifestacionCerrada(l)
-}
-
-/**
  * ¿Una persona ya decidió sobre este proceso?
  *
  * `detectada` es el único estado que escribe el radar, así que cualquier otro
@@ -582,10 +556,14 @@ function decidioUnaPersona(l: Pick<Licitacion, 'estado'>): boolean {
 export type SituacionManifestacion =
   /** No hay nada pendiente acá: no hubo fase, o ya se registró, o alguien decidió. */
   | 'no_aplica'
-  /** Abierta al detectarlo y sin fecha anotada. Amarillo + el panel la exige. */
+  /**
+   * Falta la fecha límite de manifestación. Amarillo + el panel la exige.
+   *
+   * Desde la decisión del 7-dic-2026 acá cae TAMBIÉN el caso inferido —la fase
+   * sugiere que la puerta cerró, pero ningún dato lo dice—, que antes tenía su
+   * propia sección «llegaron tarde». Es el grupo de «fecha no confirmada».
+   */
   | 'sin_confirmar'
-  /** Ya estaba cerrada cuando el radar lo encontró. Sección propia, sin auditoría. */
-  | 'llego_tarde'
   /** Estaba abierta, el plazo pasó, y no hay fecha registrada ni descarte. */
   | 'revision_gerencia'
 
@@ -599,13 +577,33 @@ export type SituacionManifestacion =
  *  2. **¿hubo fase de manifestación?** → si no, `no_aplica`: sale
  *     `MENOR_CUANTIA` y puede quedar verde. Una mínima cuantía nunca tuvo
  *     puerta.
- *  3. **¿ya estaba cerrada al detectarlo?** → `llego_tarde`. Antes de pedir
- *     la fecha, porque pedirle a alguien un dato de un proceso que nadie pudo
- *     alcanzar es trabajo inútil con forma de obligación.
- *  4. **¿está registrada la fecha?** → `no_aplica`: bandeja normal, y el
+ *  3. **¿está registrada la fecha?** → `no_aplica`: bandeja normal, y el
  *     punto 6 se encarga de avisar a 3 y 1 días hábiles.
- *  5. **¿ya pasó el cierre?** → `revision_gerencia`.
- *  6. si no, `sin_confirmar`.
+ *  4. **¿ya pasó el cierre?** → `revision_gerencia`.
+ *  5. si no, `sin_confirmar`.
+ *
+ * ── LA REGLA DE GIOVANNY (7-dic-2026), Y EL PASO QUE LE SOBRABA ────────────
+ * **«Solo llegan al panel los vigentes y los de fecha no confirmada; el muerto
+ * confirmado por cierre vencido no llega. El inferido no es muerto: se marca y
+ * se audita.»**
+ *
+ * Esto REVISA la asimetría del #312. Antes había un paso 3 que devolvía
+ * `llego_tarde` cuando la manifestación se INFERÍA cerrada, y esa fila iba a
+ * una sección propia rotulada «No había nada que hacer». La frase era falsa:
+ * cuando solo estamos infiriendo, la manifestación podría seguir abierta.
+ *
+ * Ese paso ya no existe. El caso inferido baja por la escalera como cualquier
+ * otro y termina en `sin_confirmar` —marcado, visible y trabajable—, o en
+ * `no_aplica` si alguien ya registró la fecha.
+ *
+ * LAS DOS MITADES, que no son simétricas a propósito:
+ *  · **dato duro** (cierre de ofertas ya vencido al nacer) → el documento NO
+ *    SE CREA. Vive en la exclusión «nació vencida» del #316, fuera de acá.
+ *  · **inferencia** (la fase sugiere que la puerta cerró, sin dato duro) → se
+ *    crea, se marca y se audita. Es este archivo.
+ *
+ * Lo único que sigue mandando a `revision_gerencia` es el paso 4, y ahí la
+ * prueba es un dato duro —el cierre pasó— no una conjetura.
  *
  * ── EL HUECO, DECLARADO ────────────────────────────────────────────
  * Sin fecha registrada NO se puede saber cuándo venció la manifestación: ese
@@ -626,7 +624,9 @@ export function clasificarManifestacion(
   const hubo = r.fase === FASE_MANIFESTACION
     || (r.fases_previas ?? []).some(f => f === FASE_MANIFESTACION)
   if (!hubo) return 'no_aplica'
-  if (llegoTarde(l)) return 'llego_tarde'
+  // 15 (8-dic-2026): acá estaba `if (llegoTarde(l)) return 'llego_tarde'`. Lo
+  // quitó la decisión de Giovanny: la inferencia no saca un proceso de la
+  // bandeja ni lo rotula «no había nada que hacer». Cae en `sin_confirmar`.
   if (l.cronograma.manifestacion != null) return 'no_aplica'
   const cierre = cierreIsoDe(l)
   if (cierre !== null && cierre < hoy) return 'revision_gerencia'
@@ -704,10 +704,15 @@ export const TEXTO_MANIFESTACION = {
     + 'fecha límite de manifestación de interés.',
   compuerta_registrar: 'Registrar la fecha del portal',
   compuerta_descartar: 'Descartar con motivo',
-  seccion_llego_tarde: 'Llegaron tarde',
-  subtitulo_llego_tarde:
-    'La manifestación de interés ya estaba cerrada cuando el radar los '
-    + 'encontró. No había nada que hacer.',
+  // 15 (8-dic-2026): `seccion_llego_tarde` y `subtitulo_llego_tarde` se
+  // borraron con el grupo. El subtítulo decía «No había nada que hacer», que
+  // es falso cuando solo se infiere que la puerta cerró. Lo que queda es el
+  // contador del #316, que sí se apoya en un dato duro: el cierre vencido.
+  seccion_no_creadas: 'No entraron a la cola',
+  subtitulo_no_creadas:
+    'El radar dejó de crear estos documentos porque el cierre de ofertas ya '
+    + 'estaba vencido cuando los encontró. Eso sí es un dato, no una '
+    + 'inferencia. Es un contador: no hay acción que tomar aquí.',
   seccion_revision: 'Revisión de gerencia',
   subtitulo_revision:
     'La manifestación venció sin registro ni descarte. Gerencia revisa y deja '
@@ -728,14 +733,6 @@ export interface RepartoRadar {
   vigentes: LicitacionConId[]
   /** Ya no alcanza. NO se esconden: se muestran al final, con el porqué. */
   noAlcanza: FilaSinSalida[]
-  /**
-   * v1.2 · LLEGARON TARDE: la manifestación ya estaba cerrada cuando el radar
-   * los encontró. Grupo propio y con contador porque la cifra importa —es la
-   * medida de cuánto llega el radar demasiado tarde— y porque mezclarlos con
-   * «ya no alcanza» pierde la distinción entre «no se pudo» y «no se hizo».
-   * SIN AUDITORÍA: nadie pudo actuar.
-   */
-  llegaronTarde: LicitacionConId[]
   /**
    * v1.2 · REVISIÓN DE GERENCIA: estaban abiertos al detectarlos y su plazo
    * pasó sin fecha registrada ni descarte con motivo. **No salen de la
@@ -775,7 +772,6 @@ export function repartirRadar(
   const sinFecha: LicitacionConId[] = []
   const vigentes: LicitacionConId[] = []
   const noAlcanza: FilaSinSalida[] = []
-  const llegaronTarde: LicitacionConId[] = []
   const revisionGerencia: LicitacionConId[] = []
   for (const l of ls) {
     if (sinFechaEnElOrigen(l)) { sinFecha.push(l); continue }
@@ -784,9 +780,9 @@ export function repartirRadar(
     // distinción que importa se perdía: uno es «no se pudo» y el otro es «se
     // pudo y no se hizo». Un vencido cualquiera sigue yendo a `noAlcanza`.
     if (enRevisionDeGerencia(l, hoy)) { revisionGerencia.push(l); continue }
-    if (clasificarManifestacion(l, hoy) === 'llego_tarde') {
-      llegaronTarde.push(l); continue
-    }
+    // 15 (8-dic-2026): acá se desviaba el grupo «llegaron tarde». Ya no
+    // existe: el caso inferido sigue de largo y cae en `vigentes` si el
+    // tiempo le da, exactamente como cualquier otro proceso.
     const porque = porQueNoAlcanza(l, hoy, horasUtilesDia)
     if (porque) noAlcanza.push({ l, porque })
     else vigentes.push(l)
@@ -805,15 +801,9 @@ export function repartirRadar(
       if (fx !== fy) return fx - fy
       return ordenarPorCierre(y.l, x.l)
     }),
-    // Los dos grupos nuevos: zona principal primero, y dentro de cada mitad
-    // la más reciente arriba — la que acaba de caer es la que todavía puede
-    // importarle a alguien, mismo criterio que `noAlcanza`.
-    llegaronTarde: llegaronTarde.sort((x, y) => {
-      const fx = fueraDeZonaPrincipal(x) ? 1 : 0
-      const fy = fueraDeZonaPrincipal(y) ? 1 : 0
-      if (fx !== fy) return fx - fy
-      return ordenarPorCierre(y, x)
-    }),
+    // Zona principal primero, y dentro de cada mitad la más reciente arriba —
+    // la que acaba de caer es la que todavía puede importarle a alguien,
+    // mismo criterio que `noAlcanza`.
     revisionGerencia: revisionGerencia.sort((x, y) => {
       const fx = fueraDeZonaPrincipal(x) ? 1 : 0
       const fy = fueraDeZonaPrincipal(y) ? 1 : 0

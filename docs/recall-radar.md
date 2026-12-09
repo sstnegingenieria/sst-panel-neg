@@ -85,18 +85,60 @@ manifestación **no está en datos abiertos** (medido: ausente en el 85,8 % de
   `porQueNoAlcanza` (para la frase de la fila). Las dos corren en el panel,
   leyendo documentos que ya existen.
 - **Nada sale de la vista.** `repartirRadar` es una partición exhaustiva en
-  cinco grupos —sin fecha, vigentes, no alcanza, llegaron tarde, revisión de
-  gerencia— y los cinco se pintan. Un proceso no puede caer en ninguno.
+  **cuatro** grupos —sin fecha, vigentes, no alcanza, revisión de gerencia— y
+  los cuatro se pintan. Un proceso no puede caer en ninguno. *(Eran cinco: el
+  quinto, «llegaron tarde», lo eliminó la instrucción 15; ver abajo.)*
 
-### El amarillo se levanta solo con la puerta abierta, y eso es deliberado
+### ⚠ REVISADO el 8-dic-2026 por la instrucción 15 — el amarillo ya cubre al inferido
 
-`MANIFESTACION_SIN_CONFIRMAR` lo estampa `entradaSemaforoSecop` cuando
-`fase === FASE_MANIFESTACION`, o sea cuando la puerta está **abierta ahora**.
-Un proceso que ya pasó a presentación de oferta no levanta ese amarillo: tiene
-su propio grupo, «llegaron tarde», porque pedir la fecha de un proceso que
-nadie pudo alcanzar es trabajo inútil con forma de obligación. Las dos salidas
-siguen abiertas en los dos casos: la compuerta de la fecha bloquea los tres
-estados de compromiso, nunca `en_evaluacion` ni `descartada`.
+Lo que decía esta subsección quedó **obsoleto**, y se deja dicho en vez de
+reescribirlo en silencio, porque el cambio es de criterio y no de redacción.
+
+**Decía:** que `MANIFESTACION_SIN_CONFIRMAR` se levanta solo cuando la puerta
+está abierta ahora (`fase === FASE_MANIFESTACION`), y que el proceso que ya
+pasó a presentación de oferta no lo levanta porque tiene su propio grupo,
+«llegaron tarde» — «pedir la fecha de un proceso que nadie pudo alcanzar es
+trabajo inútil con forma de obligación».
+
+**Giovanny decidió lo contrario el 7-dic-2026:**
+
+> Solo llegan al panel los vigentes y los de fecha no confirmada; el muerto
+> confirmado por cierre vencido no llega. **El inferido no es muerto: se marca
+> y se audita.**
+
+El argumento del «trabajo inútil» suponía como cierto justamente lo que no se
+puede probar. Si la puerta solo se infiere cerrada, **pudo no estarlo**, y
+entonces no era trabajo inútil: era una oportunidad apartada con una frase que
+afirmaba más de lo que el dato sostiene. El rótulo de la sección decía «No
+había nada que hacer», y eso es falso bajo inferencia.
+
+**Lo que cambió en el código (instrucción 15):**
+
+- El grupo «llegaron tarde» **ya no existe**. `clasificarManifestacion` perdió
+  el paso que devolvía `llego_tarde`, y la variante salió del tipo.
+- El motivo `manifestacion_cerrada` **salió de `porQueNoAlcanza`**. Era la
+  segunda mitad del problema: aunque la fila ya no se apartara a un grupo,
+  este motivo la mandaba a «ya no alcanza», que dice «no hay nada que hacer en
+  ellos». Lo que aparta una fila vuelve a ser solo el **tiempo**.
+- El caso inferido cae ahora en `sin_confirmar` — **marcado, visible y
+  trabajable, en la bandeja normal**.
+- El subtítulo «No había nada que hacer» se borró. La sección que queda en
+  pantalla es el contador del #316, que **sí** se apoya en un dato duro.
+
+**Lo que NO cambió, y es la mitad que sostiene la asimetría:** la exclusión
+«nació vencida» del #316 sigue intacta. El muerto confirmado por cierre de
+ofertas vencido al nacer **no se crea**. Dato duro suprime; inferencia marca.
+
+Las dos salidas siguen abiertas en todos los casos: la compuerta de la fecha
+bloquea los tres estados de compromiso, nunca `en_evaluacion` ni `descartada`.
+
+**Un caso que la instrucción 15 no resuelve, y queda como pregunta para
+Giovanny:** el inferido cuyo **cierre ya pasó** mientras estaba en la cola. Al
+caer el paso que lo desviaba, ese proceso baja la escalera y termina en
+`revision_gerencia` — la cola que dice «se pudo y no se hizo». Es defendible
+(entró vivo, nadie actuó, y ahí la omisión sí es nuestra) y es coherente con
+el caso (d) del #312, que la instrucción manda preservar. Pero **nadie lo
+decidió explícitamente**, así que se declara acá en vez de darlo por obvio.
 
 ### El límite de esta verificación, dicho
 
