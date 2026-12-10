@@ -318,6 +318,60 @@ describe('expansión del vocabulario — medición', () => {
    * una lista PARA MIRAR, con su frecuencia, no una propuesta: decir «señal» o
    * «ruido» acá sería mi lectura de los títulos disfrazada de medición.
    */
+  /**
+   * EL HALLAZGO CENTRAL, MEDIDO. La ingesta da veredicto `si` POR CÓDIGO SOLO
+   * (`secopMapeo.ts:785` — señales `codigo_en_familia` y, con nombre propio,
+   * `codigo_en_clase_sin_texto`: «los de ferretería pura, que entran por
+   * evidencia»). El texto decide SOLO donde no hay código utilizable.
+   *
+   * El acto 1b retira con `objeto => coincideVocabulario(objeto).coincide`
+   * (`functions-radar/actos/1b-ruido-lexico.ts:53`) — el LÉXICO A SECAS, sin
+   * mirar `origen_codigo` ni la señal con que el documento entró.
+   *
+   * O sea: la ingesta admite por «código O texto» y el 1b retira por «no
+   * texto». Todo documento que entró por código y cuyo texto libre no pega
+   * cae en esa grieta. Esto mide cuántos son.
+   */
+  it('ASIMETRÍA 1b: entran por código y el 1b los retiraría por texto', () => {
+    const r = ingerirSecop(C.filas, hash)
+    let porCodigo = 0, porTexto = 0
+    const grieta: string[] = []
+    const porSenal = new Map<string, number>()
+    for (const reg of r.registros) {
+      const cl = reg.meta.clasificacion
+      const se = String(cl.senal)
+      porSenal.set(se, (porSenal.get(se) ?? 0) + 1)
+      if (se === 'texto_coincide') { porTexto++; continue }
+      porCodigo++
+      // `coincide` del léxico vigente: es exactamente lo que el 1b pregunta.
+      if (cl.terminos.length === 0 || cl.bloqueado_por !== null) {
+        grieta.push(reg.doc.id_secop)
+      }
+    }
+    const e = etiquetar(grieta)
+    console.log('')
+    console.log('  Por qué entran los que entran hoy:')
+    for (const [se, n] of [...porSenal.entries()].sort((a, b) => b[1] - a[1])) {
+      console.log(`    ${se.padEnd(34)}${String(n).padStart(7)}`)
+    }
+    console.log('')
+    console.log(`  entran por CÓDIGO ...................... ${porCodigo}`)
+    console.log(`  entran por TEXTO (sin código útil) ..... ${porTexto}`)
+    console.log('')
+    console.log(`  ⚠ GRIETA DEL 1b: entraron por código y el léxico NO los reconoce`)
+    // ⚠ Es el ALCANCE DEL CRITERIO sobre la ventana, no lo que el 1b borraría
+    // hoy: el acto solo toca documentos que estén en la colección, en
+    // `detectada` y sin huella de persona (`actosRadar.ts:305-312`). Por eso
+    // el dry-run de hoy da 143. Esto es la TASA a la que la grieta produce
+    // retiros indebidos a medida que la colección se llena.
+    console.log(`     alcance del criterio (NO es el borrado de hoy) ${grieta.length}`)
+    console.log(`     de esos, clase EN el RUP de NEG ..... ${e.rup}`)
+    console.log(`     fuera del RUP ....................... ${e.fuera}`)
+    console.log(`     sin código .......................... ${e.sin}`)
+    console.log(`     bajo el piso de $20M ................ ${e.piso}`)
+    expect(porCodigo + porTexto).toBe(r.registros.length)
+  }, 900_000)
+
   it('DESCUBRIMIENTO: tokens frecuentes donde el léxico sí decide', () => {
     const sinCodigo: string[] = []
     for (const [id, cl] of C.clasePorId) {

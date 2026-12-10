@@ -13,6 +13,10 @@ aparte que después re-corre el dry-run del 1b.*
 >    entran por código fallan la pregunta del 1b, de los cuales 3.855 tienen
 >    clase en el RUP de NEG.** Expandir el léxico mueve ~20 procesos/año; la
 >    grieta del 1b alcanza a 3.855. **Ver §8 antes de decidir la lista.**
+> 0-bis. **Y no hay lista de términos que resuelva esto.** El universo completo
+>    donde el léxico puede actuar son **160 procesos al año** (§8-bis), y los
+>    tokens frecuentes ahí son `SERVICIOS`, `MUNICIPIO`, `MANTENIMIENTO`,
+>    `PRESTACION` — las palabras que un léxico justamente no puede tener.
 > 1. **El emparejamiento es EXACTO.** `SUBESTACION` no empareja
 >    `SUBESTACIONES`. No hay raíces ni subcadenas. La hipótesis venía en
 >    singular, así que cada término se mide en sus variantes por separado.
@@ -450,6 +454,68 @@ efecto sobre datos de producción:
 dry-run de los 143 es la punta de los 4.017; y el acto **no tiene rollback**
 (§ROLLBACK de `docs/sesion-propietario.md`: las escrituras son campo por campo,
 sin valores previos guardados y sin acto inverso).
+
+---
+
+## 8-bis · Lo que la hipótesis no vio — buscado donde el léxico sí decide
+
+La instrucción dice «no la des por buena: corrígela con dato», y calificar sus
+24 grupos solo responde por lo que alguien ya pensó. Así que busqué candidatos
+**derivados**, no adivinados.
+
+**Primero hubo que corregir dónde buscar.** El sitio obvio —procesos que no
+entran y cuya clase sí está en el RUP— son 9.676 y el número impone, pero es el
+hueco **equivocado**: traen código fuera de las familias del radar y su
+veredicto es `no` pase lo que pase (§4, rama 2). Ningún término los recupera.
+
+El léxico decide en un solo lugar, y ahí el universo entero es pequeño:
+
+| | procesos / año |
+|---|---|
+| sin código y **entran** (el léxico los reconoce) | **30** |
+| sin código y **no entran** ← *todo lo que un término nuevo podría recuperar* | **160** |
+
+**160 procesos es el techo de la expansión del léxico**, para toda la lista de
+términos posible, no solo para la hipótesis.
+
+### Y dentro de esos 160 no hay un buen término escondido
+
+Los tokens más frecuentes entre los 160, descartando los ya propuestos y los
+que ya están en v1.1:
+
+| token | procesos |
+|---|---|
+| `SERVICIOS` | 49 |
+| `MUNICIPIO` | 46 |
+| `MANTENIMIENTO` | 45 |
+| `PRESTACION` | 40 |
+| `SERVICIO` | 30 |
+| `PRESTACION SERVICIOS` [fuerte] | 29 |
+| `PREVENTIVO` · `CORRECTIVO` | 25 c/u |
+| `PREVENTIVO CORRECTIVO` [fuerte] | 24 |
+| `ADQUISICION` | 23 |
+| `MANTENIMIENTO PREVENTIVO` [fuerte] | 21 |
+| `CUNDINAMARCA` | 20 |
+| `SUMINISTRO` | 19 |
+
+**Son exactamente las palabras que un léxico no puede tener.** `SERVICIOS`,
+`PRESTACION`, `MUNICIPIO`, `ADQUISICION`, `CONTRATAR` aparecen en el objeto de
+casi cualquier proceso estatal: añadirlas convertiría el léxico en un «sí» a
+todo. Y `PRESTACION SERVICIOS` o `MANTENIMIENTO PREVENTIVO`, al ser bigramas,
+serían además términos **fuertes** que desactivarían los negativos (§1.2c)
+—`MANTENIMIENTO PREVENTIVO DE EQUIPOS DE CÓMPUTO` entraría y ningún negativo
+podría pararlo—.
+
+No hay etiqueta objetiva posible para esta tabla, y por eso es una lista **para
+mirar** y no una propuesta: sin código no hay clase que cruzar contra el RUP.
+Decir «señal» o «ruido» acá sería mi lectura de los títulos disfrazada de
+medición.
+
+> **El cierre del argumento.** No es que la hipótesis haya elegido mal los
+> términos. Es que **no existe una lista de términos que resuelva esto**: el
+> universo completo donde el léxico puede actuar son 160 procesos al año, y lo
+> que hay dentro son palabras demasiado genéricas para usarse. El problema vive
+> en otro lado (§8).
 
 ---
 
