@@ -18,7 +18,9 @@ import {
   patchDescartarLicitacion, patchRecalcularSemaforo,
 } from '../../types/sigp/licitacion'
 import { calcularSemaforo, SEMAFORO_VERSION } from './semaforo'
-import { separarFasesDeReferencia, entradaSemaforoSecop } from './secopMapeo'
+import {
+  separarFasesDeReferencia, entradaSemaforoSecop, clasificarProceso, sePersiste,
+} from './secopMapeo'
 import { completarSiFalta } from './radarCorrida'
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -166,6 +168,18 @@ export interface DocParaRetirar {
   override_manual?: unknown
   oferta_neg?: unknown
   manifestaciones?: unknown
+  /**
+   * El codigo UNSPSC con el que el documento nacio. Hace falta para que el
+   * retiro pregunte lo MISMO que la puerta de entrada (ver
+   * `sigueCalificandoHoy`): sin el, el criterio solo puede mirar el texto, y
+   * ese era el defecto de la instruccion 25.
+   *
+   * Opcional porque el planificador es generico y sus pruebas inyectan su
+   * propia decision. `undefined` y `null` significan lo mismo aca —no hay
+   * codigo utilizable— y los dos llevan la decision al texto, que es
+   * exactamente lo que hace la ingesta.
+   */
+  categoria_unspsc?: string | null
 }
 
 /**
@@ -291,9 +305,55 @@ export function huellaDePersona(d: DocConPosibleHuella): string[] {
  * Solo se retira lo que está `detectada`: lo que ya avanzó de estado es de la
  * máquina de estados, no de un acto de limpieza.
  */
+/**
+ * EL CRITERIO DE RETIRO ES EL CRITERIO DE ENTRADA (instruccion 25, opcion 1).
+ *
+ * Un documento sigue calificando si, pasado HOY por la puerta, la ingesta lo
+ * persistiria. No es una relectura solo-lexico: llama al clasificador REAL
+ * (`clasificarProceso`) y a su propia regla de persistencia (`sePersiste`).
+ * Reusar, no reimplementar — el defecto conocido «A.2b».
+ *
+ * ── POR QUE ESTO ERA UN DEFECTO, MEDIDO ─────────────────────────────────────
+ * La ingesta admite por «codigo O texto»: con codigo en las familias del RUP
+ * el veredicto es `si` y el texto es IRRELEVANTE (hay una senal con nombre
+ * propio para eso, `codigo_en_clase_sin_texto`). El retiro preguntaba «no
+ * texto» a secas, asi que tiraba todo lo que entro por codigo y cuyo texto
+ * libre no pega. Medido sobre la ventana de 12 meses (PR #329): 6.336 de los
+ * 6.366 procesos que entran, entran por CODIGO; 4.017 fallaban la pregunta del
+ * retiro, y 3.855 de esos tienen clase en el RUP de NEG.
+ *
+ * ── ⚠ EL CAMBIO NO ES SOLO EN UNA DIRECCION ─────────────────────────────────
+ * Conserva lo que el criterio viejo tiraba: codigo en familia + texto que no
+ * pega. Pero tambien RETIRA algo que el viejo conservaba: codigo FUERA de las
+ * familias con texto que SI pega (`descartado_con_texto_coincidente`). Hoy ese
+ * documento no entraria, asi que retirarlo es correcto segun el criterio — y
+ * es una ampliacion real, no un efecto colateral. El dry-run la reporta
+ * aparte, en vez de dejarla escondida en un total.
+ *
+ * ── LO QUE DELIBERADAMENTE NO MIRA: EL TERRITORIO ───────────────────────────
+ * `clasificarProceso` acepta un `contexto.departamento` y, si el departamento
+ * no es territorio de NEG, convierte el veredicto en `no` con senal
+ * `fuera_de_territorio`. NO se le pasa, a proposito: el 1b retira con motivo
+ * `RUIDO_LEXICO`, y retirar por razon territorial bajo ese motivo pondria una
+ * etiqueta FALSA sobre el dato. Un retiro por territorio es otra decision y
+ * necesita su propio motivo. Hoy `DEPARTAMENTOS_OBSERVADOS` esta vacia y no
+ * cambiaria nada; se deja dicho porque el dia que no lo este, nadie se va a
+ * acordar de mirar.
+ */
+export function sigueCalificandoHoy(
+  categoria: string | null,
+  objeto: string | null | undefined,
+  terminos: readonly string[],
+  negativos: readonly string[],
+): boolean {
+  return sePersiste(
+    clasificarProceso(categoria, objeto, terminos, undefined, negativos).veredicto,
+  )
+}
+
 export function planRetirarPorLexico<TS>(
   docs: readonly DocParaRetirar[],
-  decide: (objeto: string) => boolean,
+  decide: (objeto: string, categoria: string | null) => boolean,
   motivo: MotivoDescarte,
   actor: string,
   ahora: TS,
@@ -305,7 +365,7 @@ export function planRetirarPorLexico<TS>(
   for (const d of docs) {
     const objeto = String(d.objeto ?? '')
     if (objeto.trim() === '') { plan.siguen++; continue }
-    if (decide(objeto)) { plan.siguen++; continue }
+    if (decide(objeto, d.categoria_unspsc ?? null)) { plan.siguen++; continue }
     if (d.estado !== 'detectada') { plan.fuera_de_juego++; continue }
 
     const huella = huellaDePersona(d)

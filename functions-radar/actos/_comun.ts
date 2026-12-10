@@ -27,6 +27,36 @@ const LOTE = 400
 
 export const APLICAR = process.argv.includes('--apply')
 
+/**
+ * `--llave <ruta>`: correr el acto con una LLAVE DE CUENTA DE SERVICIO en vez
+ * de las credenciales por defecto del equipo.
+ *
+ * ── PARA QUÉ EXISTE (instrucción 26, 10-dic-2026) ───────────────────────────
+ * Los actos se autenticaban SOLO por Application Default Credentials, y en un
+ * equipo sin `gcloud auth application-default login` el acto muere con «Could
+ * not load the default credentials» — ni siquiera se puede mirar en seco lo
+ * que un criterio nuevo haría. La llave de LECTURA alcanza para eso y no
+ * puede escribir nada.
+ *
+ * ── POR QUÉ NO SE USA `GOOGLE_APPLICATION_CREDENTIALS` ──────────────────────
+ * Porque esa variable GANA en silencio sobre las credenciales por defecto: un
+ * acto correría con otra identidad sin avisar, y la variable sobrevive al
+ * comando. Una ruta pasada como argumento vale para ESTA corrida y para
+ * ninguna otra. La guarda de esa variable sigue intacta más abajo.
+ */
+function argRuta(nombre: string): string | null {
+  const i = process.argv.indexOf(`--${nombre}`)
+  if (i === -1) return null
+  const v = process.argv[i + 1]
+  // `--llave` SIN ruta no puede valer lo mismo que no pasar `--llave`: eso
+  // haria que un comando mal tecleado cayera en silencio a las credenciales
+  // por defecto, o sea a OTRA identidad que nadie pidio. Se devuelve cadena
+  // vacia, que `arranque` convierte en aborto con el uso.
+  if (v === undefined || v.startsWith('--')) return ''
+  return v
+}
+export const LLAVE = argRuta('llave')
+
 export function abortar(mensaje: string): never {
   console.error(`\n  ✗ ${mensaje}\n`)
   process.exit(1)
@@ -52,12 +82,41 @@ export function arranque(titulo: string): Arranque {
       + 'credenciales por defecto: el acto correría con otra identidad sin '
       + 'avisar. Limpiala antes de aplicar.')
   }
-  if (!admin.apps.length) admin.initializeApp({ projectId: PROYECTO })
+
+  // ── `--llave` NO SE COMBINA CON `--apply`, Y ESO ES EL PUNTO ──────────────
+  //
+  // La llave que se pasa acá es la de LECTURA. Permitir `--apply` con una
+  // llave convertiría este argumento en la puerta por la que un acto escribe
+  // con una identidad que nadie declaró —exactamente lo que la guarda de
+  // `GOOGLE_APPLICATION_CREDENTIALS` evita—, y el día que alguien pase la
+  // llave de ESCRITURA el acto lo aceptaría sin decir nada. Un acto que
+  // escribe corre con la cuenta nominal de quien lo corre y punto.
+  if (LLAVE !== null && LLAVE.trim() === '') {
+    abortar('--llave sin ruta. Uso: --llave <ruta del .json>')
+  }
+  if (LLAVE !== null && APLICAR) {
+    abortar('--llave es SOLO para leer: no se combina con --apply. Un acto '
+      + 'que escribe corre con la cuenta nominal de quien lo corre.')
+  }
+
+  if (!admin.apps.length) {
+    if (LLAVE !== null) {
+      admin.initializeApp({
+        projectId: PROYECTO,
+        credential: admin.credential.cert(LLAVE),
+      })
+    } else {
+      admin.initializeApp({ projectId: PROYECTO })
+    }
+  }
 
   console.log('')
   console.log(`  ${titulo}`)
   console.log('  ' + '─'.repeat(68))
   console.log(`  proyecto    ${PROYECTO}`)
+  // De la llave se dice la RUTA y nada más: su contenido no se imprime ni se
+  // registra en ninguna parte.
+  if (LLAVE !== null) console.log(`  credencial  llave de archivo: ${LLAVE}`)
   console.log(`  modo        ${APLICAR ? '*** APPLY (escribe) ***' : 'dry-run (no escribe nada)'}`)
   if (APLICAR) console.log(`  autor       ${autor}`)
   console.log('')
