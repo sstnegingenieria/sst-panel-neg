@@ -31,6 +31,9 @@ import {
 } from '../../src/utils/sigp/actosRadar'
 import {
   TERMINOS_NEG, NEGATIVOS_NEG, VOCABULARIO_NEG_VERSION,
+  // El criterio VIEJO. Se importa SOLO para contrastar en el dry-run cuántos
+  // documentos cambian de lado; no decide nada.
+  coincideVocabulario,
 } from '../../src/types/sigp/vocabularioNeg'
 import { clasificarProceso } from '../../src/utils/sigp/secopMapeo'
 import {
@@ -50,7 +53,11 @@ export async function main(): Promise<void> {
   const delRadar = (await traerTodos(db)).filter(esDelRadarDoc)
   console.log(`  documentos del radar            ${delRadar.length}`)
 
-  const plan = planRetirarPorLexico(
+  // ── LOS DOCUMENTOS, MAPEADOS UNA VEZ ─────────────────────────────────────
+  // Se arman aparte porque el dry-run planea DOS VECES sobre los mismos
+  // documentos: con el criterio nuevo y con el viejo. Mapear dos veces
+  // invitaría a que las dos pasadas difieran en algo que no es el criterio.
+  const docs = (
     delRadar.map(d => ({
       id: d.id,
       objeto: textoCrudo(d.objeto),
@@ -64,13 +71,35 @@ export async function main(): Promise<void> {
       override_manual: d.override_manual,
       oferta_neg: d.oferta_neg,
       manifestaciones: d.manifestaciones,
-    })),
+    }))
+  )
+
+  const plan = planRetirarPorLexico(
+    docs,
     (objeto, categoria) =>
       sigueCalificandoHoy(categoria, objeto, TERMINOS_NEG, NEGATIVOS_NEG),
     'RUIDO_LEXICO',
     autor,
     ahora,
   )
+
+  // ── EL CRITERIO VIEJO, SOBRE LOS MISMOS DOCUMENTOS ───────────────────────
+  //
+  // No se reimplementan las guardas (estado, huella de persona, objeto vacío):
+  // se le pide al MISMO planificador con la decisión vieja, y se comparan los
+  // conjuntos de ids. Cualquier otra forma de contar sería una segunda
+  // implementación de las guardas, y contaría distinto que el acto real.
+  const planViejo = planRetirarPorLexico(
+    docs,
+    objeto => coincideVocabulario(objeto).coincide,
+    'RUIDO_LEXICO',
+    autor,
+    ahora,
+  )
+  const idsNuevo = new Set(plan.patches.map(p => p.id))
+  const idsViejo = new Set(planViejo.patches.map(p => p.id))
+  const conserva = planViejo.patches.filter(p => !idsNuevo.has(p.id))
+  const retiraDeMas = plan.patches.filter(p => !idsViejo.has(p.id))
 
   console.log('')
   console.log('  PLAN')
@@ -100,17 +129,58 @@ export async function main(): Promise<void> {
     if (c.origen_codigo !== null) conCodigoEnFamilia++
     if (c.descartado_con_texto_coincidente) ampliacion++
   }
+  // ── LOS DOS NÚMEROS DE LA INSTRUCCIÓN 26, SIN FUNDIRLOS ──────────────────
+  const senalDe = (id: string) => {
+    const d = delRadar.find(x => x.id === id)
+    return clasificarProceso(
+      textoCrudo(d?.categoria_unspsc) || null, textoCrudo(d?.objeto),
+      TERMINOS_NEG, undefined, NEGATIVOS_NEG,
+    )
+  }
+  const cuentaPorSenal = (ids: readonly { id: string }[]) => {
+    const m = new Map<string, number>()
+    for (const p of ids) {
+      const s = senalDe(p.id).senal
+      m.set(s, (m.get(s) ?? 0) + 1)
+    }
+    return [...m.entries()].sort((a, b) => b[1] - a[1])
+  }
+
+  console.log('  ══ LOS DOS NÚMEROS (instrucción 26) ══════════════════════════')
+  console.log('')
+  console.log(`  (a) el criterio nuevo CONSERVA y el viejo retiraba:  ${conserva.length}`)
+  console.log('      Es la corrección que se buscaba: trabajo de NEG que entró')
+  console.log('      por código y cuyo texto libre no está en el léxico.')
+  for (const [s, n] of cuentaPorSenal(conserva)) {
+    console.log(`        ${String(s).padEnd(34)}${String(n).padStart(6)}`)
+  }
+  console.log('')
+  console.log(`  (b) el criterio nuevo RETIRA y el viejo conservaba:  ${retiraDeMas.length}`)
+  console.log('      Es la AMPLIACIÓN: código fuera de las familias del radar')
+  console.log('      con texto que sí pegaba. Hoy no entrarían por la puerta.')
+  for (const [s, n] of cuentaPorSenal(retiraDeMas)) {
+    console.log(`        ${String(s).padEnd(34)}${String(n).padStart(6)}`)
+  }
+  console.log('')
+  console.log(`      el criterio viejo retiraba ${planViejo.patches.length}; el nuevo retira ${plan.patches.length}`)
+  console.log('')
+
   if (plan.patches.length > 0) {
     console.log('  POR QUÉ se retira cada uno:')
     for (const [s, n] of [...porSenal.entries()].sort((a, b) => b[1] - a[1])) {
       console.log(`      ${String(s).padEnd(32)}${String(n).padStart(6)}`)
     }
     console.log('')
-    console.log('  LAS DOS CIFRAS QUE HAY QUE REVISAR:')
-    console.log(`    · entraron por CÓDIGO reconocido y aun así se retiran: ${conCodigoEnFamilia}`)
+    console.log(`  CONTROL — entraron por CÓDIGO reconocido y aun así se retiran: ${conCodigoEnFamilia}`)
     console.log('      (objetivo de la instrucción 25: debe ser 0)')
-    console.log(`    · AMPLIACIÓN — código fuera de familia con texto que SÍ pega: ${ampliacion}`)
-    console.log('      (el criterio viejo los conservaba; hoy no entrarían, así que se van)')
+    console.log(`  CONTROL — marcados descartado_con_texto_coincidente: ${ampliacion}`)
+    console.log('      (debe coincidir con (b); si no, una de las dos cuentas miente)')
+    console.log('')
+  }
+
+  if (conserva.length > 0) {
+    console.log('  LO QUE EL CRITERIO NUEVO RESCATA (objeto recortado a 120):')
+    for (const p of conserva) console.log(`      ${p.porque}`)
     console.log('')
   }
 
