@@ -7,9 +7,13 @@
  * ve en producción hasta que ya pasó.
  */
 import { describe, it, expect } from 'vitest'
+import {
+  TERMINOS_NEG, NEGATIVOS_NEG, coincideVocabulario,
+} from '../../../types/sigp/vocabularioNeg'
 import type { Timestamp } from '../../../types/sigp/licitacion'
 import {
   planCompletarRadar, planRetirarPorLexico, planFusionarDuplicados,
+  sigueCalificandoHoy,
   planRecalcularSemaforo, huellaDePersona, VERSION_A_ESCRIBIR,
 } from '../actosRadar'
 
@@ -193,6 +197,106 @@ describe('ACTO 1b — retirar lo que el lexico ya no reconoce', () => {
       sirve, 'RUIDO_LEXICO', ACTOR, AHORA)
     expect(plan.patches).toEqual([])
     expect(plan.siguen).toBe(1)
+  })
+})
+
+// ════════════════════════════════════════════════════════════════════════════
+
+/**
+ * EL CRITERIO DE RETIRO ES EL DE ENTRADA (instruccion 25, opcion 1).
+ *
+ * Hasta el 10-dic-2026 el 1b preguntaba `coincideVocabulario(objeto).coincide`
+ * — el lexico a secas. Pero la ingesta admite por «codigo O texto», asi que el
+ * retiro tiraba lo que entro por CODIGO y cuyo texto libre no pega. Lo que
+ * sigue fija el criterio nuevo en las DOS direcciones en que cambio.
+ */
+describe('ACTO 1b — el criterio de retiro refleja el de entrada (instruccion 25)', () => {
+  // `V1.7210` es una de las tres familias del RUP de NEG; la clase 72101500 es
+  // de esa familia. `V1.80111600` (servicios de personal) no es ni familia ni
+  // clase con adjudicacion probada: esta fuera.
+  const EN_FAMILIA = 'V1.72101500'
+  const FUERA = 'V1.80111600'
+  const SIN_LEXICO = 'CAPACITACION EN INTELIGENCIA ARTIFICIAL PARA FUNCIONARIOS'
+  const CON_LEXICO = 'MANTENIMIENTO DE CUBIERTAS DEL EDIFICIO PRINCIPAL'
+
+  const hoy = (categoria: string | null, objeto: string) =>
+    sigueCalificandoHoy(categoria, objeto, TERMINOS_NEG, NEGATIVOS_NEG)
+
+  it('EL ARREGLO: codigo en familia y texto que NO pega sigue calificando', () => {
+    // Este es el caso de los 143 del dry-run: subestacion, media tension,
+    // torres, pavimentacion. Traen su codigo en orden y el criterio viejo los
+    // retiraba porque su texto libre no esta en el lexico.
+    expect(hoy(EN_FAMILIA, SIN_LEXICO)).toBe(true)
+  })
+
+  it('y el plan NO lo retira: la categoria llega hasta la decision', () => {
+    // No basta con que la funcion acierte: el documento tiene que hacerle
+    // llegar su codigo al criterio. Sin el campo nuevo esto retiraba.
+    const plan = planRetirarPorLexico(
+      [{
+        id: 'd1', objeto: SIN_LEXICO, estado: 'detectada',
+        categoria_unspsc: EN_FAMILIA,
+      }],
+      (o, c) => hoy(c, o), 'RUIDO_LEXICO', ACTOR, AHORA)
+    expect(plan.patches).toEqual([])
+    expect(plan.siguen).toBe(1)
+  })
+
+  it('lo que NO cambia: sin codigo y sin lexico se sigue retirando', () => {
+    expect(hoy(null, SIN_LEXICO)).toBe(false)
+    const plan = planRetirarPorLexico(
+      [{ id: 'd1', objeto: SIN_LEXICO, estado: 'detectada', categoria_unspsc: null }],
+      (o, c) => hoy(c, o), 'RUIDO_LEXICO', ACTOR, AHORA)
+    expect(plan.patches).toHaveLength(1)
+  })
+
+  it('sin codigo pero con lexico sigue calificando: el texto es la unica senal', () => {
+    expect(hoy(null, CON_LEXICO)).toBe(true)
+  })
+
+  it('⚠ LA AMPLIACION, dicha de frente: codigo fuera de familia con texto que SI pega se retira', () => {
+    // El criterio viejo lo CONSERVABA (su texto pegaba). Hoy no entraria —el
+    // codigo manda y esta fuera—, asi que el criterio nuevo lo retira. Es una
+    // ampliacion real del conjunto, no un efecto colateral, y por eso el
+    // dry-run la reporta en su propia linea.
+    expect(hoy(FUERA, CON_LEXICO)).toBe(false)
+    const plan = planRetirarPorLexico(
+      [{ id: 'd1', objeto: CON_LEXICO, estado: 'detectada', categoria_unspsc: FUERA }],
+      (o, c) => hoy(c, o), 'RUIDO_LEXICO', ACTOR, AHORA)
+    expect(plan.patches).toHaveLength(1)
+  })
+
+  it('`undefined` y `null` en la categoria significan lo mismo: no hay codigo', () => {
+    const conUndefined = planRetirarPorLexico(
+      [{ id: 'd1', objeto: SIN_LEXICO, estado: 'detectada' }],
+      (o, c) => hoy(c, o), 'RUIDO_LEXICO', ACTOR, AHORA)
+    const conNull = planRetirarPorLexico(
+      [{ id: 'd1', objeto: SIN_LEXICO, estado: 'detectada', categoria_unspsc: null }],
+      (o, c) => hoy(c, o), 'RUIDO_LEXICO', ACTOR, AHORA)
+    expect(conUndefined.patches).toHaveLength(1)
+    expect(conNull.patches).toHaveLength(1)
+  })
+
+  it('EL CONTROL NEGATIVO: el criterio viejo habria retirado el caso del arreglo', () => {
+    // Si esto deja de fallar con el criterio viejo, la prueba de arriba no
+    // estaria midiendo nada.
+    const criterioViejo = (o: string) => coincideVocabulario(o).coincide
+    expect(criterioViejo(SIN_LEXICO)).toBe(false)
+    const plan = planRetirarPorLexico(
+      [{
+        id: 'd1', objeto: SIN_LEXICO, estado: 'detectada',
+        categoria_unspsc: EN_FAMILIA,
+      }],
+      criterioViejo, 'RUIDO_LEXICO', ACTOR, AHORA)
+    expect(plan.patches).toHaveLength(1)
+  })
+
+  it('el territorio NO entra en esta decision, a proposito', () => {
+    // `clasificarProceso` sabe filtrar por departamento, pero el 1b no se lo
+    // pasa: retirar por razon territorial con motivo RUIDO_LEXICO pondria una
+    // etiqueta falsa sobre el dato. `sigueCalificandoHoy` no acepta
+    // departamento, y esta prueba es la que lo mantiene asi.
+    expect(sigueCalificandoHoy.length).toBe(4)
   })
 })
 
