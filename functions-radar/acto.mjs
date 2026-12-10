@@ -26,7 +26,6 @@
  */
 import { build } from 'esbuild'
 import { readFileSync, readdirSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createRequire } from 'node:module'
@@ -52,7 +51,22 @@ if (!disponibles().includes(nombre)) {
 
 // El bundle va a un temporal: no deja artefactos que alguien pueda correr
 // mañana creyendo que son el código de hoy.
-const dir = mkdtempSync(join(tmpdir(), 'acto-'))
+//
+// ── POR QUÉ EL TEMPORAL VA ACÁ Y NO EN EL DEL SISTEMA ───────────────────────
+// `firebase-admin` queda `external`, así que el bundle lo pide con un `require`
+// en tiempo de ejecución — y ese `require` resuelve desde la CARPETA DEL
+// ARCHIVO, no desde `absWorkingDir` ni desde el cwd. Con el bundle en
+// `%TEMP%\acto-XXXX` Node busca `node_modules` subiendo por el temporal del
+// sistema, no lo encuentra en ninguna parte, y el acto muere con
+// «Cannot find module 'firebase-admin'» antes de tocar nada. El comentario de
+// `external` decía que se resolvía «desde el node_modules de esta carpeta»:
+// era la intención, no lo que pasaba.
+//
+// Dejándolo bajo `functions-radar/` la resolución sube un nivel y encuentra
+// `functions-radar/node_modules`, que es exactamente el que usa la función
+// desplegada. Sigue siendo temporal y sigue borrándose en el `finally`, así
+// que la razón original —no dejar artefactos corribles— no se pierde.
+const dir = mkdtempSync(join(AQUI, '.acto-'))
 const salida = join(dir, 'acto.cjs')
 try {
   await build({

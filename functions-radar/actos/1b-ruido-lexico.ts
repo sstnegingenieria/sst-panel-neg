@@ -42,7 +42,7 @@ import {
 const ACTO = '1b-ruido-lexico'
 
 export async function main(): Promise<void> {
-  const { db, autor, ahora } = arranque('ACTO 1b · RETIRAR LO QUE EL LÉXICO YA NO RECONOCE')
+  const { db, autor, ahora } = arranque('ACTO 1b · RETIRAR LO QUE HOY NO ENTRARÍA POR LA PUERTA')
   console.log(`  léxico      ${VOCABULARIO_NEG_VERSION} (el del repo, no una copia)`)
   console.log('  criterio    el de la PUERTA DE ENTRADA: código O texto (instrucción 25)')
   console.log('')
