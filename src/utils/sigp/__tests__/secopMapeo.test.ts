@@ -20,6 +20,11 @@ import {
   limpiarReferencia, FASES_SECOP,
 } from '../secopMapeo'
 import { SEMAFORO_VERSION } from '../semaforo'
+import {
+  faltaFechaManifestacion, clasificarManifestacion,
+  FASE_MANIFESTACION, FASE_PRESENTACION_OFERTA,
+} from '../bandejaLicitaciones'
+import type { LicitacionDetectada } from '../secopMapeo'
 
 const hash = (s: string) => createHash('sha1').update(s, 'utf8').digest('hex').slice(0, 8)
 
@@ -573,24 +578,141 @@ describe('semáforo en la ingesta — consecuencia honesta', () => {
     }
   })
 
-  it('v1.1: EL AMARILLO AHORA SÍ NACE DE LA INGESTA, y solo por la modalidad', () => {
+  it('v1.1: EL AMARILLO AHORA SÍ NACE DE LA INGESTA, por modalidad o por manifestación', () => {
     // Antes ninguno nacía amarillo: el amarillo lo ponía la lectura del pliego
     // —sorteo, MiPyme, «requiere lectura»— y esas tres el dataset no las trae.
-    // Con v1.1 la menor cuantía nace amarilla por SER menor cuantía, y esa es
-    // la única razón que la ingesta puede producir sola.
+    // Con v1.1 la menor cuantía nace amarilla por SER menor cuantía.
+    //
+    // 22 (10-dic-2026): esta prueba decía `toEqual(['MENOR_CUANTIA'])`, y así
+    // fijaba sin querer el defecto que la 22 vino a arreglar — la bandera
+    // guardada solo miraba la fase CORRIENTE. En los fixtures hay procesos
+    // reales de menor cuantía ya en «Presentación de oferta» cuya referencia
+    // trae el sufijo «(Manifestación de interés (Menor Cuantía))»: la puerta
+    // existió y ya pasó. Esos levantan además `MANIFESTACION_SIN_CONFIRMAR`,
+    // que es exactamente lo que el chip muestra en pantalla.
+    //
+    // La modalidad sigue siendo la única razón que la ingesta produce POR SÍ
+    // SOLA; la segunda la produce un dato del origen.
     const todas = Object.values(casos).flatMap(c => c.filas)
     const rep = ingerirSecop(todas, hash)
     const amarillos = rep.registros.filter(r => r.doc.semaforo === 'amarillo')
     expect(amarillos.length).toBeGreaterThan(0)
     for (const r of amarillos) {
       expect(r.doc.modalidad).toBe('menor_cuantia')
-      expect(r.doc.semaforo_motivos).toEqual(['MENOR_CUANTIA'])
+      expect(r.doc.semaforo_motivos).toContain('MENOR_CUANTIA')
+      expect([...r.doc.semaforo_motivos].sort()).toEqual(
+        [...new Set(r.doc.semaforo_motivos)].sort(),
+      )
+      for (const m of r.doc.semaforo_motivos) {
+        expect(['MENOR_CUANTIA', 'MANIFESTACION_SIN_CONFIRMAR']).toContain(m)
+      }
     }
     // Y NINGUNO nace con las tres señales que el dataset no tiene.
     for (const r of rep.registros) {
       expect(r.doc.semaforo_motivos).not.toContain('SORTEO')
       expect(r.doc.semaforo_motivos).not.toContain('REQUIERE_LECTURA')
     }
+  })
+})
+
+// ── 22 · LA PANTALLA Y EL DOCUMENTO DICEN LO MISMO ──────────────────────────
+
+/**
+ * Hasta el 10-dic-2026 `clasificarManifestacion` mandaba el caso inferido a
+ * `sin_confirmar` y el chip amarillo SALÍA EN PANTALLA, pero la bandera que se
+ * guarda en el documento solo se prendía con la fase CORRIENTE. El panel lo
+ * marcaba y el documento no.
+ */
+describe('22 — la bandera guardada coincide con el chip de pantalla', () => {
+  const HOY = '2026-12-10'
+
+  // El documento que SALE del radar lleva las fechas en ISO; las funciones de
+  // pantalla las esperan como `Timestamp`. El adaptador las envuelve con el
+  // mismo idioma que ya usa este archivo más abajo, para que el chip se
+  // evalúe con la fecha REAL del fixture y no con un `null` accidental.
+  const tsIso = (iso: string | null) =>
+    (iso === null ? null : { toDate: () => new Date(iso) }) as never
+  const comoLicitacion = (d: LicitacionDetectada) => ({
+    estado: d.estado,
+    radar: d.radar,
+    cronograma: {
+      publicacion: tsIso(d.cronograma.publicacion),
+      manifestacion: tsIso(d.cronograma.manifestacion),
+      sorteo: tsIso(d.cronograma.sorteo),
+      cierre: tsIso(d.cronograma.cierre),
+      adjudicacion: tsIso(d.cronograma.adjudicacion),
+    },
+  })
+
+  it('LA EQUIVALENCIA, sobre todos los fixtures: bandera guardada ⟺ falta la fecha', () => {
+    // `faltaFechaManifestacion` es la función que la PANTALLA usa para la
+    // compuerta, y la bandera guardada ahora pregunta lo mismo. Esta es la
+    // prueba de que no pueden divergir sobre datos reales.
+    const todas = Object.values(casos).flatMap(c => c.filas)
+    const rep = ingerirSecop(todas, hash)
+    let conBandera = 0
+    for (const r of rep.registros) {
+      const guardada = r.doc.semaforo_motivos.includes('MANIFESTACION_SIN_CONFIRMAR')
+      expect(guardada, r.doc.numero_proceso)
+        .toBe(faltaFechaManifestacion(comoLicitacion(r.doc)))
+      if (guardada) conBandera++
+    }
+    // Que no sea una equivalencia vacía: hay casos reales que la levantan.
+    expect(conBandera).toBeGreaterThan(0)
+  })
+
+  it('EL CASO INFERIDO: ya pasó a oferta, la puerta existió, y el documento lo dice', () => {
+    // Procesos REALES de los fixtures (menor cuantía, fase «Presentación de
+    // oferta», manifestación en las fases previas). Antes el chip los marcaba
+    // amarillos y el documento guardaba `false`.
+    const todas = Object.values(casos).flatMap(c => c.filas)
+    const rep = ingerirSecop(todas, hash)
+    const inferidos = rep.registros.filter(r =>
+      r.doc.radar?.fase === FASE_PRESENTACION_OFERTA
+      && (r.doc.radar?.fases_previas ?? []).includes(FASE_MANIFESTACION))
+    expect(inferidos.length).toBeGreaterThan(0)
+    for (const r of inferidos) {
+      expect(r.doc.cronograma.manifestacion).toBeNull()
+      expect(r.doc.semaforo_motivos, r.doc.numero_proceso)
+        .toContain('MANIFESTACION_SIN_CONFIRMAR')
+      // Y el chip NO lo da por no-aplicable: lo marca, con una de las dos
+      // etiquetas que significan «hay que mirar esto».
+      expect(['sin_confirmar', 'revision_gerencia'])
+        .toContain(clasificarManifestacion(comoLicitacion(r.doc), HOY))
+    }
+  })
+
+  it('EL CONTROL NEGATIVO: sin manifestación en ninguna parte, la bandera no se prende', () => {
+    for (const fase of [null, FASE_PRESENTACION_OFERTA, 'Pré-Calificación']) {
+      for (const previas of [undefined, null, [], ['Presentación de observaciones']]) {
+        const e = entradaSemaforoSecop({
+          modalidad: 'menor_cuantia', entidad: { departamento: 'Cundinamarca' },
+          fase, fases_previas: previas,
+        })
+        expect(e.manifestacion_sin_confirmar, `${fase} / ${JSON.stringify(previas)}`)
+          .toBe(false)
+      }
+    }
+  })
+
+  it('y SÍ se prende por la fase previa sola, que era el defecto', () => {
+    const e = entradaSemaforoSecop({
+      modalidad: 'menor_cuantia', entidad: { departamento: 'Cundinamarca' },
+      fase: FASE_PRESENTACION_OFERTA, fases_previas: [FASE_MANIFESTACION],
+    })
+    expect(e.manifestacion_sin_confirmar).toBe(true)
+  })
+
+  it('EL ACTO 1c NO CAMBIA: sin `fases_previas` el adaptador da lo de antes', () => {
+    // `actosRadar.ts` llama este adaptador con `fase: null` y sin fases
+    // previas, por la decisión del 8-dic-2026: su recálculo tiene que ser
+    // atribuible solo al criterio. El campo nuevo es opcional justo para que
+    // ese acto no cambie ni un byte.
+    const sinNada = entradaSemaforoSecop({
+      modalidad: 'menor_cuantia', entidad: { departamento: 'Cundinamarca' },
+      fase: null,
+    })
+    expect(sinNada.manifestacion_sin_confirmar).toBe(false)
   })
 })
 

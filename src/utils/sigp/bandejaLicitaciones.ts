@@ -370,6 +370,36 @@ export const FASE_PRESENTACION_OFERTA = 'Presentación de oferta'
 /** La fase de la puerta misma. Si está en `fases_previas`, la puerta existió. */
 export const FASE_MANIFESTACION = 'Manifestación de interés (Menor Cuantía)'
 
+/**
+ * ¿HUBO puerta de manifestación en este proceso? Corriente o ya pasada.
+ *
+ * ── POR QUÉ ESTO ES UNA FUNCIÓN Y NO TRES COPIAS (22, 10-dic-2026) ─────────
+ * La condición estaba escrita a mano en tres lugares —la compuerta de la fecha
+ * (`faltaFechaManifestacion`), el chip (`clasificarManifestacion`) y el modal
+ * de admisión— y en un CUARTO, el adaptador del semáforo que decide la bandera
+ * que se GUARDA en el documento, estaba escrita a medias: solo
+ * `fase === FASE_MANIFESTACION`, sin mirar `fases_previas`.
+ *
+ * Consecuencia medida: un proceso que ya había pasado a presentación de oferta
+ * mostraba el chip amarillo en pantalla y guardaba la bandera en `false`. **El
+ * panel lo marcaba y el documento no.** Con una sola implementación compartida
+ * eso no puede volver a divergir — no por disciplina, por construcción.
+ *
+ * El contrato declarado del motivo `MANIFESTACION_SIN_CONFIRMAR` en
+ * `semaforo.ts` siempre dijo «**hubo** fase de manifestación de interés y
+ * nadie anotó su fecha límite». Esta función es ese «hubo».
+ *
+ * Toma primitivos y no un `Licitacion` a propósito: el adaptador del radar la
+ * llama con los campos crudos del dataset, antes de que exista el documento.
+ */
+export function huboFaseManifestacion(
+  fase: string | null | undefined,
+  fases_previas: readonly string[] | null | undefined,
+): boolean {
+  return fase === FASE_MANIFESTACION
+    || (fases_previas ?? []).some(f => f === FASE_MANIFESTACION)
+}
+
 export type MotivoNoAlcanza =
   | 'plazo_vencido'
   | 'ventana_insuficiente'
@@ -509,9 +539,8 @@ export function faltaFechaManifestacion(
 ): boolean {
   const r = l.radar
   if (!r) return false
-  const hubo = r.fase === FASE_MANIFESTACION
-    || (r.fases_previas ?? []).some(f => f === FASE_MANIFESTACION)
-  return hubo && l.cronograma.manifestacion == null
+  return huboFaseManifestacion(r.fase, r.fases_previas)
+    && l.cronograma.manifestacion == null
 }
 
 // ── v1.2 · LA MANIFESTACIÓN DE INTERÉS: CUATRO SITUACIONES ────────────────
@@ -621,9 +650,7 @@ export function clasificarManifestacion(
   if (decidioUnaPersona(l)) return 'no_aplica'
   const r = l.radar
   if (!r) return 'no_aplica'
-  const hubo = r.fase === FASE_MANIFESTACION
-    || (r.fases_previas ?? []).some(f => f === FASE_MANIFESTACION)
-  if (!hubo) return 'no_aplica'
+  if (!huboFaseManifestacion(r.fase, r.fases_previas)) return 'no_aplica'
   // 15 (8-dic-2026): acá estaba `if (llegoTarde(l)) return 'llego_tarde'`. Lo
   // quitó la decisión de Giovanny: la inferencia no saca un proceso de la
   // bandeja ni lo rotula «no había nada que hacer». Cae en `sin_confirmar`.
