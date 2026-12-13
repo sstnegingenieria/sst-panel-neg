@@ -139,7 +139,7 @@ import type { EntradaSemaforo } from './semaforo'
 // por qué las dos condiciones son necesarias. Se IMPORTA en vez de repetir el
 // literal: una copia suelta de este string es la misma trampa de deriva que
 // `DEPARTAMENTOS_INGESTA` tenía (dos listas que nada obligaba a coincidir).
-import { FASE_MANIFESTACION } from './bandejaLicitaciones'
+import { huboFaseManifestacion } from './bandejaLicitaciones'
 import {
   coincideVocabulario, TERMINOS_NEG, NEGATIVOS_NEG, VOCABULARIO_NEG_VERSION,
 } from '../../types/sigp/vocabularioNeg'
@@ -1248,11 +1248,20 @@ export function entradaSemaforoSecop(d: {
   modalidad: ModalidadLicitacion
   entidad: { departamento: string }
   /**
-   * v1.2: la fase CORRIENTE del proceso tal como la trae el dataset. El
-   * motor del semáforo necesita saber si la manifestación de interés está
-   * abierta, y esto es lo único del origen que lo dice.
+   * v1.2: la fase CORRIENTE del proceso tal como la trae el dataset.
    */
   fase: string | null
+  /**
+   * 22 (10-dic-2026): las fases que el proceso YA pasó, como las separa
+   * `separarFasesDeReferencia` del número de proceso.
+   *
+   * OPCIONAL a propósito: el acto 1c llama este adaptador sin ella (y con
+   * `fase: null`) para que su recálculo sea atribuible solo al criterio y no
+   * a datos nuevos — ver la decisión del 8-dic-2026 en `actosRadar.ts`. Sin
+   * ella el resultado es el de antes de este arreglo, así que ese acto no
+   * cambia ni un byte de comportamiento.
+   */
+  fases_previas?: readonly string[] | null
 }): EntradaSemaforo {
   return {
     modalidad: d.modalidad,
@@ -1260,21 +1269,26 @@ export function entradaSemaforoSecop(d: {
     limitacion_mipyme: false,
     departamento: d.entidad.departamento,
     requiere_lectura: false,
-    // ── v1.2 · EL ÚNICO AMARILLO QUE EL RADAR SÍ PUEDE LEVANTAR ───────
+    // ── EL ÚNICO AMARILLO QUE EL RADAR SÍ PUEDE LEVANTAR ──────────────
     //
-    // La condición es ESTRECHA a propósito: la fase corriente ES la
-    // manifestación, o sea la puerta está ABIERTA ahora. Un proceso que ya
-    // pasó a presentación de oferta no levanta este amarillo —aunque
-    // tampoco tenga la fecha— porque su situación es otra y tiene su propia
-    // sección: «llegaron tarde» (ver `clasificarManifestacion`). Pedir la
-    // fecha de un proceso que nadie pudo alcanzar es trabajo inútil con
-    // forma de obligación.
+    // ── EL COMENTARIO DE LA v1.2 QUE ESTABA ACÁ ERA FALSO (22) ────────
+    // Decía que la condición es «ESTRECHA a propósito» —solo la fase
+    // corriente— porque un proceso que ya pasó a presentación de oferta
+    // «tiene su propia sección: llegaron tarde». **Esa sección ya no
+    // existe**: la quitó la decisión de Giovanny del 7-dic-2026 (instrucción
+    // 15), y desde entonces el caso inferido baja por la escalera de
+    // `clasificarManifestacion` y termina en `sin_confirmar`, con su chip
+    // amarillo EN PANTALLA. La justificación se había caído y la condición
+    // se quedó, así que el panel marcaba y el documento no.
     //
-    // Y la segunda mitad de la condición se cumple siempre acá: el radar
-    // escribe `cronograma.manifestacion: null` sin excepción, porque esa
-    // fecha no está en datos abiertos. Queda dicho para que, si algún día el
-    // dataset la trajera, este lugar se revise en vez de mentir.
-    manifestacion_sin_confirmar: d.fase === FASE_MANIFESTACION,
+    // Ahora las dos mitades preguntan lo mismo, y lo preguntan con la MISMA
+    // función: `huboFaseManifestacion`. No puede volver a divergir.
+    //
+    // La segunda mitad del motivo —que falte la fecha— se cumple siempre
+    // acá: el radar escribe `cronograma.manifestacion: null` sin excepción,
+    // porque esa fecha no está en datos abiertos. Queda dicho para que, si
+    // algún día el dataset la trajera, este lugar se revise en vez de mentir.
+    manifestacion_sin_confirmar: huboFaseManifestacion(d.fase, d.fases_previas),
   }
 }
 
@@ -1418,6 +1432,10 @@ export function mapearProceso(
 
   const sem = calcularSemaforo(entradaSemaforoSecop({
     modalidad: mod.modalidad, entidad, fase,
+    // 22: las fases ya pasadas entran al adaptador. El documento las guarda
+    // igual en `radar.fases_previas` unas líneas más abajo — es el MISMO dato,
+    // leído una vez, para que la bandera y lo que el panel muestra coincidan.
+    fases_previas: ref.fases_previas,
   }))
 
   const doc: LicitacionDetectada = {
