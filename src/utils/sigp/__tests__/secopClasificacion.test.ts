@@ -26,6 +26,7 @@ import {
 } from '../../../types/sigp/vocabularioNeg'
 import {
   clasificarProceso, sePersiste, VEREDICTOS_PERSISTIBLES,
+  CLASES_EXCLUIDAS_NEG, claseExcluidaNeg,
   fechaReferencia, colapsarPorProceso, mapearProceso, ingerirSecop,
   construirResumenCorrida, CAMPO_SECOP, texto,
   CLASES_CON_ADJUDICACION_NEG, CATALOGO_UNSPC_NEG, FAMILIAS_RUP_NEG,
@@ -854,5 +855,97 @@ describe('agregado de la corrida', () => {
     expect(rep.observados.total).toBe(0)
     expect(rep.descartes.fuera_de_territorio).toBe(0)
     expect(rep.procesos).toBe(25)
+  })
+})
+
+// ── La lista negra de la puerta (instrucción 31) ─────────────────────────────
+
+describe('CLASES_EXCLUIDAS_NEG — la lista negra de la puerta (instruccion 31)', () => {
+  // Clases de 6 digitos DENTRO de las familias del RUP. Que esten dentro es el
+  // punto: si estuvieran fuera, no haria falta ninguna lista.
+  const EXCLUIDA = 'V1.72154500'   // 721545, equipo pesado, familia V1.7215
+  const HERMANA = 'V1.72151500'    // 721515, sistemas electricos, misma familia
+  const OBJ_NEG = 'MANTENIMIENTO Y ADECUACION DE LA INFRAESTRUCTURA FISICA DE LA SEDE'
+  const OBJ_AJENO = 'SUMINISTRO DE REFRIGERIOS PARA EL EVENTO INSTITUCIONAL'
+
+  it('una clase de la lista NO entra, aunque su familia sea del RUP', () => {
+    const c = clasificarProceso(EXCLUIDA, OBJ_AJENO, TERMINOS_NEG)
+    expect(c.veredicto).toBe('no')
+    expect(c.senal).toBe('codigo_en_clase_excluida')
+    expect(sePersiste(c.veredicto)).toBe(false)
+  })
+
+  it('EL CONTROL: sin la lista, ese mismo codigo entraria por familia', () => {
+    // Si la lista negra se evaluara DESPUES de la familia no correria nunca.
+    // Esta es la prueba de que corre antes: la hermana, misma familia y mismo
+    // objeto, si entra.
+    const c = clasificarProceso(HERMANA, OBJ_AJENO, TERMINOS_NEG)
+    expect(c.veredicto).toBe('si')
+    expect(c.senal).toBe('codigo_en_familia')
+  })
+
+  it('la exclusion es por CLASE, no por familia: la hermana no se cae con ella', () => {
+    expect(claseExcluidaNeg(EXCLUIDA)).toBe(true)
+    expect(claseExcluidaNeg(HERMANA)).toBe(false)
+  })
+
+  it('queda sin entrar aunque el texto coincida, y el COSTO queda anotado', () => {
+    // `descartado_con_texto_coincidente` es el numero que hay que poder mirar
+    // en tres meses para saber si la lista se llevo trabajo real por delante.
+    const c = clasificarProceso(EXCLUIDA, OBJ_NEG, TERMINOS_NEG)
+    expect(c.veredicto).toBe('no')
+    expect(c.senal).toBe('codigo_en_clase_excluida')
+    expect(c.descartado_con_texto_coincidente).toBe(true)
+    expect(c.terminos.length).toBeGreaterThan(0)
+  })
+
+  it('el registro dice la verdad entera: el codigo SI era de una familia de NEG', () => {
+    // Falsear `familia` a «fuera» ahorraria una linea y borraria la unica
+    // evidencia de que esta decision actuo sobre un codigo que si era nuestro.
+    const c = clasificarProceso(EXCLUIDA, OBJ_AJENO, TERMINOS_NEG)
+    expect(c.familia).toBe('familia_neg')
+    expect(c.origen_codigo).toBe('familia')
+  })
+
+  it('empareja por PREFIJO de clase: el codigo real trae 8 digitos', () => {
+    expect(claseExcluidaNeg('V1.72154500')).toBe(true)
+    expect(claseExcluidaNeg('V1.721545')).toBe(true)
+    expect(claseExcluidaNeg('V1.7215')).toBe(false)   // la familia entera, no
+    expect(claseExcluidaNeg(null)).toBe(false)
+  })
+
+  it('⚠ 721021 (control de plagas) NO esta en la lista, y es a proposito', () => {
+    // Era la candidata grande —353 procesos— y la instruccion 31 la traia
+    // confirmada. Su propio caveat pedia revisar los objetos uno a uno, y al
+    // revisarlos aparecieron 17 contratos de la Aerocivil que son obra civil
+    // (canales de drenaje, cerramiento perimetral, franjas de seguridad) por
+    // $9.880.041.912, y que NO traen ningun otro codigo principal por el que
+    // entrar. Excluir la clase los pierde.
+    //
+    // Este test no es decoracion: impide que alguien «complete» la lista sin
+    // leer la medicion. Si Giovanny decide excluirla de todas formas, se borra
+    // este test a mano y queda dicho en el commit.
+    expect(CLASES_EXCLUIDAS_NEG).not.toContain('V1.721021')
+    expect(claseExcluidaNeg('V1.72102100')).toBe(false)
+    const c = clasificarProceso('V1.72102100', OBJ_AJENO, TERMINOS_NEG)
+    expect(c.veredicto).toBe('si')
+  })
+
+  it('las tres que SI estan, exactamente', () => {
+    expect([...CLASES_EXCLUIDAS_NEG]).toEqual(['V1.721545', 'V1.721510', 'V1.721542'])
+  })
+
+  it('la ingesta no crea documento y cuenta la senal aparte', () => {
+    const fila: FilaSecop = {
+      ...una('minima_limpia'),
+      id_del_proceso: 'CO1.REQ.EXCLUIDA1',
+      codigo_principal_de_categoria: EXCLUIDA,
+      descripci_n_del_procedimiento: OBJ_NEG,
+    }
+    const rep = ingerirSecop([fila], hash)
+    expect(rep.registros.map(r => r.doc.id_secop)).not.toContain('CO1.REQ.EXCLUIDA1')
+    expect(rep.por_senal.codigo_en_clase_excluida).toBe(1)
+    // No se cuela en el cajon de los que nunca fueron nuestros.
+    expect(rep.por_senal.codigo_fuera_de_familia).toBe(0)
   })
 })

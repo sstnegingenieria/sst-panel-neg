@@ -85,6 +85,28 @@ const NIT_NEG = '900975870'
 const NOMBRE_NEG = 'NEG INGENIERIA'
 const HISTORICO = 'C:/apps/AREA COMERCIAL LICITACIONES/HISTORIAL NEG'
 const SALIDA = process.env.PUERTA_SALIDA ?? null
+/**
+ * Clases cuyos objetos se vuelcan ENTEROS, con id.
+ *
+ * La instrucción 31 pide revisar los 353 objetos de 721021 «uno a uno» antes de
+ * dar la exclusión por cerrada, porque la exclusión es por código PRINCIPAL y
+ * una obra civil mal clasificada como plagas se perdería sin que nadie lo vea.
+ * Un muestreo de 6 no contesta eso.
+ */
+const VOLCADO = new Set(
+  (process.env.PUERTA_VOLCADO ?? '').split(',').map(s => s.trim()).filter(s => s !== ''),
+)
+/** Señales de lo que NEG sí hace, para los dos splits que pide la instrucción 31. */
+const PLANTAS_Y_SUBESTACIONES = [
+  'PLANTA ELECTRICA', 'PLANTAS ELECTRICAS', 'SUBESTACION', 'SUBESTACIONES',
+  'GRUPO ELECTROGENO', 'PLANTA DE EMERGENCIA', 'PLANTA GENERADORA', 'GENERADOR ELECTRICO',
+  'TRANSFERENCIA AUTOMATICA', 'TABLERO ELECTRICO', 'TABLEROS ELECTRICOS',
+]
+const TELECOM_DE_NEG = [
+  'ESTACION BASE', 'ESTACIONES BASE', 'DATACENTER', 'DATA CENTER',
+  'CENTRO DE DATOS', 'TORRE DE COMUNICACION', 'TORRES DE COMUNICACION',
+  'INFRAESTRUCTURA DE TELECOMUNICACION', 'CUARTO DE SERVIDORES', 'CABLEADO ESTRUCTURADO',
+]
 
 const hash = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 16)
 const lineas: string[] = []
@@ -309,12 +331,17 @@ describe('LIMPIEZA DE LA PUERTA — clases UNSPSC que hoy admite el radar', () =
     type Clase = {
       n: number; conLexico: number; nucleo: number; ajenos: number; sinPalabra: number
       objetos: string[]; conLexicoObjetos: string[]; cats: Map<string, number>
+      todos: { id: string; objeto: string }[]
     }
     const nueva = (): Clase => ({
       n: 0, conLexico: 0, nucleo: 0, ajenos: 0, sinPalabra: 0,
-      objetos: [], conLexicoObjetos: [], cats: new Map(),
+      objetos: [], conLexicoObjetos: [], cats: new Map(), todos: [],
     })
     const porClase = new Map<string, Clase>()
+    // Todo lo que entra, con su clase: hace falta para contestar «¿dónde viven
+    // las plantas eléctricas?», que es una pregunta ENTRE clases y no se puede
+    // contestar desde los contadores de una sola.
+    const queEntran: { id: string; clase: string; objeto: string }[] = []
     let sinCodigo = 0
     for (const r of rep.registros) {
       const objeto = r.doc.objeto ?? ''
@@ -326,6 +353,7 @@ describe('LIMPIEZA DE LA PUERTA — clases UNSPSC que hoy admite el radar', () =
         sinCodigo++
         continue
       }
+      queEntran.push({ id: r.doc.id_secop, clase, objeto: normalizarObjeto(objeto) })
       const c = porClase.get(clase) ?? nueva()
       c.n++
       // Los objetos que SÍ coinciden con el léxico son EL COSTO de excluir la
@@ -343,6 +371,12 @@ describe('LIMPIEZA DE LA PUERTA — clases UNSPSC que hoy admite el radar', () =
       if (ajenas.length === 0 && !nucleo) c.sinPalabra++
       for (const a of ajenas) c.cats.set(a, (c.cats.get(a) ?? 0) + 1)
       if (c.objetos.length < 6) c.objetos.push(normalizarObjeto(objeto).slice(0, 150))
+      // Volcado completo para las clases que una instrucción pide revisar una
+      // por una: el muestreo de 6 sirve para ordenar, no para decidir que una
+      // clase entera se excluye.
+      if (VOLCADO.has(clase)) {
+        c.todos.push({ id: r.doc.id_secop, objeto: normalizarObjeto(objeto) })
+      }
       porClase.set(clase, c)
     }
     p(`            de esos, entraron SIN código reconocido (por texto) ${sinCodigo}`)
@@ -484,6 +518,52 @@ describe('LIMPIEZA DE LA PUERTA — clases UNSPSC que hoy admite el radar', () =
       expect(enFamilia, `clase ${c} no pertenece a la puerta`).toBe(true)
     }
     p(`   ventana y léxico fijos: ${DESDE}→${HASTA}, ${VOCABULARIO_NEG_VERSION}`)
+
+    // ── §9 Los dos splits que pide la instrucción 31
+    const tocaAlguna = (o: string, claves: readonly string[]) =>
+      claves.some(k => norma(o).includes(k))
+
+    p(`\n§9 ¿DÓNDE VIVEN LAS PLANTAS ELÉCTRICAS Y SUBESTACIONES? (instrucción 31 §2)`)
+    p(`   NEG no hace mantenimiento de máquinas SALVO plantas eléctricas y`)
+    p(`   subestaciones. La pregunta es entre clases, no dentro de una.`)
+    const conPlantas = queEntran.filter(x => tocaAlguna(x.objeto, PLANTAS_Y_SUBESTACIONES))
+    p(`   procesos que entran y hablan de plantas/subestaciones: ${conPlantas.length}`)
+    const plantasPorClase = new Map<string, number>()
+    for (const x of conPlantas) {
+      plantasPorClase.set(x.clase, (plantasPorClase.get(x.clase) ?? 0) + 1)
+    }
+    p(`   clase · procesos · nombre oficial`)
+    for (const [c, n] of [...plantasPorClase.entries()].sort((a, b) => b[1] - a[1])) {
+      p(`   ${c} · ${n} · ${nombre(c)}`)
+    }
+
+    p(`\n§10 721518 — el split que pide la instrucción 31`)
+    const c18 = porClase.get('721518')
+    if (c18 === undefined) p(`   (721518 no admitió ningún proceso en esta ventana)`)
+    else {
+      const dentro = c18.todos.filter(x => tocaAlguna(x.objeto, PLANTAS_Y_SUBESTACIONES))
+      p(`   de ${c18.n} que entran por 721518, hablan de plantas/subestaciones: ${dentro.length}`)
+      for (const x of dentro) p(`      · ${x.id} · ${x.objeto.slice(0, 180)}`)
+    }
+
+    p(`\n§11 721516 — el split que pide la instrucción 31`)
+    const c16 = porClase.get('721516')
+    if (c16 === undefined) p(`   (721516 no admitió ningún proceso en esta ventana)`)
+    else {
+      const dentro = c16.todos.filter(x => tocaAlguna(x.objeto, TELECOM_DE_NEG))
+      p(`   de ${c16.n} que entran por 721516, son estaciones base / datacenter /`)
+      p(`   infraestructura telecom: ${dentro.length}`)
+      for (const x of dentro) p(`      · ${x.id} · ${x.objeto.slice(0, 180)}`)
+    }
+
+    // ── §12 El volcado completo, para revisar una por una
+    for (const clase of VOLCADO) {
+      const c = porClase.get(clase)
+      p(`\n§12 VOLCADO COMPLETO · ${clase} · ${nombre(clase)} · ${c?.n ?? 0} procesos`)
+      p(`    (la instrucción 31 pide revisarlos uno a uno: la exclusión es por`)
+      p(`     código PRINCIPAL y una obra civil mal clasificada se perdería)`)
+      for (const x of c?.todos ?? []) p(`    · ${x.id} · ${x.objeto}`)
+    }
 
     if (SALIDA !== null) {
       writeFileSync(SALIDA, lineas.join('\n') + '\n', 'utf8')
