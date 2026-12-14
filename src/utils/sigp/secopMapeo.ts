@@ -630,9 +630,14 @@ export const CLASES_CON_ADJUDICACION_NEG = [
  * `V1.72102100` en TODAS sus fases y **ningún otro código principal**. No hay
  * código de obra civil por el que entren igual. Excluir la clase los pierde.
  *
- * Por eso 721021 queda fuera de la lista hasta que Giovanny decida entre
- * excluirla y aceptar esa pérdida, dejarla, o darle una salida acotada. La
- * decisión no es de quien escribe el código.
+ * Con eso a la vista, Giovanny decidió (instrucción 32): **721021 QUEDA
+ * DENTRO**, no se excluye. Los 303 contratos de fumigación quedan como ruido
+ * visible y se bajarán con la capa de orden —el historial de trabajo—, no
+ * botándolos en la puerta. Perder 17 contratos reales de obra civil para
+ * ahorrarse 303 de ruido no era un buen cambio.
+ *
+ * El test que fija que 721021 no está en esta lista se queda, para que nadie
+ * la «complete» sin leer la medición.
  *
  * ── LA EXCLUSIÓN ES POR CÓDIGO PRINCIPAL, Y ESO LA HACE SEGURA ─────────────
  *

@@ -329,6 +329,12 @@ Tampoco los separa el monto: hay un contrato de saneamiento ambiental
 de la mayoría de los de aeropuerto. Un umbral de presupuesto dejaría entrar ese
 y seguiría perdiendo los de $300M.
 
+**Decisión (instrucción 32): 721021 queda DENTRO, no se excluye.** Los 303
+contratos de fumigación quedan como ruido visible y se bajarán con la capa de
+orden —el historial de trabajo—, no botándolos en la puerta. Perder 17
+contratos reales de obra civil para ahorrarse 303 de ruido no era un buen
+cambio.
+
 Hay un test que fija que 721021 **no** está en la lista, para que nadie
 «complete» la lista sin leer esta medición.
 
