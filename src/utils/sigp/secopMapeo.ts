@@ -592,6 +592,92 @@ export const CLASES_CON_ADJUDICACION_NEG = [
   'V1.301717', 'V1.311628', 'V1.831018',
 ] as const
 
+/**
+ * Clases de 6 dígitos que están DENTRO de las familias del RUP y que, aun así,
+ * NO entran. La lista negra de la puerta.
+ *
+ * ── POR QUÉ EXISTE ─────────────────────────────────────────────────────────
+ *
+ * Las familias del RUP son de 4 dígitos y traen dentro clases que no son de
+ * NEG. Medido en `docs/limpieza-puerta-clases.md` sobre la ventana de 365 días
+ * (2025-12-09 → 2026-12-09): de los 6.385 procesos que la puerta admitía,
+ * **6.383 entraron por CÓDIGO** y solo 2 por texto. O sea que el UNSPSC es la
+ * puerta, y una clase ajena dentro de una familia propia mete ruido que ningún
+ * léxico puede sacar después.
+ *
+ * Las tres, con lo que admitían en esa ventana y por qué salen:
+ *  · 721545 — Mantenimiento e instalación de equipo pesado. 77 procesos,
+ *    maquinaria amarilla y parque automotor de municipios.
+ *  · 721510 — Calderas y hornos. 24. NEG no hace calderas.
+ *  · 721542 — Instalación de instrumentación. 25. NEG no hace instrumentación.
+ *
+ * ── ⚠ 721021 (CONTROL DE PLAGAS) NO ESTÁ EN LA LISTA, Y NO ES UN OLVIDO ────
+ *
+ * Era la candidata grande —353 procesos, el 26 % de lo que la puerta admitía,
+ * cero antecedentes de NEG— y venía confirmada para excluir. Pero el caveat de
+ * esa decisión pedía revisar los 353 objetos uno a uno antes de cerrar la
+ * lista, porque la exclusión es por código PRINCIPAL. Al revisarlos apareció
+ * esto (la medición completa, en `docs/limpieza-puerta-clases.md` §8.3):
+ *
+ *   De los 326 contratos distintos de la clase, **17 son de la Aerocivil y
+ *   son obra civil**: mantenimiento de canales de drenaje de aguas lluvias,
+ *   cerramiento perimetral, franjas y zonas de seguridad, lado aire y áreas no
+ *   concesionadas, en los aeropuertos de Valledupar, Plato, Tumaco, Pasto,
+ *   Armenia, Popayán, Buenaventura, Barranquilla y Santa Marta. Suman
+ *   **$9.880.041.912**. La mediana de los otros 303 contratos es $17.000.000.
+ *
+ * Y la salvaguarda no los cubre: se verificó en SECOP que esos procesos traen
+ * `V1.72102100` en TODAS sus fases y **ningún otro código principal**. No hay
+ * código de obra civil por el que entren igual. Excluir la clase los pierde.
+ *
+ * Con eso a la vista, Giovanny decidió el 14-dic-2026: **721021 QUEDA
+ * DENTRO**, no se excluye. Los 303 contratos de fumigación quedan como ruido
+ * visible y se bajarán con la capa de orden —el historial de trabajo—, no
+ * botándolos en la puerta. Perder 17 contratos reales de obra civil para
+ * ahorrarse 303 de ruido no era un buen cambio.
+ *
+ * El test que fija que 721021 no está en esta lista se queda, para que nadie
+ * la «complete» sin leer la medición.
+ *
+ * ── LA EXCLUSIÓN ES POR CÓDIGO PRINCIPAL, Y ESO LA HACE SEGURA ─────────────
+ *
+ * Lo que se mira es `codigo_principal_de_categoria`. Una obra civil que apenas
+ * INCLUYA control de plagas se radica bajo su código de obra civil y entra
+ * igual: no se pierde. Por eso excluir la clase no es excluir el tema.
+ *
+ * ── POR QUÉ NO ESTÁ TAMBIÉN EN LA CONSULTA SoQL ────────────────────────────
+ *
+ * Se podría agregar un `NOT starts_with(...)` a `clausulaFamilias` y ahorrar
+ * filas. No se hace: el radar ingiere en modo `radar`, donde esa cláusula ni
+ * siquiera corre, y tener el criterio en dos lugares es tener dos criterios
+ * que pueden separarse sin que nada avise. La decisión vive acá y en un solo
+ * sitio.
+ *
+ * ── POR QUÉ LLEVA SEÑAL PROPIA ─────────────────────────────────────────────
+ *
+ * `codigo_en_clase_excluida`, y no `codigo_fuera_de_familia`, que es lo que
+ * saldría solo. No es lo mismo «este código nunca fue nuestro» que «este
+ * código está en nuestra familia y lo sacamos a propósito»: con señal propia
+ * el aporte de esta decisión se mide corrida por corrida, igual que el de
+ * `CLASES_CON_ADJUDICACION_NEG`, en vez de quedar diluido en los descartes.
+ */
+export const CLASES_EXCLUIDAS_NEG = [
+  'V1.721545', 'V1.721510', 'V1.721542',
+] as const
+
+/**
+ * `true` si el código principal cae en una clase de la lista negra.
+ *
+ * Se compara por PREFIJO de clase, igual que `origenCodigoNeg`: el código real
+ * trae la mercancía de 8 dígitos (`V1.72102100`) y la clase son los 6
+ * primeros.
+ */
+export function claseExcluidaNeg(categoria: string | null): boolean {
+  if (categoria === null) return false
+  const c = norm(categoria)
+  return CLASES_EXCLUIDAS_NEG.some(k => c.startsWith(norm(k)))
+}
+
 /** El catálogo completo con el que se reconoce un código como de NEG. */
 export const CATALOGO_UNSPC_NEG = {
   familias: FAMILIAS_RUP_NEG,
@@ -782,7 +868,29 @@ export function clasificarProceso(
   }
   let v: Clasificacion
 
-  if (familia === 'familia_neg') {
+  if (claseExcluidaNeg(categoria)) {
+    // ── LA LISTA NEGRA SE EVALÚA ANTES QUE LA FAMILIA ───────────────────────
+    // Si corriera después, no correría nunca: estas cuatro clases están DENTRO
+    // de las familias del RUP, así que la primera rama ya las habría dado por
+    // `si`. Ese es justamente el defecto que viene a cerrar.
+    //
+    // `familia` y `origen_codigo` se conservan como lo que son —`familia_neg`
+    // y `familia`— en vez de falsearlos a «fuera»: el registro dice entonces
+    // la verdad entera, que el código SÍ estaba en una familia de NEG y que se
+    // excluyó a propósito. Falsearlos ahorraría una línea y borraría la única
+    // evidencia de que esta decisión actuó.
+    //
+    // `descartado_con_texto_coincidente` guarda si el texto coincidía: es el
+    // COSTO de la exclusión, el número que hay que poder mirar en tres meses
+    // para saber si la lista negra se llevó trabajo real por delante.
+    v = {
+      ...base,
+      veredicto: 'no',
+      senal: 'codigo_en_clase_excluida',
+      terminos: hallados,
+      descartado_con_texto_coincidente: coincide,
+    }
+  } else if (familia === 'familia_neg') {
     v = {
       ...base,
       veredicto: 'si',
@@ -1721,6 +1829,7 @@ export function ingerirSecop(
     codigo_en_familia: 0,
     codigo_en_clase_con_texto: 0,
     codigo_en_clase_sin_texto: 0,
+    codigo_en_clase_excluida: 0,
     codigo_fuera_de_familia: 0,
     texto_coincide: 0,
     texto_vetado: 0,
