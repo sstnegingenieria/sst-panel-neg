@@ -91,7 +91,7 @@ cifras y denominadores, y se deja cumplir o no cumplir.
 
 **Dónde se ganó.** Es más viejo que el radar: `docs/cadencia-fuente-abierta.md`
 §5 ya tenía «qué se decide con cada resultado, escrito antes de verlo». Se
-aplicó otra vez en el umbral que gobierna el modo descubrimiento del raspador.
+aplicó otra vez en el umbral U1 de la pérdida de filas del conjunto abierto.
 
 → `docs/tamano-dataset-serie-diaria.md` §4-bis
 
@@ -183,7 +183,7 @@ panel deriva la frase del dato y no de una constante escrita a mano.
 **Dónde se ganó.** Es la misma asimetría de la #1, aplicada a la interfaz en vez
 de a la consulta.
 
-→ el diseño del bloque R, `docs/diseno-raspador-enriquecimiento.md` §9 (paso E0)
+→ el aviso de cobertura del panel, `src/utils/sigp/bandejaLicitaciones.ts`
 
 ---
 

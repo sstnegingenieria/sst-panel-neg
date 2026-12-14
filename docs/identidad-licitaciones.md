@@ -1,4 +1,4 @@
-# Identidad de una licitación: medición, causa de los duplicados y diseño
+# Identidad de una licitación en el radar: medición y causa de los duplicados
 
 **Fecha de la medición: 2 de diciembre de 2026.** Toda cifra de este documento
 lleva su denominador al lado. Los nulos se cuentan aparte, nunca se descartan en
@@ -27,8 +27,7 @@ Fuente: dataset `p6dx-8zbt` de `datos.gov.co`, **9.105.313 filas** al 2-dic-2026
 >
 > Lo que este documento agrega es: el comportamiento del portafolio sobre el
 > histórico completo, la medición de la llave de reserva, el veredicto sobre el
-> hash, **la diferencia exacta entre lo que el 3a arregló y lo que no**, y el
-> hecho que reconfigura la opción B.
+> hash, **la diferencia exacta entre lo que el 3a arregló y lo que no**.
 
 ---
 
@@ -49,10 +48,6 @@ Fuente: dataset `p6dx-8zbt` de `datos.gov.co`, **9.105.313 filas** al 2-dic-2026
    siendo una cadena con forma de fase; la unión se logra por **consulta**, no
    porque la identidad resuelta sea el ID. Y el segundo espacio de
    identificadores (`hist_…` vs `secop_…`) sigue intacto.
-5. **El hecho que reconfigura la opción B:** el portafolio existe **solo en
-   datos abiertos**. Para los dos días de ventaja que la B compra, el raspador
-   no puede conocerlo.
-
 ---
 
 ## 1 · Medición de la identidad
@@ -86,8 +81,8 @@ correspondencia `REQ ↔ NTC` es una biyección donde existe.
 Consecuencia: **para una licitación que datos abiertos ya publicó, el
 emparejamiento portal ↔ datos abiertos es exacto y no requiere heurística.** Lo
 que el portal no resuelve es el caso inverso — una licitación que el portal
-publicó y datos abiertos todavía no. Ese caso es exactamente el que la opción B
-quiere capturar, y es donde el emparejamiento no existe (§3.0).
+publicó y datos abiertos todavía no: ahí el emparejamiento no existe, porque el
+portafolio vive **solo en datos abiertos**.
 
 El 0,98 % sin `noticeUID` (88.807 filas de 9.105.313) no es un detalle
 escondido: son filas cuyo enlace en el original lleva a la pantalla de ingreso
@@ -230,7 +225,7 @@ normalizada se comparte entre entidades en **357.530** casos (trampa 10 de
 origen, está completa (0 nulos en 9.105.313), es prácticamente libre de
 colisiones (4 casos en el universo del radar) y el radar **ya la guarda y ya la
 usa para enrutar**. Lo que queda abierto no es obtenerla: es **si debe ser el ID
-del documento** (§2.3) y **qué pasa cuando no está disponible** (§3.0).
+del documento** (§2.3).
 
 ---
 
@@ -287,8 +282,8 @@ El código explica por qué la vía 1 va primero y no la 2: preguntar por
 portafolio antes podría mandar a otro documento una fila cuyo documento ya
 existe, y la consulta no garantiza cuál devuelve primero cuando hay dos.
 Abandonar de forma no determinista un documento que ya existe es peor que el
-duplicado que se está arreglando. Es un razonamiento correcto, y **es
-exactamente el que la opción B tendría que repetir** (§3.2).
+duplicado que se está arreglando. Es un razonamiento correcto, y cualquier
+escritor futuro del radar tendría que repetirlo.
 
 **Entonces, ¿de dónde salen los 16 grupos?** Las dos hipótesis compatibles con
 todo lo medido:
@@ -354,137 +349,9 @@ decisiones humanas y subcolecciones de otros dueños colgando de cada ID).
 
 ---
 
-## 3 · El diseño: dos opciones
+## 3 · Procedencia por campo
 
-### 3.0 El hecho que reconfigura la opción B
-
-**`id_del_portafolio` existe solo en datos abiertos.** No lo publica el portal en
-ninguna de las tres capturas que tenemos.
-
-Para una licitación que datos abiertos ya trajo, la identidad correcta está
-disponible y las dos opciones funcionan. Pero **los dos días de ventaja que la
-opción B compra son precisamente los días en que datos abiertos todavía no la
-trajo** — y en esos días el raspador **no puede conocer el portafolio**. Las
-cuatro vías de `resolverDestinoPorPortafolio` caerían todas en la cuarta: su
-propio id.
-
-Entonces la opción B, tal como está planteada, obliga a:
-
-1. acuñar una identidad provisional con lo que el portal sí da (el `NTC`),
-2. y reconciliarla contra el portafolio cuando datos abiertos aparezca.
-
-Eso es **deduplicar después del hecho** — exactamente lo que la premisa descartó
-("no se resuelve deduplicando sino haciendo la duplicación estructuralmente
-imposible"). No es imposible de hacer bien, pero no es "una sola función de
-identidad": es una función de identidad **más** un reconciliador con su propio
-estado, sus propias carreras y su propia forma de fallar en silencio.
-
-> ### DECIDIDO el 2-dic-2026 · la B no se diseña todavía, y el umbral está fijado
->
-> La medición de la llave fuerte **no bajó al nivel del portafolio** (0,022 %
-> contra 0,003 %), así que la B sigue necesitando reconciliador y este §3.0
-> sigue vigente tal como está.
->
-> Lo que se decidió es **cuándo** se vuelve a mirar: la B queda detrás del
-> umbral de `docs/tamano-dataset-serie-diaria.md` §4-bis, **escrito por adelantado
-> y no a criterio posterior**. Mientras el umbral no se cumpla, el único modo
-> que se diseña y se construye es el de enriquecimiento (§3.1, la opción A):
-> `docs/diseno-raspador-enriquecimiento.md`.
-
-### 3.1 Opción A — el raspador nunca crea
-
-El raspador **solo enriquece documentos que ya existen**: cronograma, hora
-exacta, UNSPSC. Si no encuentra el documento, no escribe: anota en la bitácora
-"vi este proceso en el portal y no está en el pozo" y sigue.
-
-**Qué cuesta.**
-
-- Se pierden los dos días de ventaja sobre la fuente. Una licitación que el
-  portal publica hoy entra al pozo cuando datos abiertos la publique.
-- Hay que construir el emparejamiento de enriquecimiento. Es barato: la URL del
-  portal con su `noticeUID` **ya está guardada** en el documento, así que el
-  raspador sabe exactamente a qué documento pertenece lo que leyó. Es una
-  búsqueda por un campo que ya existe.
-- Hay que construir el aviso de "visto en el portal, ausente en el pozo" — que no
-  es consuelo: es la medición que diría, con dato propio, cuánto valen realmente
-  los dos días.
-
-**Qué garantiza.** La duplicación es imposible **por construcción**, no por
-corrección: hay un solo escritor que crea. No hay función de identidad que pueda
-estar mal porque no hay segunda creación que resolver. Y **no toca** el
-enrutamiento del 3a, que queda como está.
-
-### 3.2 Opción B — un punto único de resolución de identidad
-
-Los dos escritores pasan por una sola función de resolución de identidad, una
-sola implementación, un juego de pruebas, y **la identidad resuelta ES el ID del
-documento**, de modo que una segunda escritura sobrescribe en vez de duplicar.
-
-**A favor:** la mitad de esa pieza ya existe y está probada —
-`resolverDestinoPorPortafolio` es ese punto único para el radar, con sus
-tests. Extenderla no es empezar de cero.
-
-**Qué cuesta, con el hecho de §3.0 encima.**
-
-- La función de identidad **no es una función**: son dos caminos.
-  - Vía datos abiertos: `portafolio` → ID. Limpio, medido, 4 colisiones en
-    203.662.
-  - Vía portal, sin portafolio: identidad provisional derivada del `NTC`.
-- Para que "la identidad resuelta sea el ID" hay que **migrar los IDs** (§2.4),
-  no solo enrutar. Hoy el ID tiene forma de fase y la unión es por consulta.
-- Hay que construir un **reconciliador**: cuando datos abiertos publique el
-  portafolio de un proceso que entró como provisional, hay que fusionar el
-  documento provisional con el definitivo. Fusionar significa decidir qué pasa
-  con el estado humano (`estado`, `motivo_descarte`, `revisado_por`), con las
-  subcolecciones de otros dueños, y con el ID que alguien ya pudo haber citado.
-- Mientras el reconciliador no haya corrido, el pozo contiene documentos con dos
-  esquemas de identidad convivientes. Eso no es un estado de segundos: es de
-  días.
-- Y la no-determinación que el 3a resolvió con "id propio primero" vuelve a
-  aparecer, ahora entre un id provisional y uno definitivo.
-
-**Qué gana.** Los dos días. Y eso puede valer mucho: la cadencia medida dice que
-la manifestación se abre, 5 días después (mediana) se abre la fase de oferta, y 4
-días después vence. Dos días sobre una ventana de 9 no son cosméticos.
-
-### 3.3 Qué recomiendo, y la única cosa que lo cambiaría
-
-**Recomiendo la A**, por una razón que no es de esfuerzo sino de qué se puede
-garantizar: la A hace la duplicación imposible; la B la hace improbable
-condicionada a que un reconciliador sea correcto. Y el reconciliador es
-exactamente la clase de pieza que funciona hasta el día en que una fase llega
-fuera de orden — el mismo riesgo que el 3a ya tuvo que razonar con cuidado para
-un caso más simple.
-
-Pero **la decisión de si los dos días valen la complejidad no es mía.** La A
-renuncia a una ventaja real sobre una ventana de 9 días; eso es una decisión de
-negocio y es de Giovanny.
-
-**Y hay un solo hecho que voltearía la recomendación a B, y es barato de
-averiguar:**
-
-> ### ❓ Pregunta abierta para Giovanny — una mirada, no un raspado
->
-> **¿La página de detalle de un proceso en el portal muestra en alguna parte un
-> identificador que empiece por `CO1.BDOS.`?**
->
-> Dónde mirar: la barra de direcciones, el cuerpo de la página, y cualquier
-> enlace tipo "Ver proceso" / "Ver expediente" / "Ver portafolio".
->
-> - **Si la respuesta es sí** → el raspador puede conocer la identidad correcta
->   desde el primer momento, el reconciliador desaparece, la opción B deja de
->   costar lo que cuesta y **la recomendación pasa a B**.
-> - **Si la respuesta es no** → se confirma lo medido y la recomendación se
->   queda en A.
->
-> Esto **no se verifica raspando** — no hace falta y no corresponde. Lo confirma
-> una mirada humana, y ya tenemos quién.
-
----
-
-## 4 · El requisito que va en las dos opciones: procedencia por campo
-
-Independiente de A o B: **cada campo guarda de qué canal vino.** Directriz 7
+**Cada campo guarda de qué canal vino.** Directriz 7
 aplicada al dato. Si mañana preguntan de dónde salió una hora, hay que poder
 responderlo sin adivinar.
 
@@ -500,7 +367,7 @@ valor en `{valor, origen}` rompería a todos los lectores actuales):
 ```
 radar.procedencia_campos: {
   'cronograma.cierre':        { canal: 'fuente_abierta', corrida: '…', leido_en: '…' },
-  'cronograma.manifestacion': { canal: 'portal',         corrida: '…', leido_en: '…' },
+  'cronograma.manifestacion': { canal: 'fuente_abierta', corrida: '…', leido_en: '…' },
   'presupuesto_oficial':      { canal: 'fuente_abierta', corrida: '…', leido_en: '…' },
 }
 ```
@@ -509,25 +376,22 @@ Tres reglas para que esto no se vuelva decoración:
 
 1. **El canal es dato obligatorio al escribir, no opcional.** Un campo que un
    escritor toca sin declarar canal es un defecto del escritor.
-2. **La regla de precedencia se escribe una vez y se declara explícita.** La
-   propuesta que estaba sobre la mesa — datos abiertos es el registro de origen,
-   el portal enriquece y corrige la hora — **se sostiene con lo medido**: datos
-   abiertos trae la identidad (el portafolio) y el portal trae la precisión (la
-   hora exacta y la fecha de manifestación, que datos abiertos no publica).
-   Ninguno de los dos es "mejor": tienen competencias distintas, y la
-   precedencia debe ser **por campo**, no por canal.
-3. **Un campo que el portal corrige guarda también el valor anterior**, para que
-   "el portal corrigió la hora" sea verificable y no una afirmación.
+2. **Hoy el canal es uno solo: `fuente_abierta`.** El descubrimiento de
+   procesos vive entero en el radar de dato abierto. Que el campo exista igual
+   no es decoración: es lo que permite que, si algún día entra un segundo
+   canal, el dato viejo siga diciendo de dónde vino en vez de quedar mudo.
+3. **Un campo que se corrige guarda también el valor anterior**, para que «esto
+   cambió» sea verificable y no una afirmación.
 
 ---
 
-## 5 · Secuencia
+## 4 · Secuencia
 
 El orden no se negocia:
 
-1. **El acto 3b — los 16 grupos de duplicados del pozo real — va ANTES de que el
-   raspador escriba una sola vez.** No se construye un segundo escritor sobre un
-   problema de identidad sin resolver.
+1. **El acto 3b — los 16 grupos de duplicados del pozo real — va primero.** No
+   se toca la identidad de nada mientras haya un problema de identidad sin
+   resolver.
 2. Para eso está [`scripts/sigp/censo-identidad-radar.mjs`](../scripts/sigp/censo-identidad-radar.mjs):
    solo lectura, sin dependencias, con la fecha al lado del número. Lo corre
    Giovanny con la llave de LECTURA:
@@ -543,17 +407,14 @@ El orden no se negocia:
    `radar.portafolio` y el reparto de prefijos `hist_` / `secop_`. Si aparece un
    `[!]`, o si los prefijos están mezclados dentro de un grupo, la causa de ese
    grupo es otra y hay que mirarla antes de tocar nada.
-3. La obligación de decidir — el último metro — va antes que el raspador. No
-   cambia con nada de este documento. Y no es la respuesta a un caso: es lo
-   que el registro del área hoy no puede mostrar de sí mismo, medido en
+3. La obligación de decidir — el último metro — no cambia con nada de este
+   documento. Y no es la respuesta a un caso: es lo que el registro del área hoy
+   no puede mostrar de sí mismo, medido en
    [`lo-que-el-registro-no-sabe.md`](lo-que-el-registro-no-sabe.md).
-4. Y la compuerta sigue en pie: **el raspador no toca producción hasta que exista
-   el concepto escrito del abogado de NEG sobre la interpretación conjunta de los
-   capítulos VIII, XI y XIV.** No bloquea el desarrollo; bloquea el despliegue.
 
 ---
 
-## 6 · Lo que este documento NO dice
+## 5 · Lo que este documento NO dice
 
 - No dice cuántos documentos de sobra hay **hoy en el pozo**. Dice que un ID de
   fase sin fusión produciría 26,2 % de sobra sobre las filas del universo del
@@ -561,12 +422,9 @@ El orden no se negocia:
   número del pozo lo pone el censo, con su fecha.
 - No dice que el 3a esté mal. Dice que es la mejor solución posible sin migrar
   IDs, que su razonamiento sobre el orden de las vías es correcto, y que es una
-  red y no una garantía estructural — distinción que solo importa para decidir la
-  opción B.
+  red y no una garantía estructural.
 - No dice que el portal no exponga el portafolio. Dice que **en las tres capturas
   que tenemos no aparece**, y deja la pregunta abierta con quién la responde.
-- No elige entre A y B. Recomienda A, dice qué cuesta cada una y deja la
-  decisión donde corresponde.
 - No propone migrar nada todavía. Mide lo que costaría (§2.4) y nada más: la
   migración se diseña después del censo, cuando se sepa qué estado humano hay
   realmente en juego.

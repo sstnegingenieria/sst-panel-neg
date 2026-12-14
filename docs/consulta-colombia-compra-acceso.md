@@ -83,26 +83,6 @@ Agradecemos su concepto sobre los siguientes puntos:
    abiertos se reduzca?** Si existe un plazo esperado de publicación, conocerlo
    nos permite planear.
 
-3. **¿Es admisible consultar de forma programada el área pública del portal
-   transaccional, con el volumen descrito en el punto 1?** Preguntamos porque
-   observamos que el área pública de `community.secop.gov.co` está protegida por
-   una **validación reCAPTCHA** a la entrada, y entendemos esa validación como
-   una indicación de que esa superficie está prevista para consulta humana. **No
-   hemos intentado eludirla ni lo haremos.** Si la lectura programada de esa
-   área no es admisible, nos basta con que nos lo confirmen y seguiremos
-   usando únicamente el portal de datos abiertos.
-
-4. **¿El uso interno que describimos en el punto 1 es compatible con el
-   capítulo XI de los Términos y Condiciones de Uso del SECOP II**
-   (`CCE-GTI-IDI-05`), que prohíbe la utilización de la información de la
-   plataforma «con cualquier tipo de finalidad, en especial comercial» sin
-   autorización expresa por escrito? Entendemos que la política de datos
-   abiertos del capítulo XIV autoriza el uso y la transformación «de forma
-   libre y sin restricciones», y queremos confirmar que un uso interno como el
-   nuestro —identificar procesos a los que presentarnos, sin redistribuir la
-   información— queda cubierto por esa autorización. Si requiere una
-   autorización escrita, les solicitamos indicarnos el trámite.
-
 ### 4. Nuestro compromiso
 
 Cualquiera sea su respuesta, **la acataremos**. Si nos indican que alguna de
@@ -123,18 +103,14 @@ giovanny.montes@negingenieria.com
 
 ## NOTAS PARA GIOVANNY (no enviar)
 
-- **Las cuatro preguntas son distintas a propósito.** La 1 y la 2 son las que
-  pueden resolver el problema de raíz. La 3 cierra la duda del portal. La 4 es
-  la que un abogado querría por escrito, porque el capítulo XI es la cláusula
-  que más nos aprieta y hoy la tenemos en contra si se lee literalmente.
-- **El punto 4 asume el riesgo de que digan «sí requiere autorización».** Vale
-  correrlo: si la respuesta es que el uso interno está cubierto, queda por
-  escrito y deja de ser una pregunta abierta sobre la que alguien tenga que
-  volver a decidir. Si quieres evitar ese riesgo, el punto 4 es el único que se
-  puede quitar sin desarmar la consulta.
-- **El punto 3 declara que no eludimos el reCAPTCHA.** Está escrito así a
-  propósito: es cierto, y es lo que convierte la consulta en una pregunta de
-  buena fe y no en un aviso de lo que vamos a hacer igual.
+- **Las dos preguntas son las que pueden resolver el problema de raíz**: si
+  existe un canal autorizado más oportuno, y si el retraso va a bajar. Las dos
+  se responden solas con un «sí» o un «no» y las dos cambian lo que hacemos.
+- **La consulta quedó reducida a eso el 14-dic-2026.** Traía dos preguntas más,
+  sobre lectura programada del portal transaccional y sobre el uso comercial de
+  la información; se quitaron al descartarse ese camino. Lo que queda es una
+  consulta sobre el conjunto de datos abiertos, que es el único canal que
+  usamos.
 - **El 11 % está medido**, con tres salvedades anotadas en
   `HALLAZGOS_AUDITORIA.md` (no conté festivos, supuse un retraso parejo de dos
   días, y una modalidad quedó fuera de los scripts por un error de

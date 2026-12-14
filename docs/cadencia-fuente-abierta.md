@@ -193,9 +193,9 @@ es la conducta de quien no tiene empuje del lado del servidor, igual que
 nosotros.
 
 No lo verifiqué contra sus sistemas y no hace falta para lo de acá: coincide con
-lo medido en `docs/terminos-secop-acceso-automatizado.md` —no hay API ni
-suscripción documentada— y es una de las preguntas de la consulta a la mesa de
-servicio de Colombia Compra que está lista para enviar.
+lo que ya se había revisado —no hay API ni suscripción documentada— y es una de
+las preguntas de la consulta a la mesa de servicio de Colombia Compra que está
+lista para enviar.
 
 Lo que sí deja esto claro: **la frecuencia con que sondeamos es la única palanca
 que tenemos de este lado**, y por eso vale medir dónde está el techo antes de
@@ -257,8 +257,7 @@ solo afinaría *a qué hora* conviene correr la ingesta, sobre un dato que de
 todos modos llega con días de retraso. La serie diaria de **tamaño**
 (`docs/tamano-dataset-serie-diaria.md`) responde algo más importante con el
 mismo esfuerzo: **si el conjunto está perdiendo filas.** Esa sí cambia
-decisiones de arquitectura — tiene umbral escrito y desbloquea o no el modo
-descubrimiento del raspador.
+decisiones de arquitectura, y tiene umbral escrito.
 
 **Lo que esto NO dice:** no dice que la contradicción del §3 —las dos marcas de
 tiempo que se contradicen— quedara resuelta. Sigue sin resolver. Dice que no
