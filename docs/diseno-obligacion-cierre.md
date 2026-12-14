@@ -378,8 +378,7 @@ Igual que la fusión de `RUIDO_LEXICO` / `FUERA_DE_ALCANCE` a los tres meses:
   de horario. El aviso no impide trabajar ni fuerza una transición.
 - **No decide si presentarse.** Dice que el plazo se está cerrando.
 - **No corrige la hora de cierre.** No está en la fuente; se declara que no se
-  conoce (y el raspador de cronograma, que sí la traería, está **fuera de la
-  entrega**).
+  conoce.
 - **No toca la app Flutter.**
 - **No cambia `evaluarVentana`.** Queda anotada la tarea de unificar el conteo
   de días hábiles.

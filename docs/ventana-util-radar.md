@@ -361,7 +361,7 @@ v1.1.
 
 ---
 
-## 8 · ¿Sirve el radar para cazar? ¿Vale el raspador?
+## 8 · ¿Sirve el radar para cazar?
 
 **El radar sirve para cazar, con una condición: el trabajo tiene que ocurrir en
 días, no en semanas.**
@@ -373,17 +373,16 @@ días, no en semanas.**
   falta 2 de armado. Cabe por un día.
 - Hoy hay **58 objetivos reales** en el territorio. No es un pozo vacío.
 
-**El raspador vale la pena, y ahora se puede decir cuánto vale.** No arregla
-nada del lado nuestro: arregla los 2 días de la fuente. Eso, sobre una mediana
-de 6 días en mínima cuantía, es **un tercio de la ventana**; y recupera los
-**13.701 procesos históricos (13,1 %)** que hoy llegan muertos — del orden de
-los 29 al mes ya estimados. En menor cuantía el retraso cuesta menos en
-porcentaje (6,3 %) pero sobre una ventana real de ~3 días **cada día pesa más**.
+**Los 2 días de latencia de la fuente, sobre una mediana de 6 días en mínima
+cuantía, son un tercio de la ventana**; y hay **13.701 procesos históricos
+(13,1 %)** que llegan muertos — del orden de 29 al mes. En menor cuantía el
+retraso cuesta menos en porcentaje (6,3 %) pero sobre una ventana real de ~3
+días **cada día pesa más**.
 
 ### HALLAZGO · el portal publica el calendario competitivo completo; el conjunto abierto no
 
-**La cuenta de arriba —«un tercio de la ventana»— subestima el raspador, y hay
-que corregirla.**
+Esto no cambia lo que el radar hace, pero sí **lo que el radar puede llegar a
+saber**, y conviene tenerlo medido y escrito.
 
 > **Evidencia: observación DIRECTA del portal, no medición nuestra.**
 > Giovanny Montes entró a SECOP II el **14-nov-2026** y trajo tres capturas de
@@ -416,61 +415,14 @@ código manda cuando existe, el texto habla cuando no—, así que en **un cuart
 del pozo** el radar está decidiendo solo por texto, con `probable` como mejor
 veredicto posible. El portal publica los UNSPSC de ese cuarto.
 
-**Valuación corregida.** El raspador no vale 2 días sobre 6:
+**Lo que de aquí se conserva** es el inventario de lo que el conjunto abierto
+no trae: el calendario competitivo completo —incluido el único dato que decide
+si una menor cuantía es alcanzable, hoy inaccesible salvo que alguien lea el
+pliego a mano, y cuyo único lugar de registro es nuestro propio documento
+(`patchCronogramaManual`)—, la hora, y la categoría UNSPSC del 26,2 % que llega
+sin código. Son los límites del canal con el que trabajamos.
 
-1. **el calendario competitivo completo** — incluido el único dato que decide
-   si una menor cuantía es alcanzable, hoy inaccesible salvo que alguien lea el
-   pliego a mano (y cuyo único lugar de registro en el mundo es nuestro propio
-   documento, `patchCronogramaManual`);
-2. **la hora**, que en una ventana de 4 días útiles vale hasta un día;
-3. **la categoría UNSPSC** del 26,2 % que hoy llega sin código;
-4. y además los **2 días** de latencia, que era lo único que la cuenta vieja
-   contaba.
-
-### Las dos restricciones de diseño que salen de las mismas capturas
-
-**1 · El cronograma NO está en la lista de resultados, solo en el detalle.** La
-lista trae entidad, referencia, descripción, fase actual y fecha de
-publicación. Entonces el diseño correcto es:
-
-> **la lista para DETECTAR; el detalle solo para lo que ya pasó el léxico.**
-
-Eso es un orden de **~10 aperturas al día**, no 58 ni 729. **Cualquier diseño
-que abra el detalle de todo queda descartado de entrada** — por volumen, por
-cortesía con el portal y porque no hace falta: lo que decide si vale abrir un
-proceso ya está en la lista.
-
-**2 · La sesión: CONDICIÓN RESUELTA.** Se preguntaba si el detalle es visible
-sin cuenta, porque en la primera captura el usuario estaba logueado.
-
-> **Verificado — observación directa de Giovanny Montes, 14-nov-2026, en
-> ventana de incógnito: el detalle del proceso y su cronograma SE VEN SIN
-> INICIAR SESIÓN.** El raspador no dependería de las credenciales de nadie.
-
-**3 · En su lugar queda una condición nueva, y no es bloqueante.** En incógnito
-el portal pidió **verificación (CAPTCHA) varias veces** — probablemente porque
-sin cookies cada petición parece un visitante nuevo. En **navegador normal una
-sola verificación cubre la sesión**.
-
-Lo que falta es una precisión: **cuántas aperturas de detalle aguanta una
-verificación en navegador normal.** Lo prueba Giovanny. Mientras no esté
-medido, se declara como **supuesto a verificar en la construcción**, nunca como
-medido.
-
-### El criterio de corte — decisión tomada, no se revisa
-
-> **Si el portal pide verificación en CADA proceso también en navegador normal,
-> el raspador se descarta.**
-
-Un sitio que verifica en cada página **está declarando que no quiere recorridos
-automáticos**, y rodearlo sería frágil además de incorrecto. En ese escenario
-el camino es el que ya existe: **conjunto abierto para detectar + apertura
-manual de los que pasan el léxico.**
-
-Esto queda escrito para que no se vuelva a discutir cuando aparezca la
-tentación de rodearlo.
-
-**Y lo que ningún raspador arregla: si los 58 vivos de hoy no están en la
+**Y lo que ninguna fuente arregla: si los 58 vivos de hoy no están en la
 bandeja, el problema no es la fuente.** Esa es la medición que sigue, y es la
 que decide si este bloque continúa o se replantea.
 

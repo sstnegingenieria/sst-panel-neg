@@ -144,8 +144,3 @@ No bloquea la entrega. Mide si el radar está mirando donde debe.
 
 ## Fuera de la entrega
 
-- **El raspador.** No es criterio de entrega. Sigue detrás de su compuerta: no
-  toca producción hasta que exista el concepto escrito del abogado de NEG sobre
-  la interpretación conjunta de los capítulos VIII, XI y XIV. El modo
-  descubrimiento, además, detrás del umbral U1 de
-  `docs/tamano-dataset-serie-diaria.md`.
