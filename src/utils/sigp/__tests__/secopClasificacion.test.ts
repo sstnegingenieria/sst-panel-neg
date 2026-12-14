@@ -858,9 +858,9 @@ describe('agregado de la corrida', () => {
   })
 })
 
-// ── La lista negra de la puerta (instrucción 31) ─────────────────────────────
+// ── La lista negra de la puerta ──────────────────────────────────────────────
 
-describe('CLASES_EXCLUIDAS_NEG — la lista negra de la puerta (instruccion 31)', () => {
+describe('CLASES_EXCLUIDAS_NEG — la lista negra de la puerta', () => {
   // Clases de 6 digitos DENTRO de las familias del RUP. Que esten dentro es el
   // punto: si estuvieran fuera, no haria falta ninguna lista.
   const EXCLUIDA = 'V1.72154500'   // 721545, equipo pesado, familia V1.7215
@@ -915,8 +915,8 @@ describe('CLASES_EXCLUIDAS_NEG — la lista negra de la puerta (instruccion 31)'
   })
 
   it('⚠ 721021 (control de plagas) NO esta en la lista, y es a proposito', () => {
-    // Era la candidata grande —353 procesos— y la instruccion 31 la traia
-    // confirmada. Su propio caveat pedia revisar los objetos uno a uno, y al
+    // Era la candidata grande —353 procesos— y venia confirmada para excluir.
+    // El caveat pedia revisar los objetos uno a uno antes de cerrar la lista, y al
     // revisarlos aparecieron 17 contratos de la Aerocivil que son obra civil
     // (canales de drenaje, cerramiento perimetral, franjas de seguridad) por
     // $9.880.041.912, y que NO traen ningun otro codigo principal por el que

@@ -7,7 +7,8 @@ hay acá se aplicó.
 Medición: `scripts/sigp/puerta-clases.pozo.ts`
 (`npx vitest run --config vitest.puerta.config.ts`).
 Ventana fija **2025-12-09 → 2026-12-09** (365 días), léxico **v1.1**, la misma
-ventana de la instrucción 24 para que los números se puedan comparar.
+ventana de la medición del vocabulario, para que los números se puedan
+comparar.
 
 ---
 
@@ -152,7 +153,7 @@ clase con adjudicación probada) y entran **1.353** procesos por ellas.
 
 ## 4 · ⚠ La regla mecánica de la instrucción no sirve sola, y conviene decirlo
 
-La instrucción 28 pide marcar como seguras las clases con «~0 trabajo real de
+El criterio propuesto era marcar como seguras las clases con «~0 trabajo real de
 NEG y alto ruido ajeno». Aplicada mecánicamente sobre mis contadores
 (`con léxico == 0` **y** `núcleo == 0`), eso selecciona **3 clases y 8
 procesos**: ingeniería química, bandas transportadoras y petróleos. Inútil.
@@ -258,7 +259,7 @@ clase.**
 
 ---
 
-## 8 · Lo decidido y construido (instrucción 31)
+## 8 · Lo decidido y construido
 
 Giovanny decidió clase por clase sobre la medición de arriba. Esta sección
 registra qué quedó en el código y qué sigue abierto.
@@ -329,7 +330,7 @@ Tampoco los separa el monto: hay un contrato de saneamiento ambiental
 de la mayoría de los de aeropuerto. Un umbral de presupuesto dejaría entrar ese
 y seguiría perdiendo los de $300M.
 
-**Decisión (instrucción 32): 721021 queda DENTRO, no se excluye.** Los 303
+**Decisión de Giovanny (14-dic-2026): 721021 queda DENTRO, no se excluye.** Los 303
 contratos de fumigación quedan como ruido visible y se bajarán con la capa de
 orden —el historial de trabajo—, no botándolos en la puerta. Perder 17
 contratos reales de obra civil para ahorrarse 303 de ruido no era un buen

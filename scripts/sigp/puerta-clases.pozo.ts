@@ -53,7 +53,8 @@
  * que vengan de esos archivos.
  *
  * VENTANA FIJA (publicación 2025-12-09 → 2026-12-09, 365 días), la misma de la
- * instrucción 24, para que los números se puedan comparar entre mediciones.
+ * medición del vocabulario, para que los números se puedan comparar entre
+ * mediciones.
  *
  * ⚠ TRAMPAS heredadas: el objeto vive en `descripci_n_del_procedimiento`; la
  * clase son los 6 primeros dígitos DESPUÉS del punto (`V1.43222903` → `432229`,
@@ -88,7 +89,7 @@ const SALIDA = process.env.PUERTA_SALIDA ?? null
 /**
  * Clases cuyos objetos se vuelcan ENTEROS, con id.
  *
- * La instrucción 31 pide revisar los 353 objetos de 721021 «uno a uno» antes de
+ * Hay que revisar los 353 objetos de 721021 «uno a uno» antes de
  * dar la exclusión por cerrada, porque la exclusión es por código PRINCIPAL y
  * una obra civil mal clasificada como plagas se perdería sin que nadie lo vea.
  * Un muestreo de 6 no contesta eso.
@@ -96,7 +97,7 @@ const SALIDA = process.env.PUERTA_SALIDA ?? null
 const VOLCADO = new Set(
   (process.env.PUERTA_VOLCADO ?? '').split(',').map(s => s.trim()).filter(s => s !== ''),
 )
-/** Señales de lo que NEG sí hace, para los dos splits que pide la instrucción 31. */
+/** Señales de lo que NEG sí hace, para los dos splits de 721518 y 721516. */
 const PLANTAS_Y_SUBESTACIONES = [
   'PLANTA ELECTRICA', 'PLANTAS ELECTRICAS', 'SUBESTACION', 'SUBESTACIONES',
   'GRUPO ELECTROGENO', 'PLANTA DE EMERGENCIA', 'PLANTA GENERADORA', 'GENERADOR ELECTRICO',
@@ -267,7 +268,7 @@ async function leerHistorico(): Promise<{ filas: FilaHistorico[]; hojas: number;
 /**
  * Mi lectura por palabra clave. Ordena y muestrea; NO decide.
  *
- * Las ajenas salen de las categorías que la instrucción 28 nombra; el núcleo
+ * Las ajenas salen de las categorías nombradas en la medición; el núcleo
  * sale de lo que NEG hace (obra civil, eléctrica, agua, torres). Un objeto
  * puede tocar varias, y los que no tocan ninguna se cuentan aparte en vez de
  * repartirse en la más parecida.
@@ -519,11 +520,11 @@ describe('LIMPIEZA DE LA PUERTA — clases UNSPSC que hoy admite el radar', () =
     }
     p(`   ventana y léxico fijos: ${DESDE}→${HASTA}, ${VOCABULARIO_NEG_VERSION}`)
 
-    // ── §9 Los dos splits que pide la instrucción 31
+    // ── §9 Los dos splits de las clases en duda
     const tocaAlguna = (o: string, claves: readonly string[]) =>
       claves.some(k => norma(o).includes(k))
 
-    p(`\n§9 ¿DÓNDE VIVEN LAS PLANTAS ELÉCTRICAS Y SUBESTACIONES? (instrucción 31 §2)`)
+    p(`\n§9 ¿DÓNDE VIVEN LAS PLANTAS ELÉCTRICAS Y SUBESTACIONES?`)
     p(`   NEG no hace mantenimiento de máquinas SALVO plantas eléctricas y`)
     p(`   subestaciones. La pregunta es entre clases, no dentro de una.`)
     const conPlantas = queEntran.filter(x => tocaAlguna(x.objeto, PLANTAS_Y_SUBESTACIONES))
@@ -537,7 +538,7 @@ describe('LIMPIEZA DE LA PUERTA — clases UNSPSC que hoy admite el radar', () =
       p(`   ${c} · ${n} · ${nombre(c)}`)
     }
 
-    p(`\n§10 721518 — el split que pide la instrucción 31`)
+    p(`\n§10 721518 — plantas eléctricas y subestaciones`)
     const c18 = porClase.get('721518')
     if (c18 === undefined) p(`   (721518 no admitió ningún proceso en esta ventana)`)
     else {
@@ -546,7 +547,7 @@ describe('LIMPIEZA DE LA PUERTA — clases UNSPSC que hoy admite el radar', () =
       for (const x of dentro) p(`      · ${x.id} · ${x.objeto.slice(0, 180)}`)
     }
 
-    p(`\n§11 721516 — el split que pide la instrucción 31`)
+    p(`\n§11 721516 — datacenter y cableado estructurado`)
     const c16 = porClase.get('721516')
     if (c16 === undefined) p(`   (721516 no admitió ningún proceso en esta ventana)`)
     else {
@@ -560,7 +561,7 @@ describe('LIMPIEZA DE LA PUERTA — clases UNSPSC que hoy admite el radar', () =
     for (const clase of VOLCADO) {
       const c = porClase.get(clase)
       p(`\n§12 VOLCADO COMPLETO · ${clase} · ${nombre(clase)} · ${c?.n ?? 0} procesos`)
-      p(`    (la instrucción 31 pide revisarlos uno a uno: la exclusión es por`)
+      p(`    (hay que revisarlos uno a uno: la exclusión es por`)
       p(`     código PRINCIPAL y una obra civil mal clasificada se perdería)`)
       for (const x of c?.todos ?? []) p(`    · ${x.id} · ${x.objeto}`)
     }

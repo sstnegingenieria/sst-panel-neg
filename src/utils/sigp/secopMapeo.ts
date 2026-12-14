@@ -614,10 +614,10 @@ export const CLASES_CON_ADJUDICACION_NEG = [
  * ── ⚠ 721021 (CONTROL DE PLAGAS) NO ESTÁ EN LA LISTA, Y NO ES UN OLVIDO ────
  *
  * Era la candidata grande —353 procesos, el 26 % de lo que la puerta admitía,
- * cero antecedentes de NEG— y la instrucción 31 la traía confirmada. Pero su
- * propio caveat pedía revisar los 353 objetos uno a uno antes de cerrar la
+ * cero antecedentes de NEG— y venía confirmada para excluir. Pero el caveat de
+ * esa decisión pedía revisar los 353 objetos uno a uno antes de cerrar la
  * lista, porque la exclusión es por código PRINCIPAL. Al revisarlos apareció
- * esto:
+ * esto (la medición completa, en `docs/limpieza-puerta-clases.md` §8.3):
  *
  *   De los 326 contratos distintos de la clase, **17 son de la Aerocivil y
  *   son obra civil**: mantenimiento de canales de drenaje de aguas lluvias,
@@ -630,7 +630,7 @@ export const CLASES_CON_ADJUDICACION_NEG = [
  * `V1.72102100` en TODAS sus fases y **ningún otro código principal**. No hay
  * código de obra civil por el que entren igual. Excluir la clase los pierde.
  *
- * Con eso a la vista, Giovanny decidió (instrucción 32): **721021 QUEDA
+ * Con eso a la vista, Giovanny decidió el 14-dic-2026: **721021 QUEDA
  * DENTRO**, no se excluye. Los 303 contratos de fumigación quedan como ruido
  * visible y se bajarán con la capa de orden —el historial de trabajo—, no
  * botándolos en la puerta. Perder 17 contratos reales de obra civil para
