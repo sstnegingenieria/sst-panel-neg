@@ -195,11 +195,12 @@ cuestan:
    Habría que medir si hay una API o un canal con menos latencia — y si existe,
    el radar cambia de fuente, no de criterio.
 
-   > ⚠ **Medido después (14-nov):** el área pública del portal transaccional
-   > está detrás de un **reCAPTCHA** en la entrada, así que leerla de forma
-   > programada no es un camino. No hay canal con menos latencia documentado.
-   > Ver `docs/terminos-secop-acceso-automatizado.md` y la consulta a la mesa
-   > de servicio de Colombia Compra en `docs/consulta-colombia-compra-acceso.md`.
+   > ⚠ **Revisado (14-dic):** no hay canal con menos latencia documentado, y
+   > el área pública del portal transaccional está prevista para consulta
+   > humana, no programada. Queda un solo canal: el conjunto de datos abiertos.
+   > La consulta a la mesa de servicio de Colombia Compra —preguntando si existe
+   > un canal autorizado más oportuno— está en
+   > `docs/consulta-colombia-compra-acceso.md`.
 3. **Revisar la frontera de modalidad** para el caso de la Universidad Militar:
    el régimen especial con ofertas trae listas de precalificados en Bogotá que
    son trabajo de NEG. Hay que medir su volumen antes de proponer nada.

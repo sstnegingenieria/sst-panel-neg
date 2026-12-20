@@ -211,7 +211,8 @@ ellas:
 
 La 3 es la incómoda: produce exactamente la misma huella que la 2 —un número que
 no está— y **no hay consulta al dataset que las separe**. El único testigo de que
-algo se publicó es el portal, y el portal está detrás del reCAPTCHA.
+algo se publicó es el portal, y el portal está previsto para consulta humana:
+no hay forma de interrogarlo a escala.
 
 Así que el testigo admisible es otro, y es el que ya teníamos: **que Giovanny lo
 vio con sus propios ojos.** Por eso estos 14 casos son la muestra correcta —son
@@ -302,8 +303,9 @@ el que recomiendo**, por una razón concreta:
 **(a) Muestra del portal con testimonio independiente.** Tomar N procesos vistos
 en el portal por una persona —no por una máquina— y verificar cuántos llegaron
 al dataset. Es el método directo y el más fuerte como evidencia. Su costo es
-real y hay que decirlo: **el portal está detrás del reCAPTCHA**, así que la
-muestra la tiene que recolectar una persona a mano, proceso por proceso. Con 30
+real y hay que decirlo: **el portal está previsto para consulta humana**, así
+que la muestra la tiene que recolectar una persona a mano, proceso por
+proceso. Con 30
 casos ya se distingue un error puntual de un patrón; con 5 no.
 
 **(b) Densidad de series, sin necesidad de testigo.** Tomar un **mes cerrado**
@@ -311,8 +313,8 @@ casos ya se distingue un error puntual de un patrón; con 5 no.
 de las entidades que publican seguido: un solo dueño, prefijo propio, serie
 numérica. Si el dataset es espejo completo, esas series deben ser densas salvo
 cancelaciones. Un **déficit sistemático de densidad** es evidencia de pérdida a
-escala, y se mide **solo con datos abiertos**, sin portal, sin reCAPTCHA y sin
-que nadie transcriba nada a mano.
+escala, y se mide **solo con datos abiertos**, sin portal y sin que nadie
+transcriba nada a mano.
 
 Las dos condiciones que (b) exige, aprendidas a golpes en §3: la serie tiene que
 ser **densa y de un solo dueño** —el prefijo `IECR` lo comparten tres entidades

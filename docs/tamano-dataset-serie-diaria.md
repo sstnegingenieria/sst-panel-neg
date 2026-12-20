@@ -138,9 +138,9 @@ ellas**, satisfacen las dos condiciones a la vez:
 
 Cumplido U1, la pérdida **deja de ser hipótesis** y pasa lo siguiente, en este
 orden: (a) se anota en este documento con las tres fechas y los tres números;
-(b) **se habilita el diseño del modo descubrimiento** del raspador —hasta
-entonces explícitamente no se diseña, y la medición que lo sostendría ya está
-hecha y guardada en `docs/llave-identidad-licitaciones.md`—; (c) el radar
+(b) la medición de la llave compuesta, guardada en
+`docs/llave-identidad-licitaciones.md`, vuelve a la mesa —hoy no hay un segundo
+canal de descubrimiento, así que es registro y no plan—; (c) el radar
 declara en pantalla que su fuente está podada, por el mismo criterio de «nunca
 un cero silencioso».
 
