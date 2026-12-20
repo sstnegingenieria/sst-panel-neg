@@ -33,7 +33,7 @@ import { createHash } from 'node:crypto'
 import {
   ingerirSecop, sePersiste, PISO_PRESUPUESTO_COP, bajoElPiso, type FilaSecop,
   clasificarProceso, origenCodigoNeg, FAMILIAS_RUP_NEG, CLASES_CON_ADJUDICACION_NEG,
-  CODIGOS_ACEPTADOS_NEG,
+  CODIGOS_ACEPTADOS_NEG, origenEnSecundarios,
 } from '../../src/utils/sigp/secopMapeo'
 import {
   TERMINOS_NEG, NEGATIVOS_NEG, VOCABULARIO_NEG_VERSION, normalizarObjeto,
@@ -423,23 +423,27 @@ describe('telecom / familia 43 — medición', () => {
     p(`  sin ninguno de los dos (el ruido probable): ${frac(ninguno.length, nuevosTP.length)}`)
     p(`  por familia del código PRINCIPAL: ${contar(nuevosTP, x => (x.principal ?? 'sin principal').slice(0, 4)).slice(0, 15).map(([k, n]) => `${k} ${n}`).join(' · ')}`)
 
-    // ── ¿Cuánto bajaría el cajón con los cortes obvios? ──
-    // No para decidirlo acá: para que la decisión tenga números al lado.
-    p('\n── Si el cajón se quisiera más angosto: cuánto deja cada corte ──')
+    // ── EL FRENO DE LÉXICO: qué deja entrar y qué deja afuera ──
+    // La regla exige secundario Y texto. Acá se mide lo que el freno rechaza,
+    // porque un freno que nadie mide es una suposición con cara de regla.
+    p('\n── El freno de léxico: lo que rechaza ──')
     const TOPE_NEG = 5_000_000_000
-    const cortes: Array<[string, (x: Proc) => boolean]> = [
-      ['tal como está (territorio, >= piso)', () => true],
-      ['+ solo si el secundario es FAMILIA del RUP (7210/7215/8110)',
-        x => x.codigos.some(c => /^(7210|7215|8110)/.test(c))],
-      ['+ solo por debajo del tope de NEG ($5.000M)', x => x.doc.presupuesto_oficial <= TOPE_NEG],
-      ['+ solo si ADEMÁS el léxico NEG coincide', x => x.c.terminos.length > 0],
-      ['+ léxico NEG Y por debajo del tope',
-        x => x.c.terminos.length > 0 && x.doc.presupuesto_oficial <= TOPE_NEG],
-      ['+ léxico (NEG o telecom fuerte) Y por debajo del tope',
-        x => (x.c.terminos.length > 0 || x.fuerte.length > 0) && x.doc.presupuesto_oficial <= TOPE_NEG],
-    ]
-    for (const [etq, f] of cortes) p(`  ${String(nuevosTP.filter(f).length).padStart(5)}  ${etq}`)
-    p(`  (referencia: el radar persiste hoy, en esta misma cosecha y filtro, ${CAJON.filter(x => x.enTerritorio && sobrePiso(x) && x.capturado && x.c.senal !== 'codigo_en_secundarios').length} por código principal)`)
+    const reconocidos = CAJON.filter(x =>
+      x.enTerritorio && sobrePiso(x) && x.c.familia !== 'familia_neg'
+      && origenEnSecundarios(x.codigos) !== null)
+    const frenados = reconocidos.filter(x => x.c.senal !== 'codigo_en_secundarios')
+    p(`  reconocidos por secundario (territorio, >= piso, principal no-NEG): ${reconocidos.length}`)
+    p(`  de esos, ENTRAN (texto de NEG coincide): ${frac(nuevosTP.length, reconocidos.length)}`)
+    p(`  de esos, FRENADOS (texto no habla): ${frac(frenados.length, reconocidos.length)}`)
+    p(`  frenados por encima del tope de NEG ($5.000M), o sea obra que no podríamos tomar: ${frenados.filter(x => x.doc.presupuesto_oficial > TOPE_NEG).length}`)
+
+    // La pregunta que deja abierta el freno: entre los frenados hay telecom.
+    const frenadosTel = frenados.filter(x => x.fuerte.length > 0)
+    p(`\n  DE LOS FRENADOS, los que SÍ hablan telecom fuerte: ${frenadosTel.length}`)
+    p('  (el léxico de NEG es de mantenimiento de EDIFICACIONES; telecom es otro idioma,')
+    p('   así que un proceso de torres queda frenado aunque sea trabajo nuestro)')
+    for (const x of frenadosTel.slice(0, 20)) p(`    · ${linea(x)}`)
+    p(`\n  Si el freno admitiera «léxico NEG O telecom fuerte», el cajón sería: ${nuevosTP.length + frenadosTel.length} (hoy ${nuevosTP.length})`)
 
     p('\n── Los 30 más grandes del cajón (territorio, >= piso) ──')
     for (const x of [...nuevosTP].sort((a, b) => b.doc.presupuesto_oficial - a.doc.presupuesto_oficial).slice(0, 30)) {

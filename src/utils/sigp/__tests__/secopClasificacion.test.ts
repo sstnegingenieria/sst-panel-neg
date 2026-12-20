@@ -26,7 +26,7 @@ import {
 } from '../../../types/sigp/vocabularioNeg'
 import {
   clasificarProceso, sePersiste, VEREDICTOS_PERSISTIBLES,
-  CODIGOS_ACEPTADOS_NEG, digitosCategoria, categoriasSecundarias,
+  CODIGOS_ACEPTADOS_NEG, digitosCategoria, categoriasSecundarias, origenEnSecundarios,
   fechaReferencia, colapsarPorProceso, mapearProceso, ingerirSecop,
   construirResumenCorrida, CAMPO_SECOP, texto,
   CLASES_CON_ADJUDICACION_NEG, CATALOGO_UNSPC_NEG, FAMILIAS_RUP_NEG,
@@ -905,11 +905,39 @@ describe('codigo_en_secundarios — el cajon de menor confianza', () => {
   const OBJ_NEG = 'MANTENIMIENTO Y ADECUACION DE LA INFRAESTRUCTURA FISICA DE LA SEDE'
   const sec = (s: readonly string[]) => ({ secundarios: s })
 
-  it('principal fuera + secundario en familia -> PROBABLE, no SI', () => {
-    const c = clasificarProceso('V1.72141100', OBJ_AJENO, TERMINOS_NEG, sec(['72103300']))
+  it('principal fuera + secundario en familia + TEXTO -> PROBABLE, no SI', () => {
+    const c = clasificarProceso('V1.72141100', OBJ_NEG, TERMINOS_NEG, sec(['72103300']))
     expect(c.veredicto).toBe('probable')
     expect(c.senal).toBe('codigo_en_secundarios')
     expect(sePersiste(c.veredicto)).toBe(true)
+  })
+
+  it('EL FRENO: secundario aceptado pero el texto NO habla -> NO, y se cuenta', () => {
+    // Se exigen las dos cosas. Con el secundario solo, el cajón media 2.052
+    // procesos/ano y tres cuartas partes no traian una palabra del lexico.
+    const c = clasificarProceso('V1.72141100', OBJ_AJENO, TERMINOS_NEG, sec(['72103300']))
+    expect(c.veredicto).toBe('no')
+    expect(sePersiste(c.veredicto)).toBe(false)
+    // Cae por su codigo principal y queda contado ahi: no se descarta callado.
+    expect(c.senal).toBe('codigo_fuera_de_familia')
+  })
+
+  it('LA OBRA GIGANTE: ingenieria civil de secundario sin lexico NO entra', () => {
+    // El caso que mas pesaba en la medicion: obras mayores donde la entidad
+    // lista 811015 entre las categorias del contrato. Decenas de miles de
+    // millones, muy por encima de lo que NEG puede tomar.
+    const ptar: FilaSecop = {
+      ...una('minima_limpia'),
+      id_del_proceso: 'CO1.REQ.PTAR1',
+      codigo_principal_de_categoria: 'V1.72121500',
+      categorias_adicionales: 'V1.72152700,V1.81101500',
+      precio_base: '164393302737',
+      descripci_n_del_procedimiento:
+        'CONSTRUCCION Y PUESTA EN MARCHA DE LA PLANTA DE TRATAMIENTO DE AGUAS RESIDUALES PTAR FASE I',
+    } as FilaSecop
+    const rep = ingerirSecop([ptar], hash)
+    expect(rep.registros.find(x => x.doc.id_secop === 'CO1.REQ.PTAR1')).toBeUndefined()
+    expect(rep.por_senal.codigo_en_secundarios).toBe(0)
   })
 
   it('un secundario NUNCA produce SI, ni con el texto de acuerdo', () => {
@@ -920,6 +948,14 @@ describe('codigo_en_secundarios — el cajon de menor confianza', () => {
     expect(c.senal).toBe('codigo_en_secundarios')
   })
 
+  it('la Pieza 1 NO depende del lexico: 43222903 de principal sigue en SI', () => {
+    // El codigo suelto es una aceptacion por codigo, no por texto. Exigirle
+    // lexico seria cambiarle la naturaleza.
+    const c = clasificarProceso('V1.43222903', OBJ_AJENO, TERMINOS_NEG)
+    expect(c.veredicto).toBe('si')
+    expect(c.origen_codigo).toBe('codigo')
+  })
+
   it('el principal MANDA: si ya es de NEG, el secundario no lo baja', () => {
     const c = clasificarProceso('V1.72101500', OBJ_AJENO, TERMINOS_NEG, sec(['43221700']))
     expect(c.veredicto).toBe('si')
@@ -928,14 +964,20 @@ describe('codigo_en_secundarios — el cajon de menor confianza', () => {
 
   it('tambien rescata cuando NO hay principal todavia', () => {
     // Lo recien publicado llega sin codigo principal; si la entidad ya declaro
-    // uno nuestro de secundario, no hay razon para esperar.
-    const c = clasificarProceso(null, OBJ_AJENO, TERMINOS_NEG, sec(['83101800']))
+    // uno nuestro de secundario y el texto acompana, no hay razon para esperar.
+    const c = clasificarProceso(null, OBJ_NEG, TERMINOS_NEG, sec(['83101800']))
     expect(c.veredicto).toBe('probable')
     expect(c.senal).toBe('codigo_en_secundarios')
   })
 
+  it('sin principal, con secundario y SIN texto, tampoco entra', () => {
+    const c = clasificarProceso(null, OBJ_AJENO, TERMINOS_NEG, sec(['83101800']))
+    expect(c.veredicto).toBe('no')
+    expect(sePersiste(c.veredicto)).toBe(false)
+  })
+
   it('el codigo suelto tambien vale de secundario', () => {
-    const c = clasificarProceso('V1.43221700', OBJ_AJENO, TERMINOS_NEG, sec(['43222903']))
+    const c = clasificarProceso('V1.43221700', OBJ_NEG, TERMINOS_NEG, sec(['43222903']))
     expect(c.veredicto).toBe('probable')
     expect(c.senal).toBe('codigo_en_secundarios')
   })
@@ -960,7 +1002,7 @@ describe('codigo_en_secundarios — el cajon de menor confianza', () => {
   })
 
   it('el territorio se sigue aplicando DESPUES, y deja huella', () => {
-    const c = clasificarProceso('V1.72141100', OBJ_AJENO, TERMINOS_NEG,
+    const c = clasificarProceso('V1.72141100', OBJ_NEG, TERMINOS_NEG,
       { departamento: 'Valle del Cauca', secundarios: ['72103300'] })
     expect(c.veredicto).toBe('no')
     expect(c.senal).toBe('fuera_de_territorio')
@@ -1007,25 +1049,50 @@ describe('el caso real que abrio esto: IDIGER, de punta a punta', () => {
       + 'DE MONITOREO, INCLUYENDO INSTALACIÓN DE SUS LÍNEAS DE VIDA Y MEMORIAS DE CÁLCULO',
   } as FilaSecop
 
-  it('entra, y entra como PROBABLE por secundario', () => {
-    const rep = ingerirSecop([idiger], hash)
-    const r = rep.registros.find(x => x.doc.id_secop === 'CO1.REQ.11452254')
-    expect(r, 'IDIGER tiene que crear documento').toBeDefined()
-    expect(r!.meta.clasificacion.veredicto).toBe('probable')
-    expect(r!.meta.clasificacion.senal).toBe('codigo_en_secundarios')
-    expect(rep.por_senal.codigo_en_secundarios).toBe(1)
-  })
+  it('HOY NO ENTRA, y la razón es el léxico, no el código', () => {
+    // MEDIDO, y hay que decirlo claro: con el freno de léxico puesto, el caso
+    // que abrió todo esto NO entra. Su código secundario `72103300` sí es
+    // nuestro —la Pieza 2 lo reconoce—, pero su texto no trae NI UNO de los 43
+    // términos del léxico de NEG, que es un vocabulario de mantenimiento de
+    // EDIFICACIONES (adecuaciones locativas, cubiertas, infraestructura
+    // física). `MANTENIMIENTO` suelto no es término —lo son compuestos como
+    // `MANTENIMIENTO INFRAESTRUCTURA`— e `INFRAESTRUCTURA` no aparece en el
+    // objeto. Lo que IDIGER habla es TELECOMUNICACIONES, que es otro idioma.
+    //
+    // Esta prueba fija el hecho para que la decisión se tome sobre el dato: si
+    // se quiere que IDIGER entre, el freno no puede ser solo el léxico de NEG.
+    const c = clasificarProceso('V1.72141100', idiger.descripci_n_del_procedimiento as string,
+      TERMINOS_NEG, { secundarios: ['43221700', '43222600', '43222900', '72103300'] })
+    expect(c.terminos, 'ni un término del léxico de NEG').toEqual([])
+    expect(c.bloqueado_por, 'y no es que un negativo lo vetara').toBe(null)
+    expect(origenEnSecundarios(['43221700', '43222600', '43222900', '72103300']))
+      .toEqual({ codigo: '72103300', origen: 'familia' })
 
-  it('su 43222900 NO es lo que lo rescata: lo rescata el 72103300', () => {
-    // Si alguien «arreglara» la comparacion a prefijo de clase, este test
-    // seguiria pasando por la razon equivocada. Por eso se prueba quitando el
-    // 72103300 y dejando el resto: tiene que volver a NO.
-    const sin7210: FilaSecop = {
-      ...idiger,
-      categorias_adicionales: 'V1.43221700,V1.43222600,V1.43222900,V1.72141100',
-    } as FilaSecop
-    const rep = ingerirSecop([sin7210], hash)
+    const rep = ingerirSecop([idiger], hash)
     expect(rep.registros.find(x => x.doc.id_secop === 'CO1.REQ.11452254')).toBeUndefined()
     expect(rep.por_senal.codigo_en_secundarios).toBe(0)
+  })
+
+  it('con el texto de NEG encima, el mismo proceso SÍ entraría', () => {
+    // El contrafáctico, para que quede claro que lo único que falta es el
+    // texto: mismo código principal y mismos secundarios, objeto de NEG.
+    const conTexto: FilaSecop = {
+      ...idiger,
+      descripci_n_del_procedimiento:
+        'MANTENIMIENTO DE LA INFRAESTRUCTURA FISICA Y ADECUACIONES LOCATIVAS DE LA SEDE',
+    } as FilaSecop
+    const rep = ingerirSecop([conTexto], hash)
+    const r = rep.registros.find(x => x.doc.id_secop === 'CO1.REQ.11452254')
+    expect(r, 'con léxico sí crea documento').toBeDefined()
+    expect(r!.meta.clasificacion.veredicto).toBe('probable')
+    expect(r!.meta.clasificacion.senal).toBe('codigo_en_secundarios')
+  })
+
+  it('su 43222900 NO es lo que lo reconoce: es el 72103300', () => {
+    // Si alguien «arreglara» la comparacion a prefijo de clase, nadie se
+    // enteraria. Se prueba quitando el 72103300 y dejando el resto: el
+    // reconocimiento por secundario tiene que apagarse.
+    expect(origenEnSecundarios(['43221700', '43222600', '43222900', '72141100'])).toBe(null)
+    expect(origenCodigoNeg('V1.43222900')).toBe(null)
   })
 })

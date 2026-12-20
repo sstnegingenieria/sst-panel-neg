@@ -893,22 +893,38 @@ export function clasificarProceso(
       terminos: hallados,
       descartado_con_texto_coincidente: false,
     }
-  } else if (secundario !== null) {
-    // ── EL RESCATE POR CÓDIGO SECUNDARIO ──
+  } else if (secundario !== null && coincide) {
+    // ── EL RESCATE POR CÓDIGO SECUNDARIO: CÓDIGO **Y** TEXTO ──
     //
     // El principal no es de NEG (o no existe todavía), pero la entidad declaró
-    // trabajo nuestro en una categoría secundaria. Entra, y entra en el cajón
-    // de MENOR confianza: `probable`, nunca `si`.
+    // trabajo nuestro en una categoría secundaria Y el objeto habla nuestro
+    // idioma. Entra en el cajón de MENOR confianza: `probable`, nunca `si`.
     //
     // Por qué `probable` y no `si`: un secundario dice que el proceso INCLUYE
-    // esto, no que SEA esto. El caso que abrió la puerta —un reforzamiento
-    // estructural con `721033` de secundario— es trabajo real; pero por la
-    // misma vía entra un suministro de equipos que de paso instala un tablero.
-    // Los dos merecen mirarse; ninguno merece el mismo cajón que un proceso
-    // cuyo código principal ya es nuestro.
+    // esto, no que SEA esto. El caso que abrió la puerta —un mantenimiento de
+    // torres con `721033` de secundario— es trabajo real; pero por la misma
+    // vía entra un suministro de equipos que de paso instala un tablero. Los
+    // dos merecen mirarse; ninguno merece el mismo cajón que un proceso cuyo
+    // código principal ya es nuestro.
     //
-    // Va DESPUÉS de la familia y ANTES del texto, que es el orden de fuerza de
-    // la evidencia: código principal, código secundario, palabras.
+    // POR QUÉ SE EXIGEN LAS DOS COSAS, y no basta el código secundario:
+    // se midió antes de desplegar. Solo con el secundario entraban 2.052
+    // procesos/año en territorio sobre el piso —un 50 % más de lo que la
+    // bandeja persiste hoy— y 74,7 % de ellos no traía una sola palabra del
+    // léxico. Lo que llegaba de más grande eran obras mayores donde la entidad
+    // listó `811015` (ingeniería civil) entre las categorías del contrato:
+    // plantas de tratamiento y comandos de policía de decenas de miles de
+    // millones, muy por encima de lo que NEG puede tomar. Exigir también el
+    // texto deja el cajón en ~503/año. Giovanny lo decidió así el 20-dic-2026;
+    // la medición está en `docs/escape-telecom-secundarios.md` §4.
+    //
+    // Si el secundario coincide y el texto NO, el proceso cae por su código
+    // principal (`codigo_fuera_de_familia`) y queda contado ahí: no se
+    // descarta en silencio.
+    //
+    // Va DESPUÉS de la familia y ANTES del texto solo, que es el orden de
+    // fuerza de la evidencia: código principal, código secundario + palabras,
+    // palabras solas.
     v = {
       ...base,
       veredicto: 'probable',

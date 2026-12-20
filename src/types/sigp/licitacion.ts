@@ -295,7 +295,10 @@ export type SenalClasificacion =
   | 'texto_vetado'
   /**
    * El código PRINCIPAL no es de NEG —o todavía no existe—, pero la entidad
-   * declaró trabajo nuestro en una categoría SECUNDARIA.
+   * declaró trabajo nuestro en una categoría SECUNDARIA **y** el objeto habla
+   * nuestro idioma. Se exigen las dos cosas: con el secundario solo, el cajón
+   * medía 2.052 procesos/año y tres cuartas partes no traían una palabra del
+   * léxico.
    *
    * Señal aparte, y no `texto_coincide`, porque la evidencia es de otra clase:
    * acá habló un código declarado por la entidad, no unas palabras del objeto.
