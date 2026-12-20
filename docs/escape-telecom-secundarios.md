@@ -163,8 +163,22 @@ más**. Son tres grupos:
 | Mantenimiento de la terminal y la **torre de control** de aeropuertos (Magangué, Plato, Mompox) y un ascensor para la de Quibdó | 5 | Mantenimiento de terminal aérea. Discutible en los dos sentidos. |
 | Mantenimiento de la **torre de alturas** de un centro agroindustrial | 2 | Torre de entrenamiento para trabajo en alturas. Discutible, y la más cercana al oficio. |
 
-Agregar `TORRE CONTROL` traería los 5; agregar `TORRE ALTURAS`, los 2. Ninguna
-decisión las ha incluido, así que no están.
+Agregar `TORRE CONTROL` traería los 5; agregar `TORRE ALTURAS`, los 2.
+
+**Decidido el 20-dic-2026:** Giovanny aprobó la lista de 20 términos tal como
+está y dejó las dos fuera, con la razón de que NEG no hace obra de aeropuertos ni
+torres de entrenamiento. No es un olvido: quien quiera agregarlas tiene que
+cambiar esa decisión.
+
+> **Tensión anotada.** La clase `721021` («control de plagas») se mantuvo DENTRO
+> del radar en diciembre justamente por **17 contratos de obra civil de la
+> Aerocivil** —unos $9.900 millones, sin otro código por donde entraran— y esa
+> decisión sigue vigente; su medición está en `limpieza-puerta-clases.md`, y el
+> cambio que la aplica todavía no ha llegado a `main`. Los 5 procesos
+> que `TORRE DE CONTROL` dejaría entrar son mantenimiento de terminal aérea de
+> esa misma entidad. Las dos decisiones descansan sobre premisas opuestas sobre
+> si la obra de aeropuertos es trabajo de NEG. Acá no se resuelve ninguna: queda
+> escrito para que la próxima persona no lo descubra midiendo.
 
 Contados por contrato y no por fase: los 7 que entran son **4 contratos** (la
 torre autosoportada de 35 m, los mástiles y antenas, las líneas de vida y el de

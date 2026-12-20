@@ -97,9 +97,22 @@ export const NEGATIVOS_NEG: readonly string[] = VOCABULARIO_JSON.negativos ?? []
  * aparecen en la fuente: «MÁSTILES Y/O ANTENAS (AUTOSOPORTADAS, RIENDADAS…)»
  * no tiene la palabra torre en ninguna parte.
  *
- * NO están, y es a propósito: `TORRE DE CONTROL` (mantenimiento de terminal de
- * aeropuerto) y `TORRE DE ALTURAS` (torre de entrenamiento). Son discutibles en
- * los dos sentidos y ninguna decisión las ha incluido.
+ * NO están, y es una DECISIÓN TOMADA, no un olvido: `TORRE DE CONTROL`
+ * (mantenimiento de terminal de aeropuerto, 5 procesos medidos) y
+ * `TORRE DE ALTURAS` (torre de entrenamiento, 2). Giovanny las dejó afuera el
+ * 20-dic-2026 al aprobar esta lista, con la razón de que NEG no hace obra de
+ * aeropuertos ni torres de entrenamiento. Quien quiera agregarlas tiene que
+ * cambiar esa decisión, no completar la lista.
+ *
+ * Queda una tensión anotada, y es mejor que esté escrita: la clase `721021`
+ * («control de plagas») se mantuvo DENTRO del radar en diciembre justamente por
+ * 17 contratos de obra civil de la Aerocivil —unos $9.900 millones, sin otro
+ * código por donde entraran—, y los 5 procesos que `TORRE DE CONTROL` dejaría
+ * entrar son mantenimiento de terminal aérea de esa misma entidad. Las dos
+ * decisiones descansan sobre premisas opuestas sobre si la obra de aeropuertos
+ * es trabajo de NEG. Ninguna se toca acá. La medición de aquella está en
+ * `docs/limpieza-puerta-clases.md`; la de ésta, en
+ * `docs/escape-telecom-secundarios.md` §4.4.
  */
 export const TERMINOS_TELECOM_ALTURAS: readonly string[] = [
   // Telecom, inequívocas por sí solas
