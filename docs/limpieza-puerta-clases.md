@@ -7,7 +7,8 @@ hay acá se aplicó.
 Medición: `scripts/sigp/puerta-clases.pozo.ts`
 (`npx vitest run --config vitest.puerta.config.ts`).
 Ventana fija **2025-12-09 → 2026-12-09** (365 días), léxico **v1.1**, la misma
-ventana de la instrucción 24 para que los números se puedan comparar.
+ventana de la medición del vocabulario, para que los números se puedan
+comparar.
 
 ---
 
@@ -152,7 +153,7 @@ clase con adjudicación probada) y entran **1.353** procesos por ellas.
 
 ## 4 · ⚠ La regla mecánica de la instrucción no sirve sola, y conviene decirlo
 
-La instrucción 28 pide marcar como seguras las clases con «~0 trabajo real de
+El criterio propuesto era marcar como seguras las clases con «~0 trabajo real de
 NEG y alto ruido ajeno». Aplicada mecánicamente sobre mis contadores
 (`con léxico == 0` **y** `núcleo == 0`), eso selecciona **3 clases y 8
 procesos**: ingeniería química, bandas transportadoras y petróleos. Inútil.
@@ -255,3 +256,106 @@ clase.**
 - Cosecha completa: 44.913 filas leídas contra 44.913 declaradas, verificado
   con `verificarCosecha`.
 - Ventana y léxico fijos: 2025-12-09 → 2026-12-09, v1.1.
+
+---
+
+## 8 · Lo decidido y construido
+
+Giovanny decidió clase por clase sobre la medición de arriba. Esta sección
+registra qué quedó en el código y qué sigue abierto.
+
+### 8.1 · La lista negra, y por qué va donde va
+
+`CLASES_EXCLUIDAS_NEG` en `src/utils/sigp/secopMapeo.ts`, evaluada **antes** de
+la familia en `clasificarProceso`. Si corriera después no correría nunca: estas
+clases están **dentro** de las familias del RUP, así que la primera rama ya las
+habría dado por `si`. Hay un test de control negativo que lo fija.
+
+Lleva **señal propia**, `codigo_en_clase_excluida`, y no `codigo_fuera_de_familia`
+—que es lo que saldría solo—. No es lo mismo «este código nunca fue nuestro»
+que «este código es de nuestra familia y lo sacamos a propósito»: con señal
+propia el aporte de la lista se mide corrida por corrida, igual que el de
+`CLASES_CON_ADJUDICACION_NEG`.
+
+El registro conserva `familia: 'familia_neg'` y `origen_codigo: 'familia'`, que
+es la verdad: el código **sí** estaba en una familia de NEG. Y
+`descartado_con_texto_coincidente` guarda si el texto coincidía — el **costo**
+de la exclusión, el número que hay que poder mirar en tres meses.
+
+**No se duplica en la consulta SoQL.** Se podría agregar un `NOT starts_with`
+a `clausulaFamilias` y ahorrar filas; no se hace, porque el radar ingiere en
+modo `radar` donde esa cláusula ni corre, y tener el criterio en dos lugares es
+tener dos criterios que pueden separarse sin que nada avise.
+
+### 8.2 · Las tres que quedaron excluidas
+
+| clase | procesos que deja fuera | nombre oficial |
+|---|---|---|
+| 721545 | 77 | Mantenimiento e instalación de equipo pesado |
+| 721510 | 24 | Calderas y hornos — NEG no hace calderas |
+| 721542 | 25 | Instalación de instrumentación — NEG no hace instrumentación |
+
+**126 procesos** de los 6.385 que la puerta admitía (2,0 %).
+
+### 8.3 · ⚠ 721021 (Control de plagas) NO quedó excluida, y no es un olvido
+
+Era la candidata grande —353 procesos, el 26 % de lo que entraba, cero
+antecedentes de NEG— y venía confirmada. Su propio caveat pedía revisar los 353
+objetos uno a uno antes de cerrar la lista, porque la exclusión es por código
+**principal**. Al revisarlos apareció esto:
+
+De los **326 contratos distintos** de la clase (los 353 procesos incluyen fases
+del mismo contrato; contarlos por proceso infla el presupuesto al doble o al
+triple):
+
+| grupo | contratos | presupuesto |
+|---|---|---|
+| **Aerocivil + obra civil** | **17** | **$9.880.041.912** |
+| aeropuerto, sin señal de obra (rocería de lotes y estaciones) | 6 | $1.198.077.534 |
+| fumigación y sanidad | 303 | $11.440.584.574 (mediana **$17.000.000**) |
+
+Los 17 son mantenimiento de **canales de drenaje de aguas lluvias**,
+**cerramiento perimetral**, **franjas y zonas de seguridad**, **lado aire** y
+áreas no concesionadas, en los aeropuertos de Valledupar, Plato, Tumaco, Pasto,
+Armenia, Popayán, Buenaventura, Barranquilla y Santa Marta. Van de $70M a
+$1.500M.
+
+**Y la salvaguarda no los cubre.** Se verificó en SECOP, proceso por proceso,
+que traen `V1.72102100` en **todas** sus fases y **ningún otro código
+principal**: no hay código de obra civil por el que entren igual. Excluir la
+clase los pierde enteros.
+
+Tampoco los separa el monto: hay un contrato de saneamiento ambiental
+(desinfección, desinsectación, desratización) de **$1.025.000.000**, por encima
+de la mayoría de los de aeropuerto. Un umbral de presupuesto dejaría entrar ese
+y seguiría perdiendo los de $300M.
+
+**Decisión de Giovanny (14-dic-2026): 721021 queda DENTRO, no se excluye.** Los 303
+contratos de fumigación quedan como ruido visible y se bajarán con la capa de
+orden —el historial de trabajo—, no botándolos en la puerta. Perder 17
+contratos reales de obra civil para ahorrarse 303 de ruido no era un buen
+cambio.
+
+Hay un test que fija que 721021 **no** está en la lista, para que nadie
+«complete» la lista sin leer esta medición.
+
+### 8.4 · Lo que resolvió la lectura de las dos clases en duda
+
+**721518 — NO se excluye.** De sus 121 procesos, **7 son plantas eléctricas y
+subestaciones** (Biblioteca Pública Piloto de Medellín, Escuela Tecnológica,
+conjuntos residenciales, Unidad Administrativa), que es exactamente la
+excepción que Giovanny marcó. Dato de contexto: el grueso de ese trabajo vive
+en otras clases — 721515 (61), 721015 (21), 721543 (14), 811017 (9) —, así que
+721518 aporta 7 de 130; pero 7 contratos reales no son cero.
+
+**721516 — NO se excluye.** De sus 89, **5 son datacenter, rack de
+comunicaciones y cableado estructurado** (Alcaldía de Gachancipá, Armada
+Nacional, Policía Metropolitana del Valle de Aburrá), que es la
+infraestructura de telecomunicaciones que NEG sí hace. Lo claramente ajeno
+—casco de buque en dique seco, videovigilancia pura— se queda dentro de la
+clase y se manejará con la capa de orden.
+
+### 8.5 · Lo que sigue sin tocarse
+
+721512 (HVAC/aire acondicionado) se queda: NEG hace aire acondicionado. Todo el
+grupo B de §5.2 se queda. El 1c y la bandera de manifestación no se tocaron.

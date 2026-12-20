@@ -293,6 +293,18 @@ export type SenalClasificacion =
    * léxico.
    */
   | 'texto_vetado'
+  /**
+   * El código está DENTRO de una familia del RUP y aun así no entra: su clase
+   * de 6 dígitos está en `CLASES_EXCLUIDAS_NEG`.
+   *
+   * Señal aparte de `codigo_fuera_de_familia` a propósito. No es lo mismo
+   * «este código nunca fue nuestro» que «este código es de nuestra familia y
+   * lo sacamos a propósito»: con señal propia, el aporte de la lista negra se
+   * mide corrida por corrida —cuántos saca y de esos cuántos tenían texto
+   * coincidente, que es el costo— en vez de quedar diluido entre los
+   * descartes de siempre.
+   */
+  | 'codigo_en_clase_excluida'
   | 'codigo_fuera_de_familia'
   | 'texto_coincide'
   | 'sin_codigo_ni_texto'
@@ -628,6 +640,7 @@ export const SENAL_LABEL: Record<SenalClasificacion, string> = {
   codigo_en_clase_con_texto: 'Código con adjudicación probada, y el objeto concuerda',
   codigo_en_clase_sin_texto: 'Código con adjudicación probada — el texto no dice nada',
   texto_coincide: 'El objeto coincide con el léxico',
+  codigo_en_clase_excluida: 'Clase excluida de la puerta',
   codigo_fuera_de_familia: 'Código fuera de la familia',
   texto_vetado: 'El objeto habla de algo que NEG no hace',
   sin_codigo_ni_texto: 'Ni código ni texto',
