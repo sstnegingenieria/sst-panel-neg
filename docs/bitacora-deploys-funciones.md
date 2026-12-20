@@ -10,3 +10,4 @@ artefactos distintos y mezclarlos haria mentir a las dos tablas.
 | 2026-11-12T03:24:30Z | radar | 90b8c3c | #251 #252 | 2 | - | giovanny.montes@negingenieria.com | OK |
 | 2026-11-14T05:16:21Z | radar | b155e0c | #271 #276 | 2 | - | giovanny.montes@negingenieria.com | OK |
 | 2026-12-10T00:49:20Z | radar | 44e159d | #279 #303 #304 #310 #312 #316 | 3 | lic-avisarCierreLicitaciones | giovanny.montes@negingenieria.com | OK |
+| 2026-12-20T19:45:27Z | radar | d75deeb | #335 #330 | 3 | - | giovanny.montes@negingenieria.com | OK |
