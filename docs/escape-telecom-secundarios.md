@@ -165,20 +165,67 @@ más**. Son tres grupos:
 
 Agregar `TORRE CONTROL` traería los 5; agregar `TORRE ALTURAS`, los 2.
 
-**Decidido el 20-dic-2026:** Giovanny aprobó la lista de 20 términos tal como
-está y dejó las dos fuera, con la razón de que NEG no hace obra de aeropuertos ni
-torres de entrenamiento. No es un olvido: quien quiera agregarlas tiene que
-cambiar esa decisión.
+**Decidido el 20-dic-2026:** las dos quedan fuera. No es un olvido: quien quiera
+agregarlas tiene que cambiar esa decisión.
 
-> **Tensión anotada.** La clase `721021` («control de plagas») se mantuvo DENTRO
-> del radar en diciembre justamente por **17 contratos de obra civil de la
-> Aerocivil** —unos $9.900 millones, sin otro código por donde entraran— y esa
-> decisión sigue vigente; su medición está en `limpieza-puerta-clases.md`, y el
-> cambio que la aplica todavía no ha llegado a `main`. Los 5 procesos
-> que `TORRE DE CONTROL` dejaría entrar son mantenimiento de terminal aérea de
-> esa misma entidad. Las dos decisiones descansan sobre premisas opuestas sobre
-> si la obra de aeropuertos es trabajo de NEG. Acá no se resuelve ninguna: queda
-> escrito para que la próxima persona no lo descubra midiendo.
+### 4.5 Dónde quedó el límite con la obra de aeropuertos
+
+No es «aeropuertos sí» o «aeropuertos no». El criterio (Giovanny, 20-dic-2026)
+corta por el **tipo de trabajo**, no por la entidad:
+
+| De la Aerocivil, es línea de NEG | No lo es |
+|---|---|
+| Torre de telecomunicaciones | Torre de control |
+| Estación base de telecomunicaciones | Terminal aérea |
+| Luces de obstrucción y balizaje | |
+| Línea de vida vertical | |
+
+### 4.6 Qué aportaron de verdad los términos del criterio de aeropuertos
+
+Medido el 20-dic, misma ventana y filtros. El cajón pasa de **504 a 507**: **+3
+procesos/año**. Los dos grupos aportan cosas muy distintas.
+
+**(a) Estación base, luces de obstrucción, balizaje → +0.** No es que entren con
+ruido: es que **no hay a qué entrarle**. Medido sobre el mismo campo que lee el
+clasificador (`descripci_n_del_procedimiento`), en 365 días:
+
+| Expresión | Todo el país | Territorio + 4 modalidades |
+|---|---|---|
+| `BALIZAJE` | **0** | 0 |
+| «luces de obstrucción» | **0** | 0 |
+| «luz de obstrucción» | **0** | 0 |
+| «estación base» (adyacente) | 9 | **0** |
+
+Los términos son correctos por criterio y quedan puestos, pero hoy son **inertes**.
+Conviene decirlo para que nadie crea que el cambio hizo algo que no hizo.
+
+**(b) Pararrayos y puesta a tierra → +3**, y son de tres clases distintas:
+
+| Proceso | Término | Qué es | ¿Es lo que se buscaba? |
+|---|---|---|---|
+| Mantenimiento y actualización de los sistemas de energía eléctrica, protección y **puesta a tierra** de la Aerocivil, $350.000.000 | `PUESTA TIERRA` | Aerocivil, protección de estructura | **Sí** |
+| Diagnóstico, diseño y documentación técnica para una implementación posterior (Min. Salud), $141.376.201 | `PUESTA TIERRA` | Consultoría de diseño eléctrico | No |
+| Mantenimiento de una **planta eléctrica** marca Power Plus, $100.000.000 | `PARARRAYOS` | Eléctrica general | No |
+
+O sea: **1 de 3 es el trabajo que el criterio apunta; los otros 2 son eléctrica
+general.** Son los dos términos menos específicos de la lista y se comportan como
+tales. Con n = 3 no da para concluir una tasa de ruido; sí para saber que estos
+dos no discriminan como los de telecom.
+
+> **Y lo que el criterio buscaba está, en buena parte, fuera de alcance.** Los
+> procesos de la Aerocivil que dicen «adquirir y mantener los **sistemas de
+> puesta a tierra y SIPRA de las estaciones**» —6 en la ventana, en territorio y
+> sobre el piso— **no declaran ningún código secundario aceptado**, y esta regla
+> solo mira procesos que sí lo declaran. Por más términos que se agreguen al
+> léxico, no entran por acá. Si se los quiere, hace falta otra vía, no otra
+> palabra.
+
+Esto también explica por qué la clase `721021` («control de plagas») se mantuvo
+DENTRO del radar en diciembre pese a ser fumigación: entraba por **17 contratos
+de obra civil de la Aerocivil**, unos $9.900 millones, sin otro código por donde
+entraran (medición en `limpieza-puerta-clases.md`; el cambio que la aplica
+todavía no ha llegado a `main`). Las dos decisiones no se contradicen: la
+frontera está en qué se construye, no en para quién.
 
 Contados por contrato y no por fase: los 7 que entran son **4 contratos** (la
 torre autosoportada de 35 m, los mástiles y antenas, las líneas de vida y el de
@@ -213,7 +260,7 @@ comparación por prefijo de clase pasaría el caso por la razón equivocada.
 
 ## 6. El léxico de telecom y alturas
 
-Veinte términos, en `src/types/sigp/vocabularioNeg.ts`. **Es un juicio, no una
+Veintiséis términos, en `src/types/sigp/vocabularioNeg.ts`. **Es un juicio, no una
 medición**: `TERMINOS_NEG` salió de frecuencias y lift sobre contratos ganados;
 éstos los escribió una persona mirando los procesos que el freno dejaba afuera.
 Por eso va en su propia constante.
@@ -223,6 +270,9 @@ Por eso va en su propia constante.
 | Telecom, inequívocas solas | `TELECOMUNICACIONES`, `TELECOMUNICACION`, `ANTENA`, `ANTENAS`, `MASTIL`, `MASTILES` |
 | Tipo de estructura (la palabra ya dice torre) | `AUTOSOPORTADA(S)`, `AUTOSOPORTADO(S)`, `RIENDADA(S)`, `ARRIOSTRADA(S)` |
 | Torre, solo acompañada | `TORRE TELECOMUNICACIONES`, `TORRES TELECOMUNICACIONES`, `TORRE COMUNICACIONES`, `TORRES COMUNICACIONES` |
+| Estación base | `ESTACION BASE`, `ESTACIONES BASE` |
+| Señalización aérea | `LUCES OBSTRUCCION`, `BALIZAJE` |
+| Protección eléctrica de la estructura | `PARARRAYOS`, `PUESTA TIERRA` |
 | Trabajo en alturas | `LINEA VIDA`, `LINEAS VIDA` |
 
 **`TORRE` sola no está**, y es la decisión que más carga: una torre es un
@@ -234,6 +284,21 @@ La coincidencia usa el **mismo tokenizador** que el léxico de NEG, que compara
 tokens completos y bigramas. De ahí sale gratis el límite de palabra: «Torre B»
 no puede coincidir con nada. Hay una prueba que fija la lista exacta y que afirma
 que `TORRE` y `TORRES` no están.
+
+### 6.1 Dos formas que el tokenizador obliga a escribir distinto
+
+Descarta las palabras de menos de 4 letras, así que un compuesto con una palabra
+corta no se puede expresar tal cual:
+
+- **`PUESTA TIERRA`**, no `PUESTA A TIERRA`: la «A» cae y el bigrama que se forma
+  es ése. De paso cubre «sistema de puesta a tierra» sin término aparte.
+- **`LUZ OBSTRUCCION` no existe y no se puede añadir**: `LUZ` tiene tres letras,
+  así que el bigrama nunca se forma. Ponerlo sería un término que miente —
+  estaría en la lista sin poder coincidir jamás. El plural `LUCES OBSTRUCCION`
+  sí funciona.
+
+`OBSTRUCCION` sola tampoco entra: en obra pública habla de alcantarillado tapado
+mucho más seguido que de señalización aérea.
 
 ## 7. Lo que NO se tocó
 

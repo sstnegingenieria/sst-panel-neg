@@ -874,6 +874,9 @@ describe('CODIGOS_ACEPTADOS_NEG — el código suelto de 8 dígitos', () => {
       'RIENDADA', 'RIENDADAS', 'ARRIOSTRADA', 'ARRIOSTRADAS',
       'TORRE TELECOMUNICACIONES', 'TORRES TELECOMUNICACIONES',
       'TORRE COMUNICACIONES', 'TORRES COMUNICACIONES',
+      'ESTACION BASE', 'ESTACIONES BASE',
+      'LUCES OBSTRUCCION', 'BALIZAJE',
+      'PARARRAYOS', 'PUESTA TIERRA',
       'LINEA VIDA', 'LINEAS VIDA',
     ])
     expect(TERMINOS_TELECOM_ALTURAS).not.toContain('TORRE')
@@ -882,6 +885,58 @@ describe('CODIGOS_ACEPTADOS_NEG — el código suelto de 8 dígitos', () => {
     expect(coincideTelecomAlturas('MANTENIMIENTO DE LA TORRE DE CONTROL DEL AEROPUERTO').coincide)
       .toBe(false)
     expect(coincideTelecomAlturas('MANTENIMIENTO PARA LA TORRE DE ALTURAS DEL CENTRO').coincide)
+      .toBe(false)
+  })
+
+  it('el limite con la obra de aeropuertos corta por TIPO DE TRABAJO', () => {
+    // Misma entidad, dos trabajos distintos: lo que decide es qué se construye.
+    const siEsNeg = [
+      'MANTENIMIENTO DE TORRES DE TELECOMUNICACIONES DEL AEROPUERTO',
+      'SUMINISTRO E INSTALACION DE ESTACION BASE DE TELECOMUNICACIONES',
+      'MANTENIMIENTO DE LAS ESTACIONES BASE DE LA RED',
+      'SUMINISTRO DE LUCES DE OBSTRUCCION PARA LA PISTA',
+      'MANTENIMIENTO DEL SISTEMA DE BALIZAJE DEL AERODROMO',
+      'INSTALACION DE LINEAS DE VIDA VERTICALES EN LA ESTRUCTURA',
+    ]
+    for (const obj of siEsNeg) expect(coincideTelecomAlturas(obj).coincide, obj.slice(0, 45)).toBe(true)
+
+    const noEsNeg = [
+      'MANTENIMIENTO DE LA TERMINAL Y LA TORRE DE CONTROL DEL AEROPUERTO DE PLATO',
+      'ADQUIRIR UN ASCENSOR PARA LA TORRE DE CONTROL DE QUIBDO',
+    ]
+    for (const obj of noEsNeg) expect(coincideTelecomAlturas(obj).coincide, obj.slice(0, 45)).toBe(false)
+  })
+
+  it('«PUESTA TIERRA» es la forma que el tokenizador puede ver', () => {
+    // «PUESTA A TIERRA» pierde la «A» por corta. Escribirlo con la A seria un
+    // termino que nunca coincide; asi cubre las dos formas de la fuente.
+    expect(TERMINOS_TELECOM_ALTURAS).not.toContain('PUESTA A TIERRA')
+    for (const obj of [
+      'INSTALACION DEL SISTEMA DE PUESTA A TIERRA Y PARARRAYOS DE LA TORRE',
+      'MANTENIMIENTO DE PUESTA A TIERRA DE LA ESTACION',
+    ]) {
+      expect(coincideTelecomAlturas(obj).terminos, obj.slice(0, 40)).toContain('PUESTA TIERRA')
+    }
+    expect(coincideTelecomAlturas('SUMINISTRO E INSTALACION DE PARARRAYOS').coincide).toBe(true)
+  })
+
+  it('«LINEAS VIDA» cubre las verticales sin termino propio', () => {
+    expect(coincideTelecomAlturas('INSTALACION DE LINEAS DE VIDA VERTICALES').terminos)
+      .toEqual(['LINEAS VIDA'])
+    expect(TERMINOS_TELECOM_ALTURAS).not.toContain('VERTICAL')
+    expect(TERMINOS_TELECOM_ALTURAS).not.toContain('VERTICALES')
+  })
+
+  it('EL HUECO CONOCIDO: «luz de obstruccion» en singular no se puede expresar', () => {
+    // El tokenizador descarta palabras de menos de 4 letras, y LUZ tiene tres:
+    // el bigrama no se puede formar. Ponerlo en la lista seria un termino que
+    // miente. Esta prueba fija el hueco para que se vea, no para taparlo.
+    expect(terminosDelObjeto('SUMINISTRO DE LUZ DE OBSTRUCCION')).not.toContain('LUZ OBSTRUCCION')
+    expect(coincideTelecomAlturas('SUMINISTRO DE LUZ DE OBSTRUCCION').coincide).toBe(false)
+    // El plural si, y BALIZAJE cubre casi lo mismo.
+    expect(coincideTelecomAlturas('SUMINISTRO DE LUCES DE OBSTRUCCION').coincide).toBe(true)
+    // Y OBSTRUCCION sola no entra: en obra publica es alcantarillado tapado.
+    expect(coincideTelecomAlturas('DESTAPONAMIENTO POR OBSTRUCCION DEL ALCANTARILLADO').coincide)
       .toBe(false)
   })
 

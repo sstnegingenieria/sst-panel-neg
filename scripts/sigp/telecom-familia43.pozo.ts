@@ -445,6 +445,48 @@ describe('telecom / familia 43 — medición', () => {
     for (const x of soloTel.slice(0, 30)) p(`    · ${linea(x)}`)
     p(`  de los «solo telecom», con un negativo en el objeto: ${soloTel.filter(x => x.c.bloqueado_por !== null || x.c.negativo_ignorado !== null).length}`)
 
+    // ── Lo que aportan los términos NUEVOS, aislado ──
+    // Estación base, luces de obstrucción y balizaje. Interesa cuántos y QUÉ
+    // son: un término nuevo que entra con ruido es peor que no tenerlo.
+    // Dos grupos aparte, porque no son igual de específicos: el (a) nombra
+    // telecom de frente; el (b) también aparece en obra eléctrica general.
+    const GRUPOS: Array<[string, string[]]> = [
+      ['(a) estación base / obstrucción / balizaje',
+        ['ESTACION BASE', 'ESTACIONES BASE', 'LUCES OBSTRUCCION', 'BALIZAJE']],
+      ['(b) pararrayos / puesta a tierra', ['PARARRAYOS', 'PUESTA TIERRA']],
+    ]
+    for (const [etq, grupo] of GRUPOS) {
+      const tocan = nuevosTP.filter(x =>
+        coincideTelecomAlturas(x.doc.objeto).terminos.some(k => grupo.includes(k)))
+      // «Solo por este grupo» = sin léxico NEG y sin ningún otro término de
+      // telecom: son los que el grupo aporta de verdad.
+      const solo = tocan.filter(x => {
+        const tel = coincideTelecomAlturas(x.doc.objeto).terminos
+        return x.c.terminos.length === 0 && tel.every(k => grupo.includes(k))
+      })
+      p(`\n  ── DELTA ${etq} ──`)
+      p(`  entran tocando el grupo: ${tocan.length} · entran SOLO por él: ${solo.length}`)
+      for (const x of solo.slice(0, 30)) {
+        p(`    · ${linea(x)}`)
+        p(`      términos telecom: [${coincideTelecomAlturas(x.doc.objeto).terminos.join('; ')}]`)
+      }
+      // Los que tocan el grupo pero entraban igual: sirve para ver si el grupo
+      // está agregando algo o solo acompañando.
+      for (const x of tocan.filter(y => !solo.includes(y)).slice(0, 10)) {
+        p(`    (ya entraba) ${x.id} · léxico NEG [${x.c.terminos.slice(0, 4).join(';')}] · ${x.doc.objeto.slice(0, 70)}`)
+      }
+    }
+
+    // El hueco conocido: «luz de obstrucción» en singular no se puede expresar.
+    // Interesa su tamaño real en la fuente, no la suposición.
+    const txtDe = (x: Proc) => normalizarObjeto(x.doc.objeto)
+    const sing = CAJON.filter(x => /\bLUZ DE OBSTRUCCION/.test(txtDe(x)))
+    const plur = CAJON.filter(x => /\bLUCES DE OBSTRUCCION/.test(txtDe(x)))
+    const baliz = CAJON.filter(x => /\bBALIZAJE/.test(txtDe(x)))
+    p(`\n  EL HUECO · en la cosecha: «LUZ DE OBSTRUCCION» singular ${sing.length} · «LUCES DE OBSTRUCCION» ${plur.length} · «BALIZAJE» ${baliz.length}`)
+    p(`    de los singulares, cuántos entran igual por otro término: ${sing.filter(x => x.c.senal === 'codigo_en_secundarios').length} de ${sing.length}`)
+    for (const x of sing.slice(0, 10)) p(`    · ${x.id} · ${x.c.senal} · ${x.doc.objeto.slice(0, 90)}`)
+
     // Lo que el léxico ESTRICTO de producción sigue dejando afuera, y que la
     // medición marcaba como telecom. Es el margen de la decisión.
     const frenadosTel = frenados.filter(x => x.fuerte.length > 0)
