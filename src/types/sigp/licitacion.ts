@@ -293,6 +293,17 @@ export type SenalClasificacion =
    * léxico.
    */
   | 'texto_vetado'
+  /**
+   * El código PRINCIPAL no es de NEG —o todavía no existe—, pero la entidad
+   * declaró trabajo nuestro en una categoría SECUNDARIA.
+   *
+   * Señal aparte, y no `texto_coincide`, porque la evidencia es de otra clase:
+   * acá habló un código declarado por la entidad, no unas palabras del objeto.
+   * Y aparte de los `si`, porque un secundario dice que el proceso INCLUYE
+   * esto, no que SEA esto: es el cajón de menor confianza, y con señal propia
+   * la bandeja puede separarlo en vez de mezclarlo.
+   */
+  | 'codigo_en_secundarios'
   | 'codigo_fuera_de_familia'
   | 'texto_coincide'
   | 'sin_codigo_ni_texto'
@@ -628,6 +639,7 @@ export const SENAL_LABEL: Record<SenalClasificacion, string> = {
   codigo_en_clase_con_texto: 'Código con adjudicación probada, y el objeto concuerda',
   codigo_en_clase_sin_texto: 'Código con adjudicación probada — el texto no dice nada',
   texto_coincide: 'El objeto coincide con el léxico',
+  codigo_en_secundarios: 'Código en categoría secundaria',
   codigo_fuera_de_familia: 'Código fuera de la familia',
   texto_vetado: 'El objeto habla de algo que NEG no hace',
   sin_codigo_ni_texto: 'Ni código ni texto',

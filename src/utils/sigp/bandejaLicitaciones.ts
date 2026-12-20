@@ -1038,6 +1038,9 @@ export const SENAL_CHIP: Record<SenalClasificacion, string> = {
   codigo_en_clase_con_texto: 'bg-emerald-50 text-emerald-700',
   codigo_en_clase_sin_texto: 'bg-amber-100 text-amber-800',
   texto_coincide: 'bg-gray-100 text-gray-700',
+  // Ámbar: es el cajón de menor confianza, y se tiene que ver distinto del
+  // verde de los que entraron por código principal.
+  codigo_en_secundarios: 'bg-amber-100 text-amber-800',
   codigo_fuera_de_familia: 'bg-gray-100 text-gray-600',
   texto_vetado: 'bg-gray-100 text-gray-600',
   sin_codigo_ni_texto: 'bg-gray-100 text-gray-600',
