@@ -142,6 +142,7 @@ import type { EntradaSemaforo } from './semaforo'
 import { FASE_MANIFESTACION } from './bandejaLicitaciones'
 import {
   coincideVocabulario, TERMINOS_NEG, NEGATIVOS_NEG, VOCABULARIO_NEG_VERSION,
+  coincideTelecomAlturas,
 } from '../../types/sigp/vocabularioNeg'
 
 // ── Las 59 columnas del dataset ──────────────────────────────────────────────
@@ -237,6 +238,7 @@ export type DestinoMapeado =
   | 'entidad.orden'
   | 'objeto'
   | 'categoria_unspsc'
+  | 'categorias_secundarias'
   | 'modalidad'
   | 'presupuesto_oficial'
   | 'lotes'
@@ -269,6 +271,7 @@ export const CAMPO_SECOP = {
   'entidad.orden': 'ordenentidad',
   objeto: 'descripci_n_del_procedimiento',
   categoria_unspsc: 'codigo_principal_de_categoria',
+  categorias_secundarias: 'categorias_adicionales',
   modalidad: 'modalidad_de_contratacion',
   presupuesto_oficial: 'precio_base',
   lotes: 'numero_de_lotes',
@@ -349,7 +352,6 @@ export const CAMPOS_NO_MAPEADOS: Partial<Record<CampoSecop, string>> = {
   estado_de_apertura_del_proceso: 'Estado de la apertura en la plataforma.',
   tipo_de_contrato: 'Tipología jurídica; el radar discrimina por categoría UNSPC.',
   subtipo_de_contrato: 'Ídem.',
-  categorias_adicionales: 'Categorías secundarias; la familia se decide por la principal.',
   codigo_entidad: 'Código interno de la entidad; el NIT es la identidad.',
   estado_resumen: 'Resumen de la fase; ver `fase`.',
 }
@@ -592,10 +594,40 @@ export const CLASES_CON_ADJUDICACION_NEG = [
   'V1.301717', 'V1.311628', 'V1.831018',
 ] as const
 
+/**
+ * CÓDIGOS sueltos —8 dígitos— aceptados uno por uno.
+ *
+ * Tercer nivel, por debajo de la familia (4) y de la clase (6). Existe porque
+ * la familia 43 (tecnología de la información) es ruido para NEG casi entera,
+ * pero un código suyo no lo es:
+ *
+ *  · `43222903` — SUMINISTRO DE TORRE. Medido sobre el territorio: **4 de 4
+ *    limpios**, y NEG suministra torres. Abrir la familia 43, o siquiera la
+ *    clase `4322`, traería el sector de redes y telefonía completo; este código
+ *    trae torres.
+ *
+ * Por eso la lista es de códigos y no de clases: la evidencia alcanza para el
+ * código, no para lo que está encima de él.
+ *
+ * Los dígitos se comparan sin el prefijo de versión porque la fuente lo escribe
+ * de dos formas distintas según la columna: `V1.43222903` en
+ * `codigo_principal_de_categoria` y `V143222903` —sin punto— dentro de
+ * `categorias_adicionales`. Comparar el literal con punto haría que el mismo
+ * código entrara por una columna y no por la otra.
+ */
+export const CODIGOS_ACEPTADOS_NEG = ['43222903'] as const
+
+/** `V1.43222903`, `V143222903` y `43222903` -> `43222903`. */
+export function digitosCategoria(categoria: string | null | undefined): string {
+  if (categoria === null || categoria === undefined) return ''
+  return categoria.trim().replace(/^V1\.?/i, '').replace(/\D/g, '')
+}
+
 /** El catálogo completo con el que se reconoce un código como de NEG. */
 export const CATALOGO_UNSPC_NEG = {
   familias: FAMILIAS_RUP_NEG,
   clases: CLASES_CON_ADJUDICACION_NEG,
+  codigos: CODIGOS_ACEPTADOS_NEG,
 } as const
 
 export const CATEGORIA_SIN_CLASIFICAR = 'UNSPECIFIED'
@@ -611,6 +643,25 @@ export function categoriaONull(fila: FilaSecop): string | null {
 }
 
 /**
+ * Los códigos SECUNDARIOS del proceso, ya partidos y limpios.
+ *
+ * La fuente los trae en una sola celda de texto separados por coma, y con el
+ * prefijo de versión pegado sin punto (`V143222903,V172103300`). Se devuelven
+ * los que tienen 8 dígitos; lo que no tenga esa forma se descarta en silencio
+ * a propósito: no hay nada que decidir con media categoría.
+ */
+export function categoriasSecundarias(fila: FilaSecop): string[] {
+  const s = textoONull(fila, CAMPO_SECOP.categorias_secundarias)
+  if (s === null) return []
+  const vistos = new Set<string>()
+  for (const parte of s.split(',')) {
+    const d = digitosCategoria(parte)
+    if (d.length === 8) vistos.add(d)
+  }
+  return [...vistos]
+}
+
+/**
  * Tri-estado (trampa 5). `sin_clasificar` NO es lo mismo que
  * `fuera_de_familia`: el primero es "SECOP todavía no le puso código" —el
  * estado normal de un proceso recién publicado— y el segundo es un no
@@ -618,16 +669,58 @@ export function categoriaONull(fila: FilaSecop): string | null {
  * todavía se puede presentar.
  */
 /**
- * Por qué un código se reconoce como de NEG: por familia del RUP (4 dígitos) o
- * por clase con adjudicación probada (6 dígitos). `null` = no se reconoce.
+ * Por qué un código se reconoce como de NEG: por familia del RUP (4 dígitos),
+ * por clase con adjudicación probada (6) o por código suelto aceptado (8).
+ * `null` = no se reconoce.
  */
-export type OrigenCodigoNeg = 'familia' | 'clase' | null
+export type OrigenCodigoNeg = 'familia' | 'clase' | 'codigo' | null
+
+/**
+ * El reconocimiento, sobre DÍGITOS y no sobre el literal.
+ *
+ * Un solo comparador para los tres niveles y para las dos columnas. La razón es
+ * la de siempre en este archivo: dos implementaciones de la misma decisión
+ * pueden divergir sin que nada avise. Y acá la divergencia ya había empezado —
+ * `codigo_principal_de_categoria` trae `V1.72103300` y `categorias_adicionales`
+ * trae a veces `V172103300` sin punto, así que comparar el literal
+ * reconocía la misma familia en una columna y no en la otra.
+ */
+export function origenCodigoPorDigitos(digitos: string): OrigenCodigoNeg {
+  if (digitos === '') return null
+  if (FAMILIAS_RUP_NEG.some(f => digitos.startsWith(digitosCategoria(f)))) return 'familia'
+  if (CLASES_CON_ADJUDICACION_NEG.some(k => digitos.startsWith(digitosCategoria(k)))) return 'clase'
+  // El código suelto va de ÚLTIMO: familia y clase son más generales y, si
+  // alguna vez un código aceptado cayera dentro de una de ellas, el origen
+  // correcto sería el general, no éste. Y va por IGUALDAD, no por prefijo: lo
+  // aceptado es el código, no la clase que lo contiene.
+  if (CODIGOS_ACEPTADOS_NEG.some(k => digitos === k)) return 'codigo'
+  return null
+}
 
 export function origenCodigoNeg(categoria: string | null): OrigenCodigoNeg {
   if (categoria === null) return null
-  const c = norm(categoria)
-  if (FAMILIAS_RUP_NEG.some(f => c.startsWith(norm(f)))) return 'familia'
-  if (CLASES_CON_ADJUDICACION_NEG.some(k => c.startsWith(norm(k)))) return 'clase'
+  return origenCodigoPorDigitos(digitosCategoria(categoria))
+}
+
+/**
+ * ¿Algún código SECUNDARIO del proceso es de NEG? Devuelve el primero que
+ * reconoce, con su origen, o `null`.
+ *
+ * Se mira por separado del principal y NUNCA produce `si`: que una entidad haya
+ * puesto nuestro trabajo como categoría secundaria dice que el proceso lo
+ * incluye, no que el proceso SEA eso. Un «suministro de equipos de cómputo» con
+ * `721033` de secundario tiene una obra chica adentro, y el objeto principal
+ * sigue siendo computadores.
+ */
+export function origenEnSecundarios(
+  secundarios: readonly string[] | undefined,
+): { codigo: string, origen: Exclude<OrigenCodigoNeg, null> } | null {
+  if (secundarios === undefined) return null
+  for (const s of secundarios) {
+    const d = digitosCategoria(s)
+    const o = origenCodigoPorDigitos(d)
+    if (o !== null) return { codigo: d, origen: o }
+  }
   return null
 }
 
@@ -768,13 +861,17 @@ export function clasificarProceso(
   categoria: string | null,
   objeto: string | null | undefined,
   terminos: readonly string[],
-  contexto?: { departamento?: string },
+  contexto?: { departamento?: string, secundarios?: readonly string[] },
   negativos: readonly string[] = NEGATIVOS_NEG,
 ): Clasificacion {
   const familia = familiaRup(categoria)
   const origen_codigo = origenCodigoNeg(categoria)
+  const secundario = origenEnSecundarios(contexto?.secundarios)
   const { coincide, terminos: hallados, bloqueado_por, negativo_ignorado } =
     coincideVocabulario(objeto, terminos, negativos)
+  // El segundo idioma del oficio. Solo se consulta en la vía del secundario:
+  // no abre ninguna puerta por sí solo, ni cambia lo que ya entraba.
+  const telecom = coincideTelecomAlturas(objeto)
 
   const base = {
     familia, origen_codigo, habria_calificado: false,
@@ -790,9 +887,59 @@ export function clasificarProceso(
       // de acuerdo, y clase SIN que el texto diga nada (los de ferretería
       // pura, que entran por evidencia). Así el aporte de cada decisión se
       // mide por separado corrida por corrida.
-      senal: origen_codigo === 'clase'
+      // El código suelto comparte señal con la clase: los dos son la misma
+      // jugada —una aceptación angosta por debajo de la familia— y lo que los
+      // distingue ya viaja en `origen_codigo`, que se persiste. Una señal más
+      // partiría el cajón en dos sin que nadie necesite mirarlo partido.
+      senal: (origen_codigo === 'clase' || origen_codigo === 'codigo')
         ? (coincide ? 'codigo_en_clase_con_texto' : 'codigo_en_clase_sin_texto')
         : 'codigo_en_familia',
+      terminos: hallados,
+      descartado_con_texto_coincidente: false,
+    }
+  } else if (secundario !== null && (coincide || telecom.coincide)) {
+    // ── EL RESCATE POR CÓDIGO SECUNDARIO: CÓDIGO **Y** TEXTO ──
+    //
+    // El principal no es de NEG (o no existe todavía), pero la entidad declaró
+    // trabajo nuestro en una categoría secundaria Y el objeto habla nuestro
+    // idioma. Entra en el cajón de MENOR confianza: `probable`, nunca `si`.
+    //
+    // Por qué `probable` y no `si`: un secundario dice que el proceso INCLUYE
+    // esto, no que SEA esto. El caso que abrió la puerta —un mantenimiento de
+    // torres con `721033` de secundario— es trabajo real; pero por la misma
+    // vía entra un suministro de equipos que de paso instala un tablero. Los
+    // dos merecen mirarse; ninguno merece el mismo cajón que un proceso cuyo
+    // código principal ya es nuestro.
+    //
+    // POR QUÉ EL TEXTO VALE EN DOS IDIOMAS: el léxico de NEG se derivó de los
+    // contratos ganados y habla de mantenimiento de edificaciones; torres,
+    // antenas, mástiles y líneas de vida no traen ninguno de sus términos. Con
+    // el freno solo en ese léxico quedaban afuera procesos que son el oficio de
+    // NEG —el propio caso que abrió esto entre ellos—, así que el texto se
+    // acepta en cualquiera de los dos. Giovanny lo decidió el 20-dic-2026.
+    //
+    // POR QUÉ SE EXIGE TEXTO, y no basta el código secundario:
+    // se midió antes de desplegar. Solo con el secundario entraban 2.052
+    // procesos/año en territorio sobre el piso —un 50 % más de lo que la
+    // bandeja persiste hoy— y 74,7 % de ellos no traía una sola palabra del
+    // léxico. Lo que llegaba de más grande eran obras mayores donde la entidad
+    // listó `811015` (ingeniería civil) entre las categorías del contrato:
+    // plantas de tratamiento y comandos de policía de decenas de miles de
+    // millones, muy por encima de lo que NEG puede tomar. Exigir también el
+    // texto deja el cajón en ~503/año. Giovanny lo decidió así el 20-dic-2026;
+    // la medición está en `docs/escape-telecom-secundarios.md` §4.
+    //
+    // Si el secundario coincide y el texto NO, el proceso cae por su código
+    // principal (`codigo_fuera_de_familia`) y queda contado ahí: no se
+    // descarta en silencio.
+    //
+    // Va DESPUÉS de la familia y ANTES del texto solo, que es el orden de
+    // fuerza de la evidencia: código principal, código secundario + palabras,
+    // palabras solas.
+    v = {
+      ...base,
+      veredicto: 'probable',
+      senal: 'codigo_en_secundarios',
       terminos: hallados,
       descartado_con_texto_coincidente: false,
     }
@@ -1398,7 +1545,8 @@ export function mapearProceso(
   const objeto = texto(f, CAMPO_SECOP.objeto)
   const departamento = textoONull(f, CAMPO_SECOP['entidad.departamento']) ?? ''
   const clasificacion = clasificarProceso(
-    categoria_unspsc, objeto, terminos, { departamento }, negativos)
+    categoria_unspsc, objeto, terminos,
+    { departamento, secundarios: categoriasSecundarias(f) }, negativos)
   const fecha = fechaReferencia(f)
   const publicacion = fechaSecopAIso(f, CAMPO_SECOP['cronograma.publicacion'])
   const cierre = fechaSecopAIso(f, CAMPO_SECOP['cronograma.cierre'])
@@ -1721,6 +1869,7 @@ export function ingerirSecop(
     codigo_en_familia: 0,
     codigo_en_clase_con_texto: 0,
     codigo_en_clase_sin_texto: 0,
+    codigo_en_secundarios: 0,
     codigo_fuera_de_familia: 0,
     texto_coincide: 0,
     texto_vetado: 0,

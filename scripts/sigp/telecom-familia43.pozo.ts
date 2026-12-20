@@ -33,9 +33,11 @@ import { createHash } from 'node:crypto'
 import {
   ingerirSecop, sePersiste, PISO_PRESUPUESTO_COP, bajoElPiso, type FilaSecop,
   clasificarProceso, origenCodigoNeg, FAMILIAS_RUP_NEG, CLASES_CON_ADJUDICACION_NEG,
+  CODIGOS_ACEPTADOS_NEG, origenEnSecundarios,
 } from '../../src/utils/sigp/secopMapeo'
 import {
   TERMINOS_NEG, NEGATIVOS_NEG, VOCABULARIO_NEG_VERSION, normalizarObjeto,
+  coincideTelecomAlturas,
 } from '../../src/types/sigp/vocabularioNeg'
 import {
   ENDPOINT_SECOP, MODALIDADES_INGESTA, DEPARTAMENTOS_INGESTA, clausulaIn, literalSoql,
@@ -383,6 +385,150 @@ describe('telecom / familia 43 — medición', () => {
       p(`    7214 por código (principal, territorio): ${contar(R.filter(x => x.enTerritorio && x.principal?.startsWith('7214')), x => x.principal ?? '').slice(0, 10).map(([c, n]) => `${c} ${n}`).join(' · ')}`)
     }
     p(`  nombre 72141100: ${nom.get('72141100') ?? '(sin nombre en PAA)'} · clase 721411: ${nom.get('721411') ?? '(sin nombre)'} · familia 7214: ${nom.get('7214') ?? '(sin nombre)'}`)
+
+    // ── EL CAJÓN NUEVO, tal como el clasificador lo produce ahora ────────────
+    // Lo de arriba estimaba «qué pasaría si». Esto mide lo que YA hace el
+    // clasificador con los secundarios encendidos: cuántos procesos entran por
+    // `codigo_en_secundarios` que hoy no entraban.
+    p('\n════════ EL CAJÓN NUEVO: codigo_en_secundarios ════════')
+
+    // LA TRAMPA DE LA COLUMNA: la fuente escribe el prefijo de las dos formas,
+    // `V1.72103300` y `V172103300`. Una consulta con un solo patrón mide de
+    // menos y no avisa. Se piden los dos y se reporta el reparto.
+    const patronesSec = [...FAMILIAS_RUP_NEG, ...CLASES_CON_ADJUDICACION_NEG,
+      ...CODIGOS_ACEPTADOS_NEG].flatMap(patSec)
+    const whereSecTodo = `${VENT} AND ${MOD} AND (${patronesSec.join(' OR ')})`
+    const filasCajon = await traer(whereSecTodo)
+    const CAJON = procesar(filasCajon, opciones)
+
+    const conPunto = filasCajon.filter(f => /V1\.\d/.test(String(f.categorias_adicionales ?? ''))).length
+    const sinPunto = filasCajon.filter(f => /V1\d/.test(String(f.categorias_adicionales ?? ''))).length
+    p(`Filas cosechadas: ${filasCajon.length} · con el prefijo CON punto: ${conPunto} · SIN punto: ${sinPunto}`)
+    p('  (si uno de los dos es 0, la medición vieja que usaba un solo patrón estaba midiendo de menos)')
+
+    const nuevos = CAJON.filter(x => x.c.senal === 'codigo_en_secundarios')
+    const nuevosT = nuevos.filter(x => x.enTerritorio)
+    const nuevosTP = nuevosT.filter(sobrePiso)
+    p(`\nProcesos que entran por codigo_en_secundarios (todo el país): ${nuevos.length}`)
+    p(`  en territorio NEG: ${nuevosT.length}`)
+    p(`  en territorio NEG y >= ${cop(PISO_PRESUPUESTO_COP)}: ${nuevosTP.length}   <<< LA CIFRA DEL CAJÓN`)
+    p(`  proyectado a 365 días (la ventana ya son ${DIAS_VENTANA} días): ${Math.round(nuevosTP.length * 365 / DIAS_VENTANA)}/año`)
+
+    p('\n── Reparto grueso señal / ruido del cajón (territorio, >= piso) ──')
+    const conLexNeg = nuevosTP.filter(x => x.c.terminos.length > 0)
+    const conTelFuerte = nuevosTP.filter(x => x.fuerte.length > 0)
+    const ninguno = nuevosTP.filter(x => x.c.terminos.length === 0 && x.fuerte.length === 0)
+    p(`  con léxico NEG: ${frac(conLexNeg.length, nuevosTP.length)}`)
+    p(`  con léxico telecom FUERTE: ${frac(conTelFuerte.length, nuevosTP.length)}`)
+    p(`  con alguno de los dos: ${frac(nuevosTP.filter(x => x.c.terminos.length > 0 || x.fuerte.length > 0).length, nuevosTP.length)}`)
+    p(`  sin ninguno de los dos (el ruido probable): ${frac(ninguno.length, nuevosTP.length)}`)
+    p(`  por familia del código PRINCIPAL: ${contar(nuevosTP, x => (x.principal ?? 'sin principal').slice(0, 4)).slice(0, 15).map(([k, n]) => `${k} ${n}`).join(' · ')}`)
+
+    // ── EL FRENO EN DOS IDIOMAS: qué deja entrar y qué deja afuera ──
+    p('\n── El freno de texto (léxico de NEG O telecom/alturas) ──')
+    const TOPE_NEG = 5_000_000_000
+    const reconocidos = CAJON.filter(x =>
+      x.enTerritorio && sobrePiso(x) && x.c.familia !== 'familia_neg'
+      && origenEnSecundarios(x.codigos) !== null)
+    const frenados = reconocidos.filter(x => x.c.senal !== 'codigo_en_secundarios')
+    p(`  reconocidos por secundario (territorio, >= piso, principal no-NEG): ${reconocidos.length}`)
+    p(`  de esos, ENTRAN: ${frac(nuevosTP.length, reconocidos.length)}`)
+    p(`  de esos, FRENADOS: ${frac(frenados.length, reconocidos.length)}`)
+
+    // Por cuál de los dos idiomas entró cada uno.
+    const porNeg = nuevosTP.filter(x => x.c.terminos.length > 0)
+    const porTel = nuevosTP.filter(x => coincideTelecomAlturas(x.doc.objeto).coincide)
+    const soloTel = nuevosTP.filter(x =>
+      x.c.terminos.length === 0 && coincideTelecomAlturas(x.doc.objeto).coincide)
+    p(`\n  entran con léxico de NEG: ${porNeg.length} · con telecom/alturas: ${porTel.length} · SOLO por telecom/alturas: ${soloTel.length}`)
+    p(`  (los «solo telecom» son los que el freno anterior perdía)`)
+    for (const x of soloTel.slice(0, 30)) p(`    · ${linea(x)}`)
+    p(`  de los «solo telecom», con un negativo en el objeto: ${soloTel.filter(x => x.c.bloqueado_por !== null || x.c.negativo_ignorado !== null).length}`)
+
+    // ── Lo que aportan los términos NUEVOS, aislado ──
+    // Estación base, luces de obstrucción y balizaje. Interesa cuántos y QUÉ
+    // son: un término nuevo que entra con ruido es peor que no tenerlo.
+    // Dos grupos aparte, porque no son igual de específicos: el (a) nombra
+    // telecom de frente; el (b) también aparece en obra eléctrica general.
+    const GRUPOS: Array<[string, string[]]> = [
+      ['(a) estación base / obstrucción / balizaje',
+        ['ESTACION BASE', 'ESTACIONES BASE', 'LUCES OBSTRUCCION', 'BALIZAJE']],
+      ['(b) pararrayos / puesta a tierra', ['PARARRAYOS', 'PUESTA TIERRA']],
+    ]
+    for (const [etq, grupo] of GRUPOS) {
+      const tocan = nuevosTP.filter(x =>
+        coincideTelecomAlturas(x.doc.objeto).terminos.some(k => grupo.includes(k)))
+      // «Solo por este grupo» = sin léxico NEG y sin ningún otro término de
+      // telecom: son los que el grupo aporta de verdad.
+      const solo = tocan.filter(x => {
+        const tel = coincideTelecomAlturas(x.doc.objeto).terminos
+        return x.c.terminos.length === 0 && tel.every(k => grupo.includes(k))
+      })
+      p(`\n  ── DELTA ${etq} ──`)
+      p(`  entran tocando el grupo: ${tocan.length} · entran SOLO por él: ${solo.length}`)
+      for (const x of solo.slice(0, 30)) {
+        p(`    · ${linea(x)}`)
+        p(`      términos telecom: [${coincideTelecomAlturas(x.doc.objeto).terminos.join('; ')}]`)
+      }
+      // Los que tocan el grupo pero entraban igual: sirve para ver si el grupo
+      // está agregando algo o solo acompañando.
+      for (const x of tocan.filter(y => !solo.includes(y)).slice(0, 10)) {
+        p(`    (ya entraba) ${x.id} · léxico NEG [${x.c.terminos.slice(0, 4).join(';')}] · ${x.doc.objeto.slice(0, 70)}`)
+      }
+    }
+
+    // El hueco conocido: «luz de obstrucción» en singular no se puede expresar.
+    // Interesa su tamaño real en la fuente, no la suposición.
+    const txtDe = (x: Proc) => normalizarObjeto(x.doc.objeto)
+    const sing = CAJON.filter(x => /\bLUZ DE OBSTRUCCION/.test(txtDe(x)))
+    const plur = CAJON.filter(x => /\bLUCES DE OBSTRUCCION/.test(txtDe(x)))
+    const baliz = CAJON.filter(x => /\bBALIZAJE/.test(txtDe(x)))
+    p(`\n  EL HUECO · en la cosecha: «LUZ DE OBSTRUCCION» singular ${sing.length} · «LUCES DE OBSTRUCCION» ${plur.length} · «BALIZAJE» ${baliz.length}`)
+    p(`    de los singulares, cuántos entran igual por otro término: ${sing.filter(x => x.c.senal === 'codigo_en_secundarios').length} de ${sing.length}`)
+    for (const x of sing.slice(0, 10)) p(`    · ${x.id} · ${x.c.senal} · ${x.doc.objeto.slice(0, 90)}`)
+
+    // Lo que el léxico ESTRICTO de producción sigue dejando afuera, y que la
+    // medición marcaba como telecom. Es el margen de la decisión.
+    const frenadosTel = frenados.filter(x => x.fuerte.length > 0)
+    p(`\n  FRENADOS que la medición marcaba como telecom fuerte: ${frenadosTel.length}`)
+    p('  (TORRE sola no entra al léxico: «Torre B» y «torre de control» viven ahí)')
+    for (const x of frenadosTel.slice(0, 25)) p(`    · ${linea(x)}`)
+    p(`\n  frenados por encima del tope de NEG ($5.000M): ${frenados.filter(x => x.doc.presupuesto_oficial > TOPE_NEG).length}`)
+
+    // Los dos controles que la instrucción pide confirmar.
+    const ptar = CAJON.filter(x => x.doc.presupuesto_oficial > 100_000_000_000)
+    p(`\n  CONTROL · procesos de más de $100.000M en la cosecha: ${ptar.length} · de esos, persistidos por secundario: ${ptar.filter(x => x.c.senal === 'codigo_en_secundarios').length} (tiene que ser 0)`)
+    for (const x of ptar.slice(0, 5)) p(`    · ${x.id} · ${cop(x.doc.presupuesto_oficial)} · ${x.c.senal} · ${x.doc.objeto.slice(0, 80)}`)
+
+    p('\n── Los 30 más grandes del cajón (territorio, >= piso) ──')
+    for (const x of [...nuevosTP].sort((a, b) => b.doc.presupuesto_oficial - a.doc.presupuesto_oficial).slice(0, 30)) {
+      p(`  · ${linea(x)}`)
+    }
+
+    p('\n── Los que NO traen ni léxico NEG ni telecom fuerte (muestra de 20) ──')
+    for (const x of ninguno.slice(0, 20)) p(`  · ${linea(x)}`)
+
+    // ── El código suelto como PRINCIPAL ──
+    const filas903 = await traer(`starts_with(codigo_principal_de_categoria,'V1.43222903') AND ${VENT} AND ${MOD}`)
+    const C903 = procesar(filas903, opciones)
+    const c903T = C903.filter(x => x.enTerritorio)
+    p(`\n── 43222903 como código PRINCIPAL (ventana, 4 modalidades) ──`)
+    p(`  procesos: ${C903.length} · en territorio: ${c903T.length} · >= piso: ${c903T.filter(sobrePiso).length}`)
+    p(`  veredictos: ${contar(C903, x => `${x.c.veredicto}/${x.c.senal}`).map(([k, n]) => `${k} ${n}`).join(' · ')}`)
+    for (const x of c903T.slice(0, 15)) p(`  · ${linea(x)}`)
+
+    // ── El caso que abrió todo esto ──
+    const idiger = CAJON.filter(x => x.id === 'CO1.REQ.11452254')
+    p(`\n── IDIGER CO1.REQ.11452254 (el caso que abrió esto) ──`)
+    if (idiger.length === 0) {
+      p('  NO apareció en la cosecha del cajón. Si su fase salió de la ventana, es esperable;')
+      p('  si sigue en ventana, la consulta de secundarios no lo está trayendo y hay que mirarlo.')
+    }
+    for (const x of idiger) {
+      p(`  · ${linea(x)}`)
+      p(`    veredicto ${x.c.veredicto} · señal ${x.c.senal} · persistido: ${x.capturado ? 'SÍ' : 'NO'}`)
+    }
+
     p('════════════════════════════════════════════════════════')
     console.log('\n' + L.join('\n') + '\n')
   }, 900_000)

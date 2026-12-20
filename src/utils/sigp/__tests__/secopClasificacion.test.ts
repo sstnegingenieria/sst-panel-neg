@@ -21,11 +21,13 @@ import {
   TERMINOS_NEG, VOCABULARIO_NEG_VERSION, FRECUENCIAS_NEG, CAMPOS_JSON_VOCABULARIO,
   PALABRAS_FUNCIONALES, LARGO_MINIMO_PALABRA,
   normalizarObjeto, terminosDelObjeto, coincideVocabulario,
+  coincideTelecomAlturas, TERMINOS_TELECOM_ALTURAS,
   terminosVigentes, versionVocabularioVigente, construirSemillaVocabularioNeg,
   type RegistroVocabularioNeg,
 } from '../../../types/sigp/vocabularioNeg'
 import {
   clasificarProceso, sePersiste, VEREDICTOS_PERSISTIBLES,
+  CODIGOS_ACEPTADOS_NEG, digitosCategoria, categoriasSecundarias, origenEnSecundarios,
   fechaReferencia, colapsarPorProceso, mapearProceso, ingerirSecop,
   construirResumenCorrida, CAMPO_SECOP, texto,
   CLASES_CON_ADJUDICACION_NEG, CATALOGO_UNSPC_NEG, FAMILIAS_RUP_NEG,
@@ -854,5 +856,350 @@ describe('agregado de la corrida', () => {
     expect(rep.observados.total).toBe(0)
     expect(rep.descartes.fuera_de_territorio).toBe(0)
     expect(rep.procesos).toBe(25)
+  })
+})
+
+// ── El escape de telecom: código suelto y códigos secundarios ────────────────
+
+describe('CODIGOS_ACEPTADOS_NEG — el código suelto de 8 dígitos', () => {
+  const OBJ_AJENO = 'SUMINISTRO DE REFRIGERIOS PARA EL EVENTO INSTITUCIONAL'
+
+  it('LA LISTA de telecom/alturas queda fijada, y TORRE sola no esta', () => {
+    // Si manana cambia, que sea una decision y no un descuido. Y sobre todo:
+    // que nadie agregue TORRE suelta sin ver que vuelve el ascensor.
+    expect([...TERMINOS_TELECOM_ALTURAS]).toEqual([
+      'TELECOMUNICACIONES', 'TELECOMUNICACION', 'ANTENA', 'ANTENAS',
+      'MASTIL', 'MASTILES',
+      'AUTOSOPORTADA', 'AUTOSOPORTADAS', 'AUTOSOPORTADO', 'AUTOSOPORTADOS',
+      'RIENDADA', 'RIENDADAS', 'ARRIOSTRADA', 'ARRIOSTRADAS',
+      'TORRE TELECOMUNICACIONES', 'TORRES TELECOMUNICACIONES',
+      'TORRE COMUNICACIONES', 'TORRES COMUNICACIONES',
+      'ESTACION BASE', 'ESTACIONES BASE',
+      'LUCES OBSTRUCCION', 'BALIZAJE',
+      'PARARRAYOS', 'PUESTA TIERRA',
+      'LINEA VIDA', 'LINEAS VIDA',
+    ])
+    expect(TERMINOS_TELECOM_ALTURAS).not.toContain('TORRE')
+    expect(TERMINOS_TELECOM_ALTURAS).not.toContain('TORRES')
+    // Las que se dejaron FUERA a proposito, por discutibles.
+    expect(coincideTelecomAlturas('MANTENIMIENTO DE LA TORRE DE CONTROL DEL AEROPUERTO').coincide)
+      .toBe(false)
+    expect(coincideTelecomAlturas('MANTENIMIENTO PARA LA TORRE DE ALTURAS DEL CENTRO').coincide)
+      .toBe(false)
+  })
+
+  it('el limite con la obra de aeropuertos corta por TIPO DE TRABAJO', () => {
+    // Misma entidad, dos trabajos distintos: lo que decide es qué se construye.
+    const siEsNeg = [
+      'MANTENIMIENTO DE TORRES DE TELECOMUNICACIONES DEL AEROPUERTO',
+      'SUMINISTRO E INSTALACION DE ESTACION BASE DE TELECOMUNICACIONES',
+      'MANTENIMIENTO DE LAS ESTACIONES BASE DE LA RED',
+      'SUMINISTRO DE LUCES DE OBSTRUCCION PARA LA PISTA',
+      'MANTENIMIENTO DEL SISTEMA DE BALIZAJE DEL AERODROMO',
+      'INSTALACION DE LINEAS DE VIDA VERTICALES EN LA ESTRUCTURA',
+    ]
+    for (const obj of siEsNeg) expect(coincideTelecomAlturas(obj).coincide, obj.slice(0, 45)).toBe(true)
+
+    const noEsNeg = [
+      'MANTENIMIENTO DE LA TERMINAL Y LA TORRE DE CONTROL DEL AEROPUERTO DE PLATO',
+      'ADQUIRIR UN ASCENSOR PARA LA TORRE DE CONTROL DE QUIBDO',
+    ]
+    for (const obj of noEsNeg) expect(coincideTelecomAlturas(obj).coincide, obj.slice(0, 45)).toBe(false)
+  })
+
+  it('«PUESTA TIERRA» es la forma que el tokenizador puede ver', () => {
+    // «PUESTA A TIERRA» pierde la «A» por corta. Escribirlo con la A seria un
+    // termino que nunca coincide; asi cubre las dos formas de la fuente.
+    expect(TERMINOS_TELECOM_ALTURAS).not.toContain('PUESTA A TIERRA')
+    for (const obj of [
+      'INSTALACION DEL SISTEMA DE PUESTA A TIERRA Y PARARRAYOS DE LA TORRE',
+      'MANTENIMIENTO DE PUESTA A TIERRA DE LA ESTACION',
+    ]) {
+      expect(coincideTelecomAlturas(obj).terminos, obj.slice(0, 40)).toContain('PUESTA TIERRA')
+    }
+    expect(coincideTelecomAlturas('SUMINISTRO E INSTALACION DE PARARRAYOS').coincide).toBe(true)
+  })
+
+  it('«LINEAS VIDA» cubre las verticales sin termino propio', () => {
+    expect(coincideTelecomAlturas('INSTALACION DE LINEAS DE VIDA VERTICALES').terminos)
+      .toEqual(['LINEAS VIDA'])
+    expect(TERMINOS_TELECOM_ALTURAS).not.toContain('VERTICAL')
+    expect(TERMINOS_TELECOM_ALTURAS).not.toContain('VERTICALES')
+  })
+
+  it('EL HUECO CONOCIDO: «luz de obstruccion» en singular no se puede expresar', () => {
+    // El tokenizador descarta palabras de menos de 4 letras, y LUZ tiene tres:
+    // el bigrama no se puede formar. Ponerlo en la lista seria un termino que
+    // miente. Esta prueba fija el hueco para que se vea, no para taparlo.
+    expect(terminosDelObjeto('SUMINISTRO DE LUZ DE OBSTRUCCION')).not.toContain('LUZ OBSTRUCCION')
+    expect(coincideTelecomAlturas('SUMINISTRO DE LUZ DE OBSTRUCCION').coincide).toBe(false)
+    // El plural si, y BALIZAJE cubre casi lo mismo.
+    expect(coincideTelecomAlturas('SUMINISTRO DE LUCES DE OBSTRUCCION').coincide).toBe(true)
+    // Y OBSTRUCCION sola no entra: en obra publica es alcantarillado tapado.
+    expect(coincideTelecomAlturas('DESTAPONAMIENTO POR OBSTRUCCION DEL ALCANTARILLADO').coincide)
+      .toBe(false)
+  })
+
+  it('la lista es exactamente un codigo, y es ese', () => {
+    // Si manana son dos, que sea una decision y no un descuido.
+    expect([...CODIGOS_ACEPTADOS_NEG]).toEqual(['43222903'])
+  })
+
+  it('43222903 de principal entra como SI, con origen propio', () => {
+    const c = clasificarProceso('V1.43222903', OBJ_AJENO, TERMINOS_NEG)
+    expect(c.veredicto).toBe('si')
+    expect(c.origen_codigo).toBe('codigo')
+    expect(c.familia).toBe('familia_neg')
+  })
+
+  it('EL CONTROL DE PRECISION: 43222900 NO es 43222903', () => {
+    // La clase 432229 entera es ruido; lo aceptado es un codigo suyo. Si la
+    // comparacion fuera por prefijo de clase, este entraria tambien — y de
+    // hecho viene de secundario en el proceso real que abrio todo esto.
+    expect(origenCodigoNeg('V1.43222900')).toBe(null)
+    expect(clasificarProceso('V1.43222900', OBJ_AJENO, TERMINOS_NEG).veredicto).toBe('no')
+  })
+
+  it('la familia 43 y la clase 4322 siguen CERRADAS', () => {
+    for (const cod of ['V1.43221700', 'V1.43222600', 'V1.43230000', 'V1.43211500']) {
+      expect(origenCodigoNeg(cod), cod).toBe(null)
+      expect(clasificarProceso(cod, OBJ_AJENO, TERMINOS_NEG).veredicto, cod).toBe('no')
+    }
+  })
+
+  it('lee las DOS formas con que la fuente escribe el prefijo', () => {
+    // `V1.43222903` en codigo_principal_de_categoria y `V143222903` dentro de
+    // categorias_adicionales. Comparar el literal dejaria entrar una y no otra.
+    expect(digitosCategoria('V1.43222903')).toBe('43222903')
+    expect(digitosCategoria('V143222903')).toBe('43222903')
+    expect(digitosCategoria('43222903')).toBe('43222903')
+    expect(origenCodigoNeg('V143222903')).toBe('codigo')
+  })
+})
+
+describe('codigo_en_secundarios — el cajon de menor confianza', () => {
+  const OBJ_AJENO = 'SUMINISTRO DE REFRIGERIOS PARA EL EVENTO INSTITUCIONAL'
+  const OBJ_NEG = 'MANTENIMIENTO Y ADECUACION DE LA INFRAESTRUCTURA FISICA DE LA SEDE'
+  const sec = (s: readonly string[]) => ({ secundarios: s })
+
+  it('principal fuera + secundario en familia + TEXTO -> PROBABLE, no SI', () => {
+    const c = clasificarProceso('V1.72141100', OBJ_NEG, TERMINOS_NEG, sec(['72103300']))
+    expect(c.veredicto).toBe('probable')
+    expect(c.senal).toBe('codigo_en_secundarios')
+    expect(sePersiste(c.veredicto)).toBe(true)
+  })
+
+  it('EL SEGUNDO IDIOMA: secundario + texto de TELECOM tambien entra', () => {
+    // El lexico de NEG es de edificaciones; esto no trae ni uno de sus 43
+    // terminos y aun asi es el oficio de NEG.
+    const c = clasificarProceso('V1.72141100',
+      'MANTENIMIENTO DE TORRES DE TELECOMUNICACIONES DE LA RED DE MONITOREO',
+      TERMINOS_NEG, sec(['72103300']))
+    expect(c.terminos, 'ni un termino del lexico de NEG').toEqual([])
+    expect(c.veredicto).toBe('probable')
+    expect(c.senal).toBe('codigo_en_secundarios')
+  })
+
+  it('TORRE sola NO alcanza: el ascensor de la «Torre B» no entra', () => {
+    // El falso positivo que obligo a no poner TORRE suelta en el lexico. Una
+    // torre es un edificio tan a menudo como una estructura.
+    const c = clasificarProceso('V1.24101600',
+      'ADQUISICION E INSTALACION DE LOS ASCENSORES DE LA TORRE B Y DE UNA PLATAFORMA',
+      TERMINOS_NEG, sec(['72101500', '81101500']))
+    expect(c.veredicto).toBe('no')
+    expect(c.senal).toBe('codigo_fuera_de_familia')
+  })
+
+  it('las palabras de estructura valen SUELTAS, como vienen en la fuente', () => {
+    // «MASTILES Y/O ANTENAS (AUTOSOPORTADAS, RIENDADAS...)» no dice «torre».
+    for (const obj of [
+      'REALIZAR MANTENIMIENTO PREVENTIVO Y CORRECTIVO DE MASTILES Y/O ANTENAS AUTOSOPORTADAS RIENDADAS',
+      'IMPLEMENTACION DE TORRE AUTOSOPORTADA 35 MTS EN CENTRO DE CONTROL',
+      'INSTALACION Y CERTIFICACION DEL SISTEMA DE LINEAS DE VIDA',
+    ]) {
+      const c = clasificarProceso('V1.72141100', obj, TERMINOS_NEG, sec(['72103300']))
+      expect(c.veredicto, obj.slice(0, 40)).toBe('probable')
+      expect(c.senal, obj.slice(0, 40)).toBe('codigo_en_secundarios')
+    }
+  })
+
+  it('el segundo idioma NO abre ninguna puerta por si solo', () => {
+    // Sin codigo secundario aceptado, hablar de antenas no basta: el texto de
+    // telecom solo se consulta en la via del secundario.
+    const c = clasificarProceso('V1.43221700',
+      'MANTENIMIENTO DE ANTENAS Y TORRES DE TELECOMUNICACIONES', TERMINOS_NEG, sec(['43211500']))
+    expect(c.veredicto).toBe('no')
+    expect(c.senal).toBe('codigo_fuera_de_familia')
+  })
+
+  it('EL FRENO: secundario aceptado pero NINGUN idioma habla -> NO, y se cuenta', () => {
+    // Se exigen las dos cosas. Con el secundario solo, el cajón media 2.052
+    // procesos/ano y tres cuartas partes no traian una palabra del lexico.
+    const c = clasificarProceso('V1.72141100', OBJ_AJENO, TERMINOS_NEG, sec(['72103300']))
+    expect(c.veredicto).toBe('no')
+    expect(sePersiste(c.veredicto)).toBe(false)
+    // Cae por su codigo principal y queda contado ahi: no se descarta callado.
+    expect(c.senal).toBe('codigo_fuera_de_familia')
+  })
+
+  it('LA OBRA GIGANTE: ingenieria civil de secundario sin lexico NO entra', () => {
+    // El caso que mas pesaba en la medicion: obras mayores donde la entidad
+    // lista 811015 entre las categorias del contrato. Decenas de miles de
+    // millones, muy por encima de lo que NEG puede tomar.
+    const ptar: FilaSecop = {
+      ...una('minima_limpia'),
+      id_del_proceso: 'CO1.REQ.PTAR1',
+      codigo_principal_de_categoria: 'V1.72121500',
+      categorias_adicionales: 'V1.72152700,V1.81101500',
+      precio_base: '164393302737',
+      descripci_n_del_procedimiento:
+        'CONSTRUCCION Y PUESTA EN MARCHA DE LA PLANTA DE TRATAMIENTO DE AGUAS RESIDUALES PTAR FASE I',
+    } as FilaSecop
+    const rep = ingerirSecop([ptar], hash)
+    expect(rep.registros.find(x => x.doc.id_secop === 'CO1.REQ.PTAR1')).toBeUndefined()
+    expect(rep.por_senal.codigo_en_secundarios).toBe(0)
+  })
+
+  it('un secundario NUNCA produce SI, ni con el texto de acuerdo', () => {
+    // Es la linea que separa «el proceso INCLUYE esto» de «el proceso ES esto».
+    const c = clasificarProceso('V1.72141100', OBJ_NEG, TERMINOS_NEG, sec(['72103300']))
+    expect(c.veredicto).toBe('probable')
+    expect(c.veredicto).not.toBe('si')
+    expect(c.senal).toBe('codigo_en_secundarios')
+  })
+
+  it('la Pieza 1 NO depende del lexico: 43222903 de principal sigue en SI', () => {
+    // El codigo suelto es una aceptacion por codigo, no por texto. Exigirle
+    // lexico seria cambiarle la naturaleza.
+    const c = clasificarProceso('V1.43222903', OBJ_AJENO, TERMINOS_NEG)
+    expect(c.veredicto).toBe('si')
+    expect(c.origen_codigo).toBe('codigo')
+  })
+
+  it('el principal MANDA: si ya es de NEG, el secundario no lo baja', () => {
+    const c = clasificarProceso('V1.72101500', OBJ_AJENO, TERMINOS_NEG, sec(['43221700']))
+    expect(c.veredicto).toBe('si')
+    expect(c.senal).toBe('codigo_en_familia')
+  })
+
+  it('tambien rescata cuando NO hay principal todavia', () => {
+    // Lo recien publicado llega sin codigo principal; si la entidad ya declaro
+    // uno nuestro de secundario y el texto acompana, no hay razon para esperar.
+    const c = clasificarProceso(null, OBJ_NEG, TERMINOS_NEG, sec(['83101800']))
+    expect(c.veredicto).toBe('probable')
+    expect(c.senal).toBe('codigo_en_secundarios')
+  })
+
+  it('sin principal, con secundario y SIN texto, tampoco entra', () => {
+    const c = clasificarProceso(null, OBJ_AJENO, TERMINOS_NEG, sec(['83101800']))
+    expect(c.veredicto).toBe('no')
+    expect(sePersiste(c.veredicto)).toBe(false)
+  })
+
+  it('el codigo suelto tambien vale de secundario', () => {
+    const c = clasificarProceso('V1.43221700', OBJ_NEG, TERMINOS_NEG, sec(['43222903']))
+    expect(c.veredicto).toBe('probable')
+    expect(c.senal).toBe('codigo_en_secundarios')
+  })
+
+  it('EL CONTROL NEGATIVO: IT puro de la familia 43 sigue en NO', () => {
+    // Sin secundario aceptado y sin lexico. Es el caso que la bandeja NO debe
+    // ver: si este entrara, la ampliacion habria inundado en vez de rescatar.
+    const c = clasificarProceso('V1.43221700',
+      'ADQUISICION DE EQUIPOS DE COMPUTO Y LICENCIAS DE SOFTWARE PARA LA ENTIDAD',
+      TERMINOS_NEG, sec(['43211500', '43222600', '81112200']))
+    expect(c.veredicto).toBe('no')
+    expect(c.senal).toBe('codigo_fuera_de_familia')
+    expect(sePersiste(c.veredicto)).toBe(false)
+  })
+
+  it('sin secundarios, nada cambia respecto a antes', () => {
+    const conLista = clasificarProceso('V1.72141100', OBJ_NEG, TERMINOS_NEG, sec([]))
+    const sinLista = clasificarProceso('V1.72141100', OBJ_NEG, TERMINOS_NEG)
+    expect(conLista.senal).toBe('codigo_fuera_de_familia')
+    expect(sinLista.senal).toBe('codigo_fuera_de_familia')
+    expect(conLista.veredicto).toBe(sinLista.veredicto)
+  })
+
+  it('el territorio se sigue aplicando DESPUES, y deja huella', () => {
+    const c = clasificarProceso('V1.72141100', OBJ_NEG, TERMINOS_NEG,
+      { departamento: 'Valle del Cauca', secundarios: ['72103300'] })
+    expect(c.veredicto).toBe('no')
+    expect(c.senal).toBe('fuera_de_territorio')
+    expect(c.senal_previa).toBe('codigo_en_secundarios')
+    expect(c.habria_calificado).toBe(true)
+  })
+})
+
+describe('el lector de categorias_adicionales, contra la forma real de la fuente', () => {
+  it('parte por coma y acepta las dos formas del prefijo', () => {
+    const f = {
+      ...una('minima_limpia'),
+      categorias_adicionales: 'V1.43221700,V1.43222600,V1.43222900,V1.72103300,V1.72141100',
+    } as FilaSecop
+    expect(categoriasSecundarias(f))
+      .toEqual(['43221700', '43222600', '43222900', '72103300', '72141100'])
+  })
+
+  it('lo que no tiene forma de categoria se descarta, sin romper', () => {
+    const f = { ...una('minima_limpia'), categorias_adicionales: 'V1.7210, , basura, 123' } as FilaSecop
+    expect(categoriasSecundarias(f)).toEqual([])
+    const vacio = { ...una('minima_limpia') } as FilaSecop
+    expect(categoriasSecundarias(vacio)).toEqual([])
+  })
+})
+
+describe('el caso real que abrio esto: IDIGER, de punta a punta', () => {
+  // Fila REAL del dataset (CO1.REQ.11452254, fase del 30-nov-2026). Principal
+  // 72141100 —fuera de las familias—, y 72103300 de secundario. Hoy el radar lo
+  // descarta; este es el proceso que no debia escaparse.
+  const idiger: FilaSecop = {
+    ...una('minima_limpia'),
+    id_del_proceso: 'CO1.REQ.11452254',
+    referencia_del_proceso: 'FONDIGER-SA-MC-003-2026  (Manifestación de interés (Menor Cuantía))',
+    entidad: 'INSTITUTO DISTRITAL DE GESTIÓN DE RIESGOS Y CAMBIO CLIMÁTICO - IDIGER',
+    departamento_entidad: 'Distrito Capital de Bogotá',
+    fase: 'Manifestación de interés (Menor Cuantía)',
+    codigo_principal_de_categoria: 'V1.72141100',
+    categorias_adicionales: 'V1.43221700,V1.43222600,V1.43222900,V1.72103300,V1.72141100',
+    precio_base: '472816570',
+    modalidad_de_contratacion: 'Selección Abreviada de Menor Cuantía',
+    descripci_n_del_procedimiento:
+      'ADQUISICIÓN, MONTAJE Y MANTENIMIENTO A TORRES DE TELECOMUNICACIONES DE LAS REDES '
+      + 'DE MONITOREO, INCLUYENDO INSTALACIÓN DE SUS LÍNEAS DE VIDA Y MEMORIAS DE CÁLCULO',
+  } as FilaSecop
+
+  it('ENTRA por el segundo idioma, no por el léxico de NEG', () => {
+    // El caso entra, pero NO por donde uno creería: su objeto no trae NI UNO
+    // de los 43 términos del léxico de NEG, que es un vocabulario de
+    // mantenimiento de EDIFICACIONES. `MANTENIMIENTO` suelto no es término —lo
+    // son compuestos como `MANTENIMIENTO INFRAESTRUCTURA`— e `INFRAESTRUCTURA`
+    // no aparece en el objeto. Lo que habla es TELECOMUNICACIONES.
+    //
+    // Se afirman las dos cosas a la vez a propósito: si alguien agregara
+    // «MANTENIMIENTO» al léxico de NEG, la primera afirmación caería y habría
+    // que mirar de nuevo por qué este caso entra.
+    const c = clasificarProceso('V1.72141100', idiger.descripci_n_del_procedimiento as string,
+      TERMINOS_NEG, { secundarios: ['43221700', '43222600', '43222900', '72103300'] })
+    expect(c.terminos, 'ni un término del léxico de NEG').toEqual([])
+    expect(coincideTelecomAlturas(idiger.descripci_n_del_procedimiento as string).terminos)
+      .toContain('TELECOMUNICACIONES')
+    expect(origenEnSecundarios(['43221700', '43222600', '43222900', '72103300']))
+      .toEqual({ codigo: '72103300', origen: 'familia' })
+
+    const rep = ingerirSecop([idiger], hash)
+    const r = rep.registros.find(x => x.doc.id_secop === 'CO1.REQ.11452254')
+    expect(r, 'IDIGER tiene que crear documento').toBeDefined()
+    expect(r!.meta.clasificacion.veredicto).toBe('probable')
+    expect(r!.meta.clasificacion.senal).toBe('codigo_en_secundarios')
+    expect(rep.por_senal.codigo_en_secundarios).toBe(1)
+  })
+
+  it('su 43222900 NO es lo que lo reconoce: es el 72103300', () => {
+    // Si alguien «arreglara» la comparacion a prefijo de clase, nadie se
+    // enteraria. Se prueba quitando el 72103300 y dejando el resto: el
+    // reconocimiento por secundario tiene que apagarse.
+    expect(origenEnSecundarios(['43221700', '43222600', '43222900', '72141100'])).toBe(null)
+    expect(origenCodigoNeg('V1.43222900')).toBe(null)
   })
 })
