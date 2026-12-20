@@ -37,6 +37,7 @@ import {
 } from '../../src/utils/sigp/secopMapeo'
 import {
   TERMINOS_NEG, NEGATIVOS_NEG, VOCABULARIO_NEG_VERSION, normalizarObjeto,
+  coincideTelecomAlturas,
 } from '../../src/types/sigp/vocabularioNeg'
 import {
   ENDPOINT_SECOP, MODALIDADES_INGESTA, DEPARTAMENTOS_INGESTA, clausulaIn, literalSoql,
@@ -423,27 +424,39 @@ describe('telecom / familia 43 — medición', () => {
     p(`  sin ninguno de los dos (el ruido probable): ${frac(ninguno.length, nuevosTP.length)}`)
     p(`  por familia del código PRINCIPAL: ${contar(nuevosTP, x => (x.principal ?? 'sin principal').slice(0, 4)).slice(0, 15).map(([k, n]) => `${k} ${n}`).join(' · ')}`)
 
-    // ── EL FRENO DE LÉXICO: qué deja entrar y qué deja afuera ──
-    // La regla exige secundario Y texto. Acá se mide lo que el freno rechaza,
-    // porque un freno que nadie mide es una suposición con cara de regla.
-    p('\n── El freno de léxico: lo que rechaza ──')
+    // ── EL FRENO EN DOS IDIOMAS: qué deja entrar y qué deja afuera ──
+    p('\n── El freno de texto (léxico de NEG O telecom/alturas) ──')
     const TOPE_NEG = 5_000_000_000
     const reconocidos = CAJON.filter(x =>
       x.enTerritorio && sobrePiso(x) && x.c.familia !== 'familia_neg'
       && origenEnSecundarios(x.codigos) !== null)
     const frenados = reconocidos.filter(x => x.c.senal !== 'codigo_en_secundarios')
     p(`  reconocidos por secundario (territorio, >= piso, principal no-NEG): ${reconocidos.length}`)
-    p(`  de esos, ENTRAN (texto de NEG coincide): ${frac(nuevosTP.length, reconocidos.length)}`)
-    p(`  de esos, FRENADOS (texto no habla): ${frac(frenados.length, reconocidos.length)}`)
-    p(`  frenados por encima del tope de NEG ($5.000M), o sea obra que no podríamos tomar: ${frenados.filter(x => x.doc.presupuesto_oficial > TOPE_NEG).length}`)
+    p(`  de esos, ENTRAN: ${frac(nuevosTP.length, reconocidos.length)}`)
+    p(`  de esos, FRENADOS: ${frac(frenados.length, reconocidos.length)}`)
 
-    // La pregunta que deja abierta el freno: entre los frenados hay telecom.
+    // Por cuál de los dos idiomas entró cada uno.
+    const porNeg = nuevosTP.filter(x => x.c.terminos.length > 0)
+    const porTel = nuevosTP.filter(x => coincideTelecomAlturas(x.doc.objeto).coincide)
+    const soloTel = nuevosTP.filter(x =>
+      x.c.terminos.length === 0 && coincideTelecomAlturas(x.doc.objeto).coincide)
+    p(`\n  entran con léxico de NEG: ${porNeg.length} · con telecom/alturas: ${porTel.length} · SOLO por telecom/alturas: ${soloTel.length}`)
+    p(`  (los «solo telecom» son los que el freno anterior perdía)`)
+    for (const x of soloTel.slice(0, 30)) p(`    · ${linea(x)}`)
+    p(`  de los «solo telecom», con un negativo en el objeto: ${soloTel.filter(x => x.c.bloqueado_por !== null || x.c.negativo_ignorado !== null).length}`)
+
+    // Lo que el léxico ESTRICTO de producción sigue dejando afuera, y que la
+    // medición marcaba como telecom. Es el margen de la decisión.
     const frenadosTel = frenados.filter(x => x.fuerte.length > 0)
-    p(`\n  DE LOS FRENADOS, los que SÍ hablan telecom fuerte: ${frenadosTel.length}`)
-    p('  (el léxico de NEG es de mantenimiento de EDIFICACIONES; telecom es otro idioma,')
-    p('   así que un proceso de torres queda frenado aunque sea trabajo nuestro)')
-    for (const x of frenadosTel.slice(0, 20)) p(`    · ${linea(x)}`)
-    p(`\n  Si el freno admitiera «léxico NEG O telecom fuerte», el cajón sería: ${nuevosTP.length + frenadosTel.length} (hoy ${nuevosTP.length})`)
+    p(`\n  FRENADOS que la medición marcaba como telecom fuerte: ${frenadosTel.length}`)
+    p('  (TORRE sola no entra al léxico: «Torre B» y «torre de control» viven ahí)')
+    for (const x of frenadosTel.slice(0, 25)) p(`    · ${linea(x)}`)
+    p(`\n  frenados por encima del tope de NEG ($5.000M): ${frenados.filter(x => x.doc.presupuesto_oficial > TOPE_NEG).length}`)
+
+    // Los dos controles que la instrucción pide confirmar.
+    const ptar = CAJON.filter(x => x.doc.presupuesto_oficial > 100_000_000_000)
+    p(`\n  CONTROL · procesos de más de $100.000M en la cosecha: ${ptar.length} · de esos, persistidos por secundario: ${ptar.filter(x => x.c.senal === 'codigo_en_secundarios').length} (tiene que ser 0)`)
+    for (const x of ptar.slice(0, 5)) p(`    · ${x.id} · ${cop(x.doc.presupuesto_oficial)} · ${x.c.senal} · ${x.doc.objeto.slice(0, 80)}`)
 
     p('\n── Los 30 más grandes del cajón (territorio, >= piso) ──')
     for (const x of [...nuevosTP].sort((a, b) => b.doc.presupuesto_oficial - a.doc.presupuesto_oficial).slice(0, 30)) {

@@ -67,6 +67,87 @@ export const TERMINOS_NEG: readonly string[] = VOCABULARIO_JSON.terminos
  */
 export const NEGATIVOS_NEG: readonly string[] = VOCABULARIO_JSON.negativos ?? []
 
+/**
+ * LÉXICO DE TELECOM Y ALTURAS. Segundo idioma del mismo oficio.
+ *
+ * `TERMINOS_NEG` se derivó de los contratos ganados y por eso habla de
+ * mantenimiento de EDIFICACIONES: adecuaciones locativas, cubiertas,
+ * infraestructura física, planta física. Al medir el rescate por código
+ * secundario se vio que ese léxico no reconoce el otro trabajo de NEG: torres,
+ * antenas, mástiles y líneas de vida no traen ninguno de sus 43 términos. El
+ * caso que abrió la puerta —torres de telecomunicaciones de una red de
+ * monitoreo— quedaba frenado por el léxico aunque su código ya lo reconocía.
+ *
+ * ESTE LÉXICO ES UN JUICIO, NO UNA MEDICIÓN. `TERMINOS_NEG` salió de
+ * frecuencias y lift sobre contratos reales; estos términos los escribió una
+ * persona mirando los procesos que el freno dejaba afuera. Por eso va aparte y
+ * con su propia constante: mezclarlos borraría la diferencia entre lo que está
+ * medido y lo que está supuesto.
+ *
+ * ── POR QUÉ NO ESTÁ «TORRE» SOLA ────────────────────────────────────────────
+ *
+ * Porque «torre» es un edificio tan a menudo como una estructura: en la misma
+ * cosecha aparecieron «los ascensores de la Torre B» y «la torre de control del
+ * aeropuerto». Una torre entra solo acompañada —`TORRE TELECOMUNICACIONES`,
+ * `TORRE COMUNICACIONES`— o por una palabra que ya dice estructura por sí sola
+ * (`AUTOSOPORTADA`, `RIENDADA`, `ARRIOSTRADA`). El tokenizador compara tokens
+ * completos y bigramas, así que «Torre B» no puede coincidir con nada de acá.
+ *
+ * Las palabras de estructura van SUELTAS y no pegadas a «torre» porque así
+ * aparecen en la fuente: «MÁSTILES Y/O ANTENAS (AUTOSOPORTADAS, RIENDADAS…)»
+ * no tiene la palabra torre en ninguna parte.
+ *
+ * NO están, y es a propósito: `TORRE DE CONTROL` (mantenimiento de terminal de
+ * aeropuerto) y `TORRE DE ALTURAS` (torre de entrenamiento). Son discutibles en
+ * los dos sentidos y ninguna decisión las ha incluido.
+ */
+export const TERMINOS_TELECOM_ALTURAS: readonly string[] = [
+  // Telecom, inequívocas por sí solas
+  'TELECOMUNICACIONES',
+  'TELECOMUNICACION',
+  'ANTENA',
+  'ANTENAS',
+  'MASTIL',
+  'MASTILES',
+  // Tipos de estructura: la palabra ya dice que es una torre
+  'AUTOSOPORTADA',
+  'AUTOSOPORTADAS',
+  'AUTOSOPORTADO',
+  'AUTOSOPORTADOS',
+  'RIENDADA',
+  'RIENDADAS',
+  'ARRIOSTRADA',
+  'ARRIOSTRADAS',
+  // Torre, solo acompañada
+  'TORRE TELECOMUNICACIONES',
+  'TORRES TELECOMUNICACIONES',
+  'TORRE COMUNICACIONES',
+  'TORRES COMUNICACIONES',
+  // Trabajo en alturas
+  'LINEA VIDA',
+  'LINEAS VIDA',
+]
+
+/**
+ * ¿El objeto habla de telecom o de trabajo en alturas?
+ *
+ * Usa el MISMO tokenizador que el léxico de NEG, no un `includes` ni una
+ * expresión regular aparte: dos formas de decidir lo mismo divergen sin que
+ * nada avise, y el límite de palabra sale gratis de comparar tokens completos.
+ *
+ * No aplica los negativos. `NEGATIVOS_NEG` se midió contra el ruido del léxico
+ * de edificaciones y acá sería una suposición sobre otro conjunto; si algún
+ * día hace falta, se mide primero.
+ */
+export function coincideTelecomAlturas(
+  objeto: string | null | undefined,
+  terminos: readonly string[] = TERMINOS_TELECOM_ALTURAS,
+): { coincide: boolean, terminos: string[] } {
+  const presentes = terminosDelObjeto(objeto)
+  const hallados = terminos.filter(t => presentes.has(t))
+  return { coincide: hallados.length > 0, terminos: hallados }
+}
+
 /** Frecuencias medidas por término: documentos positivos, fondo y lift. */
 export const FRECUENCIAS_NEG: Readonly<Record<string, { pos: number; fondo: number; lift: number }>> =
   VOCABULARIO_JSON.frecuencias

@@ -142,6 +142,7 @@ import type { EntradaSemaforo } from './semaforo'
 import { FASE_MANIFESTACION } from './bandejaLicitaciones'
 import {
   coincideVocabulario, TERMINOS_NEG, NEGATIVOS_NEG, VOCABULARIO_NEG_VERSION,
+  coincideTelecomAlturas,
 } from '../../types/sigp/vocabularioNeg'
 
 // ── Las 59 columnas del dataset ──────────────────────────────────────────────
@@ -868,6 +869,9 @@ export function clasificarProceso(
   const secundario = origenEnSecundarios(contexto?.secundarios)
   const { coincide, terminos: hallados, bloqueado_por, negativo_ignorado } =
     coincideVocabulario(objeto, terminos, negativos)
+  // El segundo idioma del oficio. Solo se consulta en la vía del secundario:
+  // no abre ninguna puerta por sí solo, ni cambia lo que ya entraba.
+  const telecom = coincideTelecomAlturas(objeto)
 
   const base = {
     familia, origen_codigo, habria_calificado: false,
@@ -893,7 +897,7 @@ export function clasificarProceso(
       terminos: hallados,
       descartado_con_texto_coincidente: false,
     }
-  } else if (secundario !== null && coincide) {
+  } else if (secundario !== null && (coincide || telecom.coincide)) {
     // ── EL RESCATE POR CÓDIGO SECUNDARIO: CÓDIGO **Y** TEXTO ──
     //
     // El principal no es de NEG (o no existe todavía), pero la entidad declaró
@@ -907,7 +911,14 @@ export function clasificarProceso(
     // dos merecen mirarse; ninguno merece el mismo cajón que un proceso cuyo
     // código principal ya es nuestro.
     //
-    // POR QUÉ SE EXIGEN LAS DOS COSAS, y no basta el código secundario:
+    // POR QUÉ EL TEXTO VALE EN DOS IDIOMAS: el léxico de NEG se derivó de los
+    // contratos ganados y habla de mantenimiento de edificaciones; torres,
+    // antenas, mástiles y líneas de vida no traen ninguno de sus términos. Con
+    // el freno solo en ese léxico quedaban afuera procesos que son el oficio de
+    // NEG —el propio caso que abrió esto entre ellos—, así que el texto se
+    // acepta en cualquiera de los dos. Giovanny lo decidió el 20-dic-2026.
+    //
+    // POR QUÉ SE EXIGE TEXTO, y no basta el código secundario:
     // se midió antes de desplegar. Solo con el secundario entraban 2.052
     // procesos/año en territorio sobre el piso —un 50 % más de lo que la
     // bandeja persiste hoy— y 74,7 % de ellos no traía una sola palabra del

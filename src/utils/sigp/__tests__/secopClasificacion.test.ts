@@ -21,6 +21,7 @@ import {
   TERMINOS_NEG, VOCABULARIO_NEG_VERSION, FRECUENCIAS_NEG, CAMPOS_JSON_VOCABULARIO,
   PALABRAS_FUNCIONALES, LARGO_MINIMO_PALABRA,
   normalizarObjeto, terminosDelObjeto, coincideVocabulario,
+  coincideTelecomAlturas, TERMINOS_TELECOM_ALTURAS,
   terminosVigentes, versionVocabularioVigente, construirSemillaVocabularioNeg,
   type RegistroVocabularioNeg,
 } from '../../../types/sigp/vocabularioNeg'
@@ -863,6 +864,27 @@ describe('agregado de la corrida', () => {
 describe('CODIGOS_ACEPTADOS_NEG — el código suelto de 8 dígitos', () => {
   const OBJ_AJENO = 'SUMINISTRO DE REFRIGERIOS PARA EL EVENTO INSTITUCIONAL'
 
+  it('LA LISTA de telecom/alturas queda fijada, y TORRE sola no esta', () => {
+    // Si manana cambia, que sea una decision y no un descuido. Y sobre todo:
+    // que nadie agregue TORRE suelta sin ver que vuelve el ascensor.
+    expect([...TERMINOS_TELECOM_ALTURAS]).toEqual([
+      'TELECOMUNICACIONES', 'TELECOMUNICACION', 'ANTENA', 'ANTENAS',
+      'MASTIL', 'MASTILES',
+      'AUTOSOPORTADA', 'AUTOSOPORTADAS', 'AUTOSOPORTADO', 'AUTOSOPORTADOS',
+      'RIENDADA', 'RIENDADAS', 'ARRIOSTRADA', 'ARRIOSTRADAS',
+      'TORRE TELECOMUNICACIONES', 'TORRES TELECOMUNICACIONES',
+      'TORRE COMUNICACIONES', 'TORRES COMUNICACIONES',
+      'LINEA VIDA', 'LINEAS VIDA',
+    ])
+    expect(TERMINOS_TELECOM_ALTURAS).not.toContain('TORRE')
+    expect(TERMINOS_TELECOM_ALTURAS).not.toContain('TORRES')
+    // Las que se dejaron FUERA a proposito, por discutibles.
+    expect(coincideTelecomAlturas('MANTENIMIENTO DE LA TORRE DE CONTROL DEL AEROPUERTO').coincide)
+      .toBe(false)
+    expect(coincideTelecomAlturas('MANTENIMIENTO PARA LA TORRE DE ALTURAS DEL CENTRO').coincide)
+      .toBe(false)
+  })
+
   it('la lista es exactamente un codigo, y es ese', () => {
     // Si manana son dos, que sea una decision y no un descuido.
     expect([...CODIGOS_ACEPTADOS_NEG]).toEqual(['43222903'])
@@ -912,7 +934,50 @@ describe('codigo_en_secundarios — el cajon de menor confianza', () => {
     expect(sePersiste(c.veredicto)).toBe(true)
   })
 
-  it('EL FRENO: secundario aceptado pero el texto NO habla -> NO, y se cuenta', () => {
+  it('EL SEGUNDO IDIOMA: secundario + texto de TELECOM tambien entra', () => {
+    // El lexico de NEG es de edificaciones; esto no trae ni uno de sus 43
+    // terminos y aun asi es el oficio de NEG.
+    const c = clasificarProceso('V1.72141100',
+      'MANTENIMIENTO DE TORRES DE TELECOMUNICACIONES DE LA RED DE MONITOREO',
+      TERMINOS_NEG, sec(['72103300']))
+    expect(c.terminos, 'ni un termino del lexico de NEG').toEqual([])
+    expect(c.veredicto).toBe('probable')
+    expect(c.senal).toBe('codigo_en_secundarios')
+  })
+
+  it('TORRE sola NO alcanza: el ascensor de la «Torre B» no entra', () => {
+    // El falso positivo que obligo a no poner TORRE suelta en el lexico. Una
+    // torre es un edificio tan a menudo como una estructura.
+    const c = clasificarProceso('V1.24101600',
+      'ADQUISICION E INSTALACION DE LOS ASCENSORES DE LA TORRE B Y DE UNA PLATAFORMA',
+      TERMINOS_NEG, sec(['72101500', '81101500']))
+    expect(c.veredicto).toBe('no')
+    expect(c.senal).toBe('codigo_fuera_de_familia')
+  })
+
+  it('las palabras de estructura valen SUELTAS, como vienen en la fuente', () => {
+    // «MASTILES Y/O ANTENAS (AUTOSOPORTADAS, RIENDADAS...)» no dice «torre».
+    for (const obj of [
+      'REALIZAR MANTENIMIENTO PREVENTIVO Y CORRECTIVO DE MASTILES Y/O ANTENAS AUTOSOPORTADAS RIENDADAS',
+      'IMPLEMENTACION DE TORRE AUTOSOPORTADA 35 MTS EN CENTRO DE CONTROL',
+      'INSTALACION Y CERTIFICACION DEL SISTEMA DE LINEAS DE VIDA',
+    ]) {
+      const c = clasificarProceso('V1.72141100', obj, TERMINOS_NEG, sec(['72103300']))
+      expect(c.veredicto, obj.slice(0, 40)).toBe('probable')
+      expect(c.senal, obj.slice(0, 40)).toBe('codigo_en_secundarios')
+    }
+  })
+
+  it('el segundo idioma NO abre ninguna puerta por si solo', () => {
+    // Sin codigo secundario aceptado, hablar de antenas no basta: el texto de
+    // telecom solo se consulta en la via del secundario.
+    const c = clasificarProceso('V1.43221700',
+      'MANTENIMIENTO DE ANTENAS Y TORRES DE TELECOMUNICACIONES', TERMINOS_NEG, sec(['43211500']))
+    expect(c.veredicto).toBe('no')
+    expect(c.senal).toBe('codigo_fuera_de_familia')
+  })
+
+  it('EL FRENO: secundario aceptado pero NINGUN idioma habla -> NO, y se cuenta', () => {
     // Se exigen las dos cosas. Con el secundario solo, el cajón media 2.052
     // procesos/ano y tres cuartas partes no traian una palabra del lexico.
     const c = clasificarProceso('V1.72141100', OBJ_AJENO, TERMINOS_NEG, sec(['72103300']))
@@ -1049,43 +1114,30 @@ describe('el caso real que abrio esto: IDIGER, de punta a punta', () => {
       + 'DE MONITOREO, INCLUYENDO INSTALACIÓN DE SUS LÍNEAS DE VIDA Y MEMORIAS DE CÁLCULO',
   } as FilaSecop
 
-  it('HOY NO ENTRA, y la razón es el léxico, no el código', () => {
-    // MEDIDO, y hay que decirlo claro: con el freno de léxico puesto, el caso
-    // que abrió todo esto NO entra. Su código secundario `72103300` sí es
-    // nuestro —la Pieza 2 lo reconoce—, pero su texto no trae NI UNO de los 43
-    // términos del léxico de NEG, que es un vocabulario de mantenimiento de
-    // EDIFICACIONES (adecuaciones locativas, cubiertas, infraestructura
-    // física). `MANTENIMIENTO` suelto no es término —lo son compuestos como
-    // `MANTENIMIENTO INFRAESTRUCTURA`— e `INFRAESTRUCTURA` no aparece en el
-    // objeto. Lo que IDIGER habla es TELECOMUNICACIONES, que es otro idioma.
+  it('ENTRA por el segundo idioma, no por el léxico de NEG', () => {
+    // El caso entra, pero NO por donde uno creería: su objeto no trae NI UNO
+    // de los 43 términos del léxico de NEG, que es un vocabulario de
+    // mantenimiento de EDIFICACIONES. `MANTENIMIENTO` suelto no es término —lo
+    // son compuestos como `MANTENIMIENTO INFRAESTRUCTURA`— e `INFRAESTRUCTURA`
+    // no aparece en el objeto. Lo que habla es TELECOMUNICACIONES.
     //
-    // Esta prueba fija el hecho para que la decisión se tome sobre el dato: si
-    // se quiere que IDIGER entre, el freno no puede ser solo el léxico de NEG.
+    // Se afirman las dos cosas a la vez a propósito: si alguien agregara
+    // «MANTENIMIENTO» al léxico de NEG, la primera afirmación caería y habría
+    // que mirar de nuevo por qué este caso entra.
     const c = clasificarProceso('V1.72141100', idiger.descripci_n_del_procedimiento as string,
       TERMINOS_NEG, { secundarios: ['43221700', '43222600', '43222900', '72103300'] })
     expect(c.terminos, 'ni un término del léxico de NEG').toEqual([])
-    expect(c.bloqueado_por, 'y no es que un negativo lo vetara').toBe(null)
+    expect(coincideTelecomAlturas(idiger.descripci_n_del_procedimiento as string).terminos)
+      .toContain('TELECOMUNICACIONES')
     expect(origenEnSecundarios(['43221700', '43222600', '43222900', '72103300']))
       .toEqual({ codigo: '72103300', origen: 'familia' })
 
     const rep = ingerirSecop([idiger], hash)
-    expect(rep.registros.find(x => x.doc.id_secop === 'CO1.REQ.11452254')).toBeUndefined()
-    expect(rep.por_senal.codigo_en_secundarios).toBe(0)
-  })
-
-  it('con el texto de NEG encima, el mismo proceso SÍ entraría', () => {
-    // El contrafáctico, para que quede claro que lo único que falta es el
-    // texto: mismo código principal y mismos secundarios, objeto de NEG.
-    const conTexto: FilaSecop = {
-      ...idiger,
-      descripci_n_del_procedimiento:
-        'MANTENIMIENTO DE LA INFRAESTRUCTURA FISICA Y ADECUACIONES LOCATIVAS DE LA SEDE',
-    } as FilaSecop
-    const rep = ingerirSecop([conTexto], hash)
     const r = rep.registros.find(x => x.doc.id_secop === 'CO1.REQ.11452254')
-    expect(r, 'con léxico sí crea documento').toBeDefined()
+    expect(r, 'IDIGER tiene que crear documento').toBeDefined()
     expect(r!.meta.clasificacion.veredicto).toBe('probable')
     expect(r!.meta.clasificacion.senal).toBe('codigo_en_secundarios')
+    expect(rep.por_senal.codigo_en_secundarios).toBe(1)
   })
 
   it('su 43222900 NO es lo que lo reconoce: es el 72103300', () => {

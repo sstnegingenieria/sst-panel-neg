@@ -22,7 +22,7 @@ principal un código ajeno y declarar de secundario uno nuestro.
 | Familia RUP (`7210`, `7215`, `8110`) de principal | prefijo | `si` |
 | Clase con adjudicación de principal | prefijo | `si` |
 | Código aceptado (`43222903`) de principal | **igualdad exacta** | `si` |
-| Cualquiera de los tres en una categoría **secundaria** **Y** el texto coincide con el léxico de NEG | | `probable`, señal `codigo_en_secundarios` |
+| Cualquiera de los tres en una categoría **secundaria** **Y** el texto coincide con el léxico de NEG **o** con el de telecom/alturas | | `probable`, señal `codigo_en_secundarios` |
 
 El secundario **no basta solo**: se exigen código y texto. Por qué, y qué cuesta,
 está medido en §4. Si el secundario coincide y el texto no, el proceso cae por su
@@ -128,9 +128,47 @@ trae ninguno de esos 43 términos, por más que sea trabajo nuestro. Por eso el
 freno, que resuelve el problema del volumen, se lleva por delante justo la
 categoría que motivó el cambio.
 
-Si el freno admitiera «léxico de NEG **o** telecom fuerte», el cajón sería
-**513** en vez de 497: **16 procesos más al año** para recuperar toda esa
-categoría. Queda como pregunta abierta; no se decidió acá.
+Giovanny decidió el 20-dic-2026 admitir el segundo idioma. Lo que pasó con él
+está en §4.4.
+
+### 4.4 El segundo idioma, puesto (20-dic-2026)
+
+El texto vale si coincide con el léxico de NEG **o** con uno de telecom y
+alturas. Medido el 20-dic, misma ventana y filtros:
+
+| | Procesos |
+|---|---|
+| Reconocidos por secundario (territorio, ≥ $20 M) | 2.052 |
+| **Entran** | **504** |
+| …por el léxico de NEG | 497 |
+| …**solo** por telecom/alturas (lo que el freno anterior perdía) | **7** |
+| Frenados | 1.548 (75,4 %) |
+
+**504 y no 513.** Los 513 eran una proyección hecha con el léxico ancho de la
+medición, que cuenta `TORRE` sola. El léxico de producción no la cuenta, a
+propósito, y eso deja afuera 9 de los 16 que aquella marcaba.
+
+De los 7 que entran solo por telecom, ninguno trae un negativo en el objeto: la
+pregunta de si el veto debía aplicarse también a este idioma no tiene casos, así
+que no se contestó con una suposición.
+
+#### Lo que el léxico estricto deja afuera, y por qué
+
+Los 9 frenados que la medición ancha marcaba como telecom dicen **`TORRE` y nada
+más**. Son tres grupos:
+
+| Objeto | Procesos | Por qué queda afuera |
+|---|---|---|
+| «los ascensores de la **Torre B**» | 2 | Es un edificio. Es el falso positivo que obligó a no poner `TORRE` suelta. |
+| Mantenimiento de la terminal y la **torre de control** de aeropuertos (Magangué, Plato, Mompox) y un ascensor para la de Quibdó | 5 | Mantenimiento de terminal aérea. Discutible en los dos sentidos. |
+| Mantenimiento de la **torre de alturas** de un centro agroindustrial | 2 | Torre de entrenamiento para trabajo en alturas. Discutible, y la más cercana al oficio. |
+
+Agregar `TORRE CONTROL` traería los 5; agregar `TORRE ALTURAS`, los 2. Ninguna
+decisión las ha incluido, así que no están.
+
+Contados por contrato y no por fase: los 7 que entran son **4 contratos** (la
+torre autosoportada de 35 m, los mástiles y antenas, las líneas de vida y el de
+IDIGER); los 9 frenados son unos 7.
 
 ## 5. Los dos casos de control
 
@@ -144,18 +182,46 @@ que es lo correcto.
 principal `72141100` —fuera de las familias—, secundarios
 `43221700, 43222600, 43222900, 72103300`, $472.816.570, Bogotá.
 
-La Pieza 2 **sí reconoce su código**: `72103300` cae en la familia `7210`. Pero
-**con el freno de léxico puesto, IDIGER NO entra**: su objeto no trae ni uno de
-los 43 términos del léxico de NEG. `MANTENIMIENTO` suelto no es término —lo son
-compuestos como `MANTENIMIENTO INFRAESTRUCTURA`— e `INFRAESTRUCTURA` no aparece
-en el texto. Hay una prueba que fija el hecho, y otra con el contrafáctico: el
-mismo proceso con texto de NEG encima sí entraría.
+**Entra como `probable` / `codigo_en_secundarios`**, y entra por el segundo
+idioma: su objeto no trae ni uno de los 43 términos del léxico de NEG
+—`MANTENIMIENTO` suelto no es término, e `INFRAESTRUCTURA` no aparece en el
+texto—, pero sí `TELECOMUNICACIONES`. Las dos fases del contrato
+(`CO1.REQ.11216558` y `CO1.REQ.11452254`) entran.
+
+La prueba afirma las dos cosas a la vez a propósito: que no hay término de NEG y
+que sí hay uno de telecom. Si alguien agregara `MANTENIMIENTO` al léxico de NEG,
+la primera afirmación caería y habría que volver a mirar por qué este caso
+entra.
 
 Lo rescata el `72103300`, no el `43222900`. Hay una prueba que lo fija: le quita
 el `72103300` y deja el resto, y tiene que volver a no entrar. Sin ella, una
 comparación por prefijo de clase pasaría el caso por la razón equivocada.
 
-## 6. Lo que NO se tocó
+## 6. El léxico de telecom y alturas
+
+Veinte términos, en `src/types/sigp/vocabularioNeg.ts`. **Es un juicio, no una
+medición**: `TERMINOS_NEG` salió de frecuencias y lift sobre contratos ganados;
+éstos los escribió una persona mirando los procesos que el freno dejaba afuera.
+Por eso va en su propia constante.
+
+| Grupo | Términos |
+|---|---|
+| Telecom, inequívocas solas | `TELECOMUNICACIONES`, `TELECOMUNICACION`, `ANTENA`, `ANTENAS`, `MASTIL`, `MASTILES` |
+| Tipo de estructura (la palabra ya dice torre) | `AUTOSOPORTADA(S)`, `AUTOSOPORTADO(S)`, `RIENDADA(S)`, `ARRIOSTRADA(S)` |
+| Torre, solo acompañada | `TORRE TELECOMUNICACIONES`, `TORRES TELECOMUNICACIONES`, `TORRE COMUNICACIONES`, `TORRES COMUNICACIONES` |
+| Trabajo en alturas | `LINEA VIDA`, `LINEAS VIDA` |
+
+**`TORRE` sola no está**, y es la decisión que más carga: una torre es un
+edificio tan a menudo como una estructura. Las palabras de tipo de estructura van
+sueltas y no pegadas a «torre» porque así vienen en la fuente — «MÁSTILES Y/O
+ANTENAS (AUTOSOPORTADAS, RIENDADAS…)» no dice «torre» en ninguna parte.
+
+La coincidencia usa el **mismo tokenizador** que el léxico de NEG, que compara
+tokens completos y bigramas. De ahí sale gratis el límite de palabra: «Torre B»
+no puede coincidir con nada. Hay una prueba que fija la lista exacta y que afirma
+que `TORRE` y `TORRES` no están.
+
+## 7. Lo que NO se tocó
 
 La familia 43 sigue cerrada. La clase `4322` sigue cerrada. `72141100` y la
 clase `7214` siguen fuera. `43222600` sigue fuera. Lo único que entró de la
