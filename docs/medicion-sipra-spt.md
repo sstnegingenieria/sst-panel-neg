@@ -65,10 +65,8 @@ probablemente sean la misma contratación reabierta (ver §7).
 2. **La adyacencia se recompone.** Al caer `SPT`, las palabras que quedan a
    ambos lados pasan a ser vecinas en el array filtrado y forman un bigrama que
    en el texto no existe. Caso real de esta misma medición: «SISTEMAS SPT Y
-   SIPRA DE LOS AEROPUERTOS» produce `SISTEMAS SIPRA`, y el texto del
-   Ministerio de Salud produce `SISTEMAS TIERRA`-tipo uniones del mismo estilo.
-   Esto no rompe `PUESTA TIERRA` (no hay nada corto entre «PUESTA A TIERRA»
-   salvo la «A», ya prevista), pero significa que ningún bigrama construido
+   SIPRA DE LOS AEROPUERTOS» produce `SISTEMAS SIPRA`, un bigrama que el texto nunca dijo. No afecta a `PUESTA
+   TIERRA` (ahí solo cae la «A», prevista), pero ningún bigrama construido
    alrededor de una sigla corta describe algo que el texto dijo.
 
 **`SIPRA` (5 letras) sí pasa el filtro** y puede ser término, suelto
@@ -158,8 +156,7 @@ contrato, los $510 M— se ganan con `SIPRA`.
 ### Las listas
 
 **A (ya persisten):** CO1.REQ.10558582, 10613916, 10667849 (Aerocivil,
-regional Norte, $200 M cada una, contrato 26001312 H3; entran por 7215/7210/8310
-principal) y CO1.REQ.10893220 (IU Pascual Bravo, $48,6 M, principal 81102700).
+regional Norte, $200 M cada una, contrato 26001312 H3; entran por principales 72151500, 83101800 y 72102900) y CO1.REQ.10893220 (IU Pascual Bravo, $48,6 M, principal 81102700).
 
 **B (secundario aceptado):**
 - CO1.REQ.11186715 y CO1.REQ.11232946 — Aerocivil, «mantenimiento preventivo y
@@ -184,7 +181,7 @@ principal) y CO1.REQ.10893220 (IU Pascual Bravo, $48,6 M, principal 81102700).
 ## 7. Lo dudoso, con su razón
 
 1. **Una muestra mínima.** Todo el efecto incremental descansa en un solo
-   contrato. Cualquier porcentaje de este documento es fragil: se reporta
+   contrato. Cualquier porcentaje de este documento es frágil: se reporta
    porque lo pidió la pregunta, no porque sea estable.
 2. **Fases del mismo contrato con códigos distintos.** Las tres fases de
    Nororiente declaran códigos diferentes; la tercera quedaría afuera aunque
