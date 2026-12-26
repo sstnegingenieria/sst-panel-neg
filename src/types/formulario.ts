@@ -27,6 +27,9 @@ export interface Formulario {
   fotos_urls?: string[]
   firmas_urls?: Record<string, string>
   pdf_url?: string
+  /** Permisos con dos documentos (app parche #7); ausentes en los anteriores. */
+  pdf_apertura_url?: string
+  pdf_cierre_url?: string
   estado_sync?: string
   revision_sst?: RevisionSST
   descargado_sst?: boolean
@@ -66,6 +69,8 @@ export function normalizarDoc(id: string, raw: Record<string, unknown>): Formula
     fotos_urls:         [],
     firmas_urls:        {},
     pdf_url:            (raw.pdf_url           as string) ?? undefined,
+    pdf_apertura_url:   textoNoVacio(raw.pdf_apertura_url),
+    pdf_cierre_url:     textoNoVacio(raw.pdf_cierre_url),
     estado_sync:        '',
     revision_sst:       raw.revision_sst       as RevisionSST | undefined,
     descargado_sst:     (raw.descargado_sst    as boolean)  ?? false,
@@ -204,4 +209,36 @@ export function cierrePermisoDe(
   }
   if (c.fase_permiso === 'apertura') return { estado: 'abierto', noFavorable: false }
   return null
+}
+
+// ── Documentos PDF ───────────────────────────────────────────────────────────
+
+export interface DocumentoPdf {
+  titulo: string
+  url: string
+}
+
+type ConPdf = Pick<Formulario, 'pdf_url' | 'pdf_apertura_url' | 'pdf_cierre_url'>
+
+/**
+ * PDF a mostrar de un formulario. Un permiso nuevo trae dos (apertura y
+ * cierre); uno anterior solo `pdf_url`, que se muestra como siempre.
+ */
+export function documentosPdfDe(f: ConPdf): DocumentoPdf[] {
+  const { pdf_url, pdf_apertura_url, pdf_cierre_url } = f
+  const docs: DocumentoPdf[] = []
+  if (pdf_apertura_url) {
+    docs.push({ titulo: 'PDF de apertura', url: pdf_apertura_url })
+  } else if (pdf_url && pdf_url !== pdf_cierre_url) {
+    docs.push({ titulo: 'Documento PDF', url: pdf_url })
+  }
+  if (pdf_cierre_url) docs.push({ titulo: 'PDF de cierre', url: pdf_cierre_url })
+  return docs
+}
+
+/** Permiso cerrado sin PDF de cierre propio. No es un error: se avisa. */
+export function faltaPdfCierre(
+  f: Pick<Formulario, 'tipo' | 'campos_dinamicos' | 'pdf_cierre_url'>,
+): boolean {
+  return cierrePermisoDe(f)?.estado === 'cerrado' && !f.pdf_cierre_url
 }

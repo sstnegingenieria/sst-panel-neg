@@ -6,6 +6,7 @@ import { puedeAprobarRegistros } from '../types/sigp/permisos'
 import type { Obra } from './ObrasTable'
 import { getEstadoGeo } from '../utils/geo'
 import { SeccionCierrePermiso } from './CierrePermiso'
+import { documentosPdfDe, faltaPdfCierre } from '../types/formulario'
 
 interface Props {
   formulario: Formulario
@@ -147,13 +148,26 @@ export default function RegistroDetalleModal({ formulario: f, obra, onClose, onV
             </section>
           )}
 
-          {/* PDF */}
-          {f.pdf_url && (
+          {/* PDF: apertura y cierre del permiso, o el único documento */}
+          {faltaPdfCierre(f) && (
+            <div
+              role="status"
+              className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800"
+            >
+              <strong>Cierre pendiente de subir.</strong> El permiso figura cerrado, pero no hay un
+              PDF de cierre.
+              {!f.pdf_apertura_url && f.pdf_url &&
+                ' En permisos anteriores, el cierre puede venir dentro del documento de abajo.'}
+            </div>
+          )}
+          {documentosPdfDe(f).map(d => (
             <PdfViewer
-              url={f.pdf_url}
+              key={`${f.id}-${d.titulo}`}
+              titulo={d.titulo}
+              url={d.url}
               onAbrir={() => onPdfDescargado?.(f.id)}
             />
-          )}
+          ))}
 
           {/* ── Revisión SST / Visto bueno ──────────────────────────────────── */}
           <section className="border border-gray-200 rounded-xl p-5 space-y-4">
@@ -268,14 +282,14 @@ export default function RegistroDetalleModal({ formulario: f, obra, onClose, onV
 
 // ── Subcomponentes ────────────────────────────────────────────────────────────
 
-function PdfViewer({ url, onAbrir }: { url: string; onAbrir?: () => void }) {
+function PdfViewer({ titulo, url, onAbrir }: { titulo: string; url: string; onAbrir?: () => void }) {
   const [expanded, setExpanded] = useState(false)
 
   return (
     <section>
       <div className="flex items-center justify-between mb-2">
         <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wide">
-          Documento PDF
+          {titulo}
         </h3>
         <div className="flex items-center gap-2">
           <button
@@ -304,7 +318,7 @@ function PdfViewer({ url, onAbrir }: { url: string; onAbrir?: () => void }) {
           src={url}
           className="w-full rounded-lg border border-gray-200"
           style={{ height: '520px' }}
-          title="Vista previa PDF"
+          title={`Vista previa: ${titulo}`}
         />
       )}
     </section>
