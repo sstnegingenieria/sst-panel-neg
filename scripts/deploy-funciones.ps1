@@ -20,8 +20,9 @@
 
   Pasos (cualquier fallo aborta SIN desplegar):
     1. Sesion de PERSONA (no llave de servicio, no cuenta compartida), rama
-       main, arbol limpio, HEAD == origin/main tras git fetch, y bitacora de
-       funciones sin lineas pendientes de un deploy anterior.
+       main, arbol limpio, HEAD == origin/main tras git fetch, bitacora de
+       funciones sin lineas pendientes de un deploy anterior, y el PR
+       declarado REALMENTE MERGEADO en main (paso 1-ter).
     2. -Codebase existe en firebase.json (y no es el comando pelado).
     3. Lee de PROD las funciones vivas de ESE codebase (API de Cloud Functions
        v2 y v1, con la sesion de firebase-tools). Si no se puede leer, ABORTA:
@@ -34,14 +35,34 @@
          · en las dos              -> actualizacion (se lista)
        Lista ademas los commits que tocaron la carpeta del codebase desde el
        ultimo deploy registrado en la bitacora.
-    5. Exige el numero del PR (vacio = ABORTA) y la palabra DESPLEGAR, y
-       reconfirma que prod no cambio durante la espera.
+    5. Exige la palabra DESPLEGAR y reconfirma que prod no cambio durante la
+       espera. El PR ya se pidio y se verifico en el paso 1-ter.
     6. firebase deploy --only functions:<codebase> --project neg-sst-app
     7. Post-verificacion: re-lee prod y exige que TODAS las declaradas esten
        ACTIVE y que no quede ninguna de mas en el codebase.
     8. Fila en docs/bitacora-deploys-funciones.md, commiteada y empujada por
        el script.
-  -Simulacro hace 1 a 4 y se detiene (solo lectura).
+  -Simulacro hace 1 a 4 y se detiene (solo lectura). Con -Pr tambien corre la
+  comprobacion del paso 1-ter, que es como se pre-vuela un deploy ANTES del
+  acto real.
+
+  LA GUARDA DEL PR (paso 1-ter). El numero del PR nacio siendo solo una
+  ETIQUETA para la bitacora: nadie comprobaba que ese PR estuviera en main. El
+  26-dic-2026 eso costo un deploy en vano — se corrio antes del merge, sobre el
+  commit anterior, y la fila quedo diciendo "#340" sin contenerlo. Las
+  funciones quedaron ACTIVE y nada se rompio, que es lo peligroso: un no-op no
+  deja rastro de haber fallado.
+
+  Ahora el PR se pide en el paso 1 (o se pasa con -Pr) y se VERIFICA antes del
+  build, con dos caminos que NO se mezclan:
+    · VERIFICADO COMO NO MERGEADO (abierto, mergeado a otra rama, o con un
+      commit de merge que no esta en el historial de HEAD) -> ABORTA DURO. No
+      hay escotilla: eso es exactamente el error que la guarda vino a impedir.
+    · NO SE PUDO COMPROBAR (sin gh y sin commit de merge localizable) -> avisa
+      diciendo POR QUE y exige escribir SIN VERIFICAR. Es palabra distinta de
+      DESPLEGAR a proposito: dos confirmaciones seguidas con la misma palabra
+      se vuelven un reflejo. Un deploy que sale por ahi queda marcado en la
+      bitacora como "#NNN (sin verificar)".
 
   LA ETIQUETA. Para saber que funcion es de que codebase se usa la etiqueta
   `firebase-functions-codebase`, que es la que pone firebase-tools
@@ -52,12 +73,19 @@
 .PARAMETER Codebase
   OBLIGATORIO. Nombre del codebase de firebase.json (`default`, `radar`, ...).
 
+.PARAMETER Pr
+  OPCIONAL. PR(s) que trae(n) estas funciones, ej. 340 o "239, 241". Si se
+  pasa, el paso 1-ter lo verifica sin preguntar nada; si no, el paso 1 lo
+  pregunta. En -Simulacro es la unica forma de correr la comprobacion.
+
 .PARAMETER Simulacro
   Hace los pasos 1 a 4 y se detiene. No despliega ni escribe nada en el repo.
+  Combinalo con -Pr para pre-volar la guarda del PR.
 #>
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)][string]$Codebase,
+  [string]$Pr = '',
   [switch]$Simulacro
 )
 
@@ -122,6 +150,95 @@ function Git-Salida([string[]]$argumentos) {
   $r = & git @argumentos
   if ($LASTEXITCODE -ne 0) { Abortar "git $($argumentos -join ' ') fallo (codigo $LASTEXITCODE)." }
   return $r
+}
+
+# ── ¿El PR esta realmente mergeado en main? ──────────────────────────────────
+# Devuelve @{ estado; motivo; commit }, con estado en:
+#   MERGEADO       el PR esta en el historial de HEAD. Se puede desplegar.
+#   NO_MERGEADO    COMPROBADO que no esta. Aborta duro, sin escotilla.
+#   INDETERMINADO  no se pudo comprobar. Avisa y exige SIN VERIFICAR.
+#
+# La diferencia entre los dos ultimos es el corazon de esta guarda: "no esta"
+# y "no pude mirar" son cosas distintas y se tratan distinto. Mezclarlas seria
+# volver al problema — un deploy que sigue de largo sin que nadie lo note.
+#
+# DOS CAMINOS, en orden:
+#
+#   1. gh, que es la fuente AUTORITATIVA. Tres condiciones, no una:
+#        · state == MERGED
+#        · baseRefName == main   (un PR MERGED a otra rama NO esta en main, y
+#                                 el estado por si solo no lo distingue)
+#        · el mergeCommit es ancestro de HEAD
+#
+#   2. El historial local, como respaldo cuando no hay gh o gh no responde:
+#      el subject que escribe GitHub al mergear. El patron lleva el ' from '
+#      FINAL a proposito — sin el, buscar '#34' tambien encontraria '#340'.
+#
+# EL LIMITE DEL RESPALDO, DICHO EN VOZ ALTA: un merge por squash o por rebase
+# NO deja ese commit. Por eso el respaldo que no encuentra nada responde
+# INDETERMINADO y nunca NO_MERGEADO: desde el historial no se puede distinguir
+# un PR sin mergear de uno mergeado con squash. Afirmar lo segundo seria
+# inventar una certeza que el metodo no da.
+function Resolver-EstadoPr([string]$numero) {
+  $n = ($numero -replace '^#', '').Trim()
+
+  $ghCmd = Get-Command gh -ErrorAction SilentlyContinue
+  if ($ghCmd) {
+    # Ni `2>&1` ni dejar que gh explote: con $ErrorActionPreference='Stop' (que
+    # este script fija arriba), redirigir el stderr de un ejecutable nativo
+    # envuelve cada linea en un ErrorRecord y la excepcion MATA el script. Un
+    # numero de PR que no existe tiene que poder caer al respaldo, no reventar.
+    # De ahi el 2>$null (el ruido de gh no es del operador) y el try/catch.
+    $crudo = ''
+    $codigoGh = 1
+    try {
+      $crudo = (& gh pr view $n --json state,mergeCommit,baseRefName 2>$null | Out-String)
+      $codigoGh = $LASTEXITCODE
+    } catch {
+      $codigoGh = 1
+    }
+    if ($codigoGh -eq 0) {
+      $datos = $null
+      try { $datos = ($crudo | ConvertFrom-Json) } catch { $datos = $null }
+      if ($datos) {
+        if ($datos.state -ne 'MERGED') {
+          return @{ estado = 'NO_MERGEADO'; motivo = "gh dice que esta en estado $($datos.state), no MERGED."; commit = '' }
+        }
+        if ($datos.baseRefName -ne 'main') {
+          return @{ estado = 'NO_MERGEADO'; motivo = "se mergeo a '$($datos.baseRefName)', no a main."; commit = '' }
+        }
+        $oid = ''
+        if ($datos.mergeCommit) { $oid = [string]$datos.mergeCommit.oid }
+        if ($oid) {
+          & git merge-base --is-ancestor $oid HEAD 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            return @{ estado = 'MERGEADO'; motivo = "gh: MERGED a main en $($oid.Substring(0,7)), y ese commit es ancestro de HEAD."; commit = $oid }
+          }
+          return @{ estado = 'NO_MERGEADO'; motivo = "figura MERGED en $($oid.Substring(0,7)), pero ese commit NO esta en el historial de HEAD."; commit = $oid }
+        }
+        return @{ estado = 'INDETERMINADO'; motivo = 'gh dice MERGED a main pero no devolvio el commit de merge.'; commit = '' }
+      }
+      return @{ estado = 'INDETERMINADO'; motivo = 'gh respondio algo que no se pudo leer como JSON.'; commit = '' }
+    }
+  }
+
+  $porQueNoGh = if ($ghCmd) { 'gh no pudo responder' } else { 'gh no esta instalado' }
+  $patron = "Merge pull request #$n from "
+  $hallados = @(& git log "--grep=$patron" --format=%H HEAD 2>$null | Where-Object { $_ })
+
+  if ($hallados.Count -eq 1) {
+    $oid = ([string]$hallados[0]).Trim()
+    & git merge-base --is-ancestor $oid HEAD 2>$null
+    if ($LASTEXITCODE -eq 0) {
+      return @{ estado = 'MERGEADO'; motivo = "$porQueNoGh; el historial de HEAD trae su commit de merge $($oid.Substring(0,7))."; commit = $oid }
+    }
+  }
+  if ($hallados.Count -gt 1) {
+    return @{ estado = 'INDETERMINADO'; motivo = "$porQueNoGh, y el historial trae $($hallados.Count) commits de merge para este PR: no se puede resolver cual es."; commit = '' }
+  }
+  return @{ estado = 'INDETERMINADO';
+    motivo = "$porQueNoGh, y el historial de HEAD no trae ningun 'Merge pull request #$n from ...'. Puede que no este mergeado, o que se haya mergeado con squash/rebase, que no dejan ese commit.";
+    commit = '' }
 }
 
 Write-Host '=== deploy-funciones.ps1 ===' -ForegroundColor White
@@ -301,6 +418,87 @@ if ($head -ne $remoto) {
 }
 $commitCorto = $head.Substring(0, 7)
 Write-Host "OK: rama main, arbol limpio, HEAD == origin/main ($commitCorto)." -ForegroundColor Green
+
+# ── 1-ter. El PR declarado esta REALMENTE mergeado en main ──────────────────
+# Va aqui, y no en el paso 5, por una razon medida: el paso 5 ocurre DESPUES
+# del build del codebase. Preguntar el PR alli y recien entonces descubrir que
+# no esta en main es cobrarle a la persona el build entero para decirle que no
+# se podia desplegar. La comprobacion es local y gratis; va con las otras
+# compuertas de git.
+#
+# Leer metadatos del PR con gh NO es el acto de desplegar: el principio de
+# sesion de persona sigue aplicando al deploy, que es lo que firma la bitacora.
+$prSinVerificar = $false
+$prDeploy = ''
+
+if ($Pr) {
+  $prDeploy = $Pr.Trim()
+  Write-Host "PR(s) declarado(s) por parametro: $prDeploy"
+} elseif ($Simulacro) {
+  $prDeploy = (Read-Host 'PR(s) a verificar — OPCIONAL en simulacro, vacio salta la comprobacion').Trim()
+} else {
+  $prDeploy = (Read-Host 'PR(s) que se despliegan — numero(s), ej. 239 o "239, 241" (vacio ABORTA)').Trim()
+}
+
+if (-not $prDeploy) {
+  if (-not $Simulacro) {
+    Abortar 'deploy sin PR declarado. Indica que PR(s) traen estas funciones y vuelve a correr.'
+  }
+  Write-Host 'Sin PR: la comprobacion de merge se SALTA. Solo en simulacro.' -ForegroundColor Yellow
+  Write-Host '  (para pre-volar la guarda: -Simulacro -Pr <numero>)' -ForegroundColor DarkGray
+} else {
+  if ($prDeploy -notmatch '^[#0-9,\s]+$') { Abortar "'$prDeploy' no parece una lista de numeros de PR." }
+  $numerosPr = @($prDeploy -split '[,\s]+' | Where-Object { $_ } | ForEach-Object { $_ -replace '^#', '' })
+  if ($numerosPr.Count -eq 0) { Abortar "'$prDeploy' no trae ningun numero de PR." }
+  $prDeploy = (($numerosPr | ForEach-Object { '#' + $_ }) -join ' ')
+
+  Write-Host ''
+  Write-Host "Comprobando que $prDeploy este(n) en main ..."
+  $prNoMergeados = @()
+  $prIndeterminados = @()
+  foreach ($numPr in $numerosPr) {
+    $estadoPr = Resolver-EstadoPr $numPr
+    switch ($estadoPr.estado) {
+      'MERGEADO' {
+        Write-Host "  OK  #${numPr}: $($estadoPr.motivo)" -ForegroundColor Green
+      }
+      'NO_MERGEADO' {
+        Write-Host "  NO  #${numPr}: $($estadoPr.motivo)" -ForegroundColor Red
+        $prNoMergeados += $numPr
+      }
+      default {
+        Write-Host "  ??  #${numPr}: $($estadoPr.motivo)" -ForegroundColor Yellow
+        $prIndeterminados += $numPr
+      }
+    }
+  }
+
+  # CAMINO 1 — comprobado que NO esta en main: aborta duro, sin escotilla.
+  if ($prNoMergeados.Count -gt 0) {
+    $listaNo = (($prNoMergeados | ForEach-Object { '#' + $_ }) -join ' ')
+    Abortar ("$listaNo NO esta(n) en main, y main es lo que se despliega.`n`n" +
+      "Desplegar ahora publicaria el codigo de HEAD ($commitCorto) con una fila de`n" +
+      "bitacora que dice ese PR sin contenerlo: el no-op silencioso del 26-dic.`n`n" +
+      "QUE HACER: mergea el PR, actualiza main (git pull --ff-only) y vuelve a correr.`n" +
+      "Si lo que querias desplegar es OTRO PR, pasa ese numero.")
+  }
+
+  # CAMINO 2 — no se pudo comprobar: avisa, y exige una palabra PROPIA.
+  if ($prIndeterminados.Count -gt 0) {
+    $listaIndet = (($prIndeterminados | ForEach-Object { '#' + $_ }) -join ' ')
+    Write-Host ''
+    Write-Host "NO SE PUDO COMPROBAR si $listaIndet esta(n) en main (motivo arriba)." -ForegroundColor Yellow
+    Write-Host 'Esto NO dice que no esten: dice que este script no lo pudo verificar.' -ForegroundColor Yellow
+    if ($Simulacro) {
+      Write-Host 'En simulacro solo se avisa; en un deploy real pediria escribir SIN VERIFICAR.' -ForegroundColor Yellow
+    } else {
+      Write-Host 'Si sigues, el deploy queda marcado en la bitacora como "(sin verificar)".' -ForegroundColor Yellow
+      $respPr = Read-Host 'Escribe SIN VERIFICAR para continuar (cualquier otra cosa cancela)'
+      if ($respPr -cne 'SIN VERIFICAR') { Abortar 'cancelado: el PR no se pudo verificar contra main.' }
+      $prSinVerificar = $true
+    }
+  }
+}
 
 # ═══ 2. El codebase existe ══════════════════════════════════════════════════
 Paso '2/8' 'El codebase existe en firebase.json'
@@ -887,21 +1085,23 @@ if ($ultimoCommitBitacora) {
 if ($Simulacro) {
   Write-Host ''
   Write-Host 'SIMULACRO TERMINADO (pasos 1 a 4). No se desplego nada.' -ForegroundColor Yellow
-  Write-Host '(en un deploy real aqui se pide el numero del PR — vacio aborta — y la palabra DESPLEGAR)' -ForegroundColor Yellow
+  Write-Host '(en un deploy real aqui se pide la palabra DESPLEGAR; el PR ya se verifico en el paso 1-ter)' -ForegroundColor Yellow
   Remove-Item $tmp -Recurse -Force
   exit 0
 }
 
-# ═══ 5. PR, confirmacion y re-chequeo ══════════════════════════════════════
-Paso '5/8' 'PR, confirmacion y re-chequeo de prod'
+# ═══ 5. Confirmacion y re-chequeo ══════════════════════════════════════════
+Paso '5/8' 'Confirmacion y re-chequeo de prod'
 
+# El PR ya se pidio Y SE VERIFICO contra main en el paso 1-ter. Aqui solo se
+# muestra: volver a pedirlo despues del build es lo que la guarda vino a
+# evitar.
 Write-Host ''
-$prDeploy = (Read-Host 'PR(s) que se despliegan — numero(s), ej. 239 o "239, 241" (vacio ABORTA)').Trim()
-if (-not $prDeploy) { Remove-Item $tmp -Recurse -Force; Abortar 'deploy sin PR declarado. Indica que PR(s) traen estas funciones y vuelve a correr.' }
-if ($prDeploy -notmatch '^[#0-9,\s]+$') { Remove-Item $tmp -Recurse -Force; Abortar "'$prDeploy' no parece una lista de numeros de PR." }
-$prDeploy = (($prDeploy -split '[,\s]+' | Where-Object { $_ } | ForEach-Object { '#' + ($_ -replace '^#', '') }) -join ' ')
-
-Write-Host ''
+if ($prSinVerificar) {
+  Write-Host "ATENCION: $prDeploy NO se pudo verificar contra main." -ForegroundColor Yellow
+  Write-Host '          La bitacora lo va a registrar como "(sin verificar)".' -ForegroundColor Yellow
+  Write-Host ''
+}
 Write-Host ("Se van a desplegar {0} funciones del codebase '{1}' desde main {2} ({3}) en {4}." -f $declaradas.Count, $Codebase, $commitCorto, $prDeploy, $Proyecto) -ForegroundColor Yellow
 Write-Host ("  nuevas: {0}   actualizadas: {1}   borradas: 0" -f $nuevas.Count, $actualizadas.Count) -ForegroundColor Yellow
 $resp = Read-Host 'Escribe DESPLEGAR para continuar (cualquier otra cosa cancela)'
@@ -955,13 +1155,17 @@ if (-not (Test-Path $bitacora)) {
 $fechaUtc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
 $estado = if ($verificado) { 'OK' } else { 'FALLIDA' }
 $listaNuevas = if ($nuevas.Count -gt 0) { ($nuevas -join ' ') } else { '-' }
+# Un deploy que salio por la escotilla del paso 1-ter se dice en la celda del
+# PR, no en una columna nueva: agregar columna desalinearia todas las filas ya
+# escritas, y esta bitacora es evidencia que se lee entera.
+$celdaPr = if ($prSinVerificar) { "$prDeploy (sin verificar)" } else { $prDeploy }
 # La cuenta es siempre nominal: el veto de arriba no deja llegar aqui de otro
 # modo, asi que la columna responde QUIEN desplego sin salvedades.
-$fila = "| $fechaUtc | $Codebase | $commitCorto | $prDeploy | $($declaradas.Count) | $listaNuevas | $quien | $estado |"
+$fila = "| $fechaUtc | $Codebase | $commitCorto | $celdaPr | $($declaradas.Count) | $listaNuevas | $quien | $estado |"
 [System.IO.File]::AppendAllText($bitacora, $fila + "`n", (New-Object System.Text.UTF8Encoding($false)))
 Write-Host $fila
 
-$msgCommit = "docs: bitacora deploy de funciones $Codebase $commitCorto ($prDeploy)"
+$msgCommit = "docs: bitacora deploy de funciones $Codebase $commitCorto ($celdaPr)"
 & git add -- $bitacoraRel
 $okBitacora = ($LASTEXITCODE -eq 0)
 if ($okBitacora) { & git commit --quiet -m $msgCommit; $okBitacora = ($LASTEXITCODE -eq 0) }
