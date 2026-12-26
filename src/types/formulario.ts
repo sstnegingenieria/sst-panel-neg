@@ -235,7 +235,7 @@ export function documentosPdfDe(f: ConPdf): DocumentoPdf[] {
   if (pdf_apertura_url) docs.push({ titulo: 'PDF de apertura', url: pdf_apertura_url })
   if (pdf_url && pdf_url !== pdf_apertura_url && pdf_url !== pdf_cierre_url) {
     docs.push({
-      titulo: pdf_apertura_url ? 'Documento PDF (más reciente)' : 'Documento PDF',
+      titulo: pdf_apertura_url ? 'Documento PDF (otra versión)' : 'Documento PDF',
       url: pdf_url,
     })
   }

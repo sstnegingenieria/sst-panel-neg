@@ -61,7 +61,7 @@ describe('RegistroDetalleModal — PDF del permiso', () => {
 
   it('app sin actualizar corrige un permiso nuevo: se ven los dos PDF', () => {
     abrir({ pdf_url: V, pdf_apertura_url: A, data: abierto })
-    expect(titulos()).toEqual(['PDF de apertura', 'Documento PDF (más reciente)'])
+    expect(titulos()).toEqual(['PDF de apertura', 'Documento PDF (otra versión)'])
     expect(enlaces()).toEqual([A, V])
     expect(aviso()).toBeNull()
   })
