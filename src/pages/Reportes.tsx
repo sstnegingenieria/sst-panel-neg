@@ -5,6 +5,7 @@ import { toast } from '../components/shared/Toast'
 import { Formulario, TIPO_LABELS, normalizarDoc } from '../components/RegistrosTable'
 import StatCard from '../components/StatCard'
 import * as XLSX from 'xlsx'
+import { documentosPdfDe } from '../types/formulario'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -37,6 +38,7 @@ function toRows(formularios: Formulario[]) {
     'Fecha revisión':     fmtFecha(f.revision_sst?.fecha_revision),
     'Observación SST':    f.revision_sst?.observacion ?? '',
     'URL PDF':            f.pdf_url ?? '',
+    'URL PDF cierre':     f.pdf_cierre_url ?? '',
   }))
 }
 
@@ -49,7 +51,7 @@ function exportarExcel(formularios: Formulario[], nombre: string) {
   const cols = [
     { wch: 12 }, { wch: 8 }, { wch: 22 }, { wch: 28 }, { wch: 22 },
     { wch: 14 }, { wch: 28 }, { wch: 16 }, { wch: 16 }, { wch: 22 },
-    { wch: 14 }, { wch: 30 }, { wch: 50 },
+    { wch: 14 }, { wch: 30 }, { wch: 50 }, { wch: 50 },
   ]
   ws['!cols'] = cols
 
@@ -92,6 +94,14 @@ const INIT_FILTERS = {
   fechaDesde: '',
   fechaHasta: '',
   revision:   '',
+}
+
+/** Nombre corto en la tabla de cada documento de [documentosPdfDe]. */
+const ENLACE_PDF: Record<string, string> = {
+  'Documento PDF': 'Ver PDF',
+  'Documento PDF (otra versión)': 'Otra versión',
+  'PDF de apertura': 'Apertura',
+  'PDF de cierre': 'Cierre',
 }
 
 const REVISION_LABEL: Record<string, string> = {
@@ -460,16 +470,22 @@ export default function Reportes() {
                           {f.revision_sst?.revisado_por ?? '—'}
                         </td>
                         <td className="px-4 py-3">
-                          {f.pdf_url ? (
-                            <a
-                              href={f.pdf_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={() => handlePdfDescargado(f.id)}
-                              className="text-brand-600 hover:text-brand-800 text-xs underline"
-                            >
-                              Ver PDF
-                            </a>
+                          {documentosPdfDe(f).length > 0 ? (
+                            <span className="flex flex-wrap gap-x-3 gap-y-1">
+                              {documentosPdfDe(f).map(d => (
+                                <a
+                                  key={d.titulo}
+                                  href={d.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title={d.titulo}
+                                  onClick={() => handlePdfDescargado(f.id)}
+                                  className="text-brand-600 hover:text-brand-800 text-xs underline whitespace-nowrap"
+                                >
+                                  {ENLACE_PDF[d.titulo] ?? d.titulo}
+                                </a>
+                              ))}
+                            </span>
                           ) : (
                             <span className="text-gray-300 text-xs">—</span>
                           )}
