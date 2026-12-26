@@ -208,6 +208,61 @@ function Resolver-SesionFirebase([string]$salidaLoginList) {
   return ''
 }
 
+function Resolver-EntradasExternas([string]$jsonMetafile, [string]$carpetaCodebase) {
+  <#
+    Del metafile de esbuild saca los archivos que el bundle empaqueto y viven
+    FUERA de la carpeta del codebase, como rutas repo-relativas con '/'.
+
+    Es la respuesta a "que codigo se despliega de verdad": el radar arrastra
+    logica de `src/`, asi que mirar solo su carpeta deja ciego al que compara.
+    Y sale del grafo real, no de una lista escrita a mano: una lista envejece
+    en silencio en cuanto alguien agrega un import, que es el mismo defecto
+    que un numero de PR que nadie verifica.
+
+    Funcion PURA (solo texto): se prueba sin build, sin red y sin disco.
+    Las claves del metafile vienen relativas a la carpeta del build, asi que
+    `../src/x.ts` desde `functions-radar` tiene que quedar en `src/x.ts`.
+  #>
+  if (-not $jsonMetafile) { return @() }
+
+  $meta = $null
+  try { $meta = ($jsonMetafile | ConvertFrom-Json) } catch { return @() }
+  if (-not $meta) { return @() }
+  if (-not ($meta.PSObject.Properties.Name -contains 'inputs')) { return @() }
+  if (-not $meta.inputs) { return @() }
+
+  $base = ($carpetaCodebase -replace '\\', '/').Trim('/')
+  $fuera = New-Object System.Collections.Generic.List[string]
+
+  foreach ($prop in $meta.inputs.PSObject.Properties) {
+    $clave = ($prop.Name -replace '\\', '/')
+
+    # Las dependencias instaladas no son codigo del repo: su version la
+    # gobierna el package.json, que si vive dentro de la carpeta.
+    if ($clave -match '(^|/)node_modules(/|$)') { continue }
+
+    # Resolver '..' a mano contra la carpeta del build.
+    $partes = New-Object System.Collections.Generic.List[string]
+    foreach ($seg in (($base + '/' + $clave) -split '/')) {
+      if ($seg -eq '' -or $seg -eq '.') { continue }
+      if ($seg -eq '..') {
+        if ($partes.Count -gt 0) { $partes.RemoveAt($partes.Count - 1) }
+        continue
+      }
+      $partes.Add($seg) | Out-Null
+    }
+    $ruta = [string]::Join('/', $partes)
+    if (-not $ruta) { continue }
+
+    # Lo que cae dentro de la carpeta del codebase ya lo cubre esa ruta.
+    if ($ruta -eq $base -or $ruta.StartsWith($base + '/')) { continue }
+
+    if (-not $fuera.Contains($ruta)) { $fuera.Add($ruta) | Out-Null }
+  }
+
+  return @($fuera | Sort-Object)
+}
+
 function Resolver-EstadoPr([string]$numero) {
   $n = ($numero -replace '^#', '').Trim()
 
@@ -682,12 +737,21 @@ Paso '4/8' 'Lo que declara el codigo, y que haria el deploy'
 # Si el codebase tiene build, se corre ANTES de leer sus exports: lo que se
 # despliega es el artefacto, no el fuente.
 $tienePredeploy = ($entrada.PSObject.Properties.Name -contains 'predeploy' -and $entrada.predeploy)
+# De paso le pedimos al build que diga QUE ARCHIVOS empaqueto (ver el no-op por
+# alcance, mas abajo). Es opcional: un codebase cuyo build ignore la variable
+# simplemente no deja metafile, y la comparacion lo dice en vez de inventarlo.
+$rutaMetafile = Join-Path $tmp 'metafile.json'
 if ($tienePredeploy) {
   Write-Host "El codebase tiene predeploy; se corre su build para leer el artefacto real..."
   Push-Location $carpetaAbs
-  & npm run build
-  $okBuild = ($LASTEXITCODE -eq 0)
-  Pop-Location
+  $env:RADAR_METAFILE = $rutaMetafile
+  try {
+    & npm run build
+    $okBuild = ($LASTEXITCODE -eq 0)
+  } finally {
+    Remove-Item Env:\RADAR_METAFILE -ErrorAction SilentlyContinue
+    Pop-Location
+  }
   if (-not $okBuild) { Remove-Item $tmp -Recurse -Force; Abortar "el build del codebase '$Codebase' fallo. No se despliega un artefacto que no compila." }
 }
 
@@ -1143,10 +1207,76 @@ if ($ultimoCommitBitacora) {
   Write-Host "Sin deploy anterior registrado para '$Codebase' en la bitacora: este seria el primero." -ForegroundColor Yellow
 }
 
+# ── 4-bis. ¿ESTE DEPLOY CAMBIARIA ALGO? (no-op por alcance) ─────────────────
+#
+# Que el PR declarado este en main (paso 1-ter) no alcanza: el deploy puede
+# seguir siendo un no-op si ese PR no toco el codigo que ESTE codebase
+# despliega. Fue justo el caso del 26-dic: la fila de la bitacora decia un PR
+# que no estaba, y aun estandolo, el radar empaqueta logica de `src/` que el
+# listado de commits de arriba no mira.
+#
+# El "codebase efectivo" es la carpeta MAS los archivos que el bundle arrastra
+# de fuera, tomados del metafile del build (grafo real, no lista a mano).
+#
+# AVISA, NO ABORTA: re-desplegar el mismo codigo es un acto legitimo (la propia
+# fila del 26-dic 15:17 lo fue). Lo que no puede pasar es que la bitacora lo
+# cuente como si hubiera salido codigo nuevo.
+$noOpAlcance = $false
+$entradasExternas = @()
+$hayMetafile = Test-Path $rutaMetafile
+if ($hayMetafile) {
+  $entradasExternas = @(Resolver-EntradasExternas (Get-Content $rutaMetafile -Raw) $carpeta)
+}
+$rutasAlcance = @($carpeta) + $entradasExternas
+
+Write-Host ''
+Write-Host "Codebase efectivo de '$Codebase' (lo que un cambio tiene que tocar para que este deploy signifique algo):" -ForegroundColor Cyan
+Write-Host "  $carpeta/   <- la carpeta del codebase (incluye su package.json)"
+if ($entradasExternas.Count -gt 0) {
+  Write-Host ("  " + ($entradasExternas -join "`n  "))
+  Write-Host ("  ({0} archivo(s) que el bundle empaqueta de fuera, segun el metafile del build.)" -f $entradasExternas.Count) -ForegroundColor DarkGray
+} elseif ($hayMetafile) {
+  Write-Host '  (el bundle no empaqueta nada de fuera de la carpeta.)' -ForegroundColor DarkGray
+} else {
+  Write-Host '  (sin metafile: solo se mira la carpeta. Un cambio de fuera que el bundle arrastre NO se veria.)' -ForegroundColor Yellow
+}
+
+if (-not $ultimoCommitBitacora) {
+  Write-Host ''
+  Write-Host 'NO PUDE COMPROBAR si este deploy cambia algo: la bitacora no da un commit anterior usable.' -ForegroundColor Yellow
+  Write-Host '(no es lo mismo que "no cambia nada" — es que no hay contra que comparar.)' -ForegroundColor Yellow
+} else {
+  $argsDiff = @('diff', '--name-only', "$ultimoCommitBitacora..HEAD", '--') + $rutasAlcance
+  $tocados = @(Git-Salida $argsDiff)
+  if ($tocados.Count -gt 0) {
+    Write-Host ''
+    Write-Host ("Cambios en el codebase efectivo desde $ultimoCommitBitacora : {0} archivo(s)." -f $tocados.Count) -ForegroundColor Green
+    $tocados | ForEach-Object { Write-Host "  $_" }
+  } else {
+    $noOpAlcance = $true
+    Write-Host ''
+    Write-Host '=============================================================' -ForegroundColor Yellow
+    Write-Host 'AVISO: ESTE DEPLOY NO CAMBIA NADA (no-op por alcance).' -ForegroundColor Yellow
+    Write-Host '=============================================================' -ForegroundColor Yellow
+    Write-Host ("Entre $ultimoCommitBitacora (ultimo deploy registrado) y HEAD no cambio ni un archivo") -ForegroundColor Yellow
+    Write-Host 'del codebase efectivo. Lo que se suba sera el MISMO codigo que ya esta vivo.' -ForegroundColor Yellow
+    Write-Host ''
+    Write-Host 'Puede ser legitimo (re-desplegar para forzar una reinstalacion, por ejemplo).' -ForegroundColor Yellow
+    Write-Host 'Si esperabas que saliera codigo nuevo, CANCELA: lo que buscas no esta en main.' -ForegroundColor Yellow
+    Write-Host ''
+    Write-Host 'Limite declarado: esto mira archivos del repo, NO firebase.json (la' -ForegroundColor DarkGray
+    Write-Host 'configuracion de runtime, horarios o memoria). Un deploy que solo cambie' -ForegroundColor DarkGray
+    Write-Host 'firebase.json caera aca como no-op aunque SI cambie algo en produccion.' -ForegroundColor DarkGray
+  }
+}
+
 if ($Simulacro) {
   Write-Host ''
   Write-Host 'SIMULACRO TERMINADO (pasos 1 a 4). No se desplego nada.' -ForegroundColor Yellow
   Write-Host '(en un deploy real aqui se pide la palabra DESPLEGAR; el PR ya se verifico en el paso 1-ter)' -ForegroundColor Yellow
+  if ($noOpAlcance) {
+    Write-Host '(y como el deploy seria un no-op, antes se pediria la palabra MISMO CODIGO)' -ForegroundColor Yellow
+  }
   Remove-Item $tmp -Recurse -Force
   exit 0
 }
@@ -1161,6 +1291,17 @@ Write-Host ''
 if ($prSinVerificar) {
   Write-Host "ATENCION: $prDeploy NO se pudo verificar contra main." -ForegroundColor Yellow
   Write-Host '          La bitacora lo va a registrar como "(sin verificar)".' -ForegroundColor Yellow
+  Write-Host ''
+}
+# El no-op por alcance (paso 4-bis) se confirma ANTES de pedir DESPLEGAR: si el
+# operador cancela aqui, no ha costado nada. La palabra es distinta de
+# DESPLEGAR y de SIN VERIFICAR a proposito — tres palabras parecidas en una
+# misma corrida se vuelven reflejo, y un reflejo no es una confirmacion.
+if ($noOpAlcance) {
+  Write-Host 'ATENCION: este deploy NO cambia el codigo (no-op por alcance, ver paso 4-bis).' -ForegroundColor Yellow
+  Write-Host '          La bitacora lo va a registrar como "(sin cambios)".' -ForegroundColor Yellow
+  $respNoOp = Read-Host 'Si aun asi quieres re-desplegar el mismo codigo, escribe MISMO CODIGO (cualquier otra cosa cancela)'
+  if ($respNoOp -cne 'MISMO CODIGO') { Remove-Item $tmp -Recurse -Force; Abortar 'cancelado: el deploy no cambiaba nada y no se confirmo.' }
   Write-Host ''
 }
 Write-Host ("Se van a desplegar {0} funciones del codebase '{1}' desde main {2} ({3}) en {4}." -f $declaradas.Count, $Codebase, $commitCorto, $prDeploy, $Proyecto) -ForegroundColor Yellow
@@ -1216,10 +1357,17 @@ if (-not (Test-Path $bitacora)) {
 $fechaUtc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
 $estado = if ($verificado) { 'OK' } else { 'FALLIDA' }
 $listaNuevas = if ($nuevas.Count -gt 0) { ($nuevas -join ' ') } else { '-' }
-# Un deploy que salio por la escotilla del paso 1-ter se dice en la celda del
-# PR, no en una columna nueva: agregar columna desalinearia todas las filas ya
-# escritas, y esta bitacora es evidencia que se lee entera.
-$celdaPr = if ($prSinVerificar) { "$prDeploy (sin verificar)" } else { $prDeploy }
+# Las dos marcas —el PR que salio por la escotilla del 1-ter y el deploy que no
+# cambia nada (4-bis)— se dicen en la celda del PR, no en una columna nueva:
+# agregar columna desalinearia todas las filas ya escritas, y esta bitacora es
+# evidencia que se lee entera. La 6a columna tampoco sirve: lleva los nombres de
+# las funciones nuevas, no notas libres.
+# La leccion del 26-dic no fue que aquel deploy fuera inutil: fue que la FILA
+# no lo decia.
+$marcasPr = @()
+if ($prSinVerificar) { $marcasPr += 'sin verificar' }
+if ($noOpAlcance) { $marcasPr += 'sin cambios' }
+$celdaPr = if ($marcasPr.Count -gt 0) { "$prDeploy ($($marcasPr -join ', '))" } else { $prDeploy }
 # La cuenta es siempre nominal: el veto de arriba no deja llegar aqui de otro
 # modo, asi que la columna responde QUIEN desplego sin salvedades.
 $fila = "| $fechaUtc | $Codebase | $commitCorto | $celdaPr | $($declaradas.Count) | $listaNuevas | $quien | $estado |"

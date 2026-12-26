@@ -23,11 +23,26 @@
  * verifica tipos, así que sin ese paso un error de tipos se desplegaría.
  */
 import { build } from 'esbuild'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
 
-await build({
+/*
+ * ── QUIÉN ENTRÓ AL BUNDLE (metafile, opcional) ──────────────────────────────
+ * esbuild sabe exactamente qué archivos empaquetó. Esa lista es la única
+ * respuesta no-podrida a «qué código se despliega de verdad»: este bundle
+ * arrastra lógica de `../src/`, y una lista escrita a mano envejece en silencio
+ * en cuanto alguien agrega un import —el mismo defecto que un número tecleado
+ * que nadie verifica—.
+ *
+ * Se escribe SOLO si quien llama lo pide por `RADAR_METAFILE`, con la ruta
+ * destino. Un `npm run build` normal no produce nada extra y `lib/index.js`
+ * queda byte-idéntico: el metafile no cambia la compilación, solo se devuelve
+ * aparte. Lo que se sube a Functions no se entera de esta opción.
+ */
+const rutaMetafile = process.env.RADAR_METAFILE
+
+const resultado = await build({
   entryPoints: ['src/index.ts'],
   outfile: 'lib/index.js',
   bundle: true,
@@ -36,10 +51,16 @@ await build({
   format: 'cjs',
   sourcemap: true,
   logLevel: 'info',
+  metafile: Boolean(rutaMetafile),
   // Las dependencias del runtime de Functions NO se empaquetan: las instala
   // Google desde el package.json desplegado.
   external: Object.keys(pkg.dependencies),
 })
+
+if (rutaMetafile) {
+  writeFileSync(rutaMetafile, JSON.stringify(resultado.metafile))
+  console.log(`metafile: ${rutaMetafile}`)
+}
 
 // Lo que se despliega es ESTA carpeta, cuyo `package.json` ya apunta a
 // `lib/index.js` y declara las dependencias del runtime. No se genera un
