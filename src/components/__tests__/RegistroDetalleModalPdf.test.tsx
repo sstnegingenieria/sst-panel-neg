@@ -122,3 +122,21 @@ describe('RegistroDetalleModal — PDF del permiso', () => {
     expect(aviso()).toBeNull()
   })
 })
+
+describe('RegistroDetalleModal — firmas que no llegaron como dato', () => {
+  const avisos = () => screen.queryAllByRole('alert').map(a => a.textContent)
+
+  it('avisa en la apertura y en el cierre', () => {
+    abrir({ pdf_apertura_url: A, pdf_cierre_url: C, data: cerrado,
+      firmas_apertura_sin_dato: true, firma_cierre_sin_dato: true })
+    expect(avisos()).toEqual([
+      'Firmas no recuperables como dato: revisa el PDF de apertura',
+      'Firma de cierre no recuperable como dato: revisa el PDF de cierre',
+    ])
+  })
+
+  it('sin las marcas, o quitadas por una corrección, no avisa', () => {
+    abrir({ pdf_apertura_url: A, data: abierto, firmas_apertura_sin_dato: false })
+    expect(avisos()).toEqual([])
+  })
+})

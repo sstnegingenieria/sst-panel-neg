@@ -6,7 +6,7 @@ import { puedeAprobarRegistros } from '../types/sigp/permisos'
 import type { Obra } from './ObrasTable'
 import { getEstadoGeo } from '../utils/geo'
 import { SeccionCierrePermiso } from './CierrePermiso'
-import { documentosPdfDe, avisoPdfCierre } from '../types/formulario'
+import { documentosPdfDe, avisoPdfCierre, avisosFirmasSinDato } from '../types/formulario'
 
 interface Props {
   formulario: Formulario
@@ -166,6 +166,15 @@ export default function RegistroDetalleModal({ formulario: f, obra, onClose, onV
               actualizar).
             </p>
           )}
+          {avisosFirmasSinDato(f).map(aviso => (
+            <p
+              key={aviso}
+              role="alert"
+              className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm font-medium text-amber-800"
+            >
+              {aviso}
+            </p>
+          ))}
           {documentosPdfDe(f).map(d => (
             <PdfViewer
               key={`${f.id}-${d.titulo}`}

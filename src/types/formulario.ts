@@ -30,6 +30,9 @@ export interface Formulario {
   /** Permisos con dos documentos (app parche #7); ausentes en los anteriores. */
   pdf_apertura_url?: string
   pdf_cierre_url?: string
+  /** La app no pudo guardar las firmas como dato: solo están dentro del PDF (parche #8). */
+  firmas_apertura_sin_dato?: boolean
+  firma_cierre_sin_dato?: boolean
   /** true si hay `fecha_cierre_servidor`: la app la escribe tras subir el PDF del cierre. */
   cierre_subido?: boolean
   estado_sync?: string
@@ -74,6 +77,8 @@ export function normalizarDoc(id: string, raw: Record<string, unknown>): Formula
     pdf_apertura_url:   textoNoVacio(raw.pdf_apertura_url),
     pdf_cierre_url:     textoNoVacio(raw.pdf_cierre_url),
     cierre_subido:      raw.fecha_cierre_servidor != null,
+    firmas_apertura_sin_dato: raw.firmas_apertura_sin_dato === true,
+    firma_cierre_sin_dato:    raw.firma_cierre_sin_dato === true,
     estado_sync:        '',
     revision_sst:       raw.revision_sst       as RevisionSST | undefined,
     descargado_sst:     (raw.descargado_sst    as boolean)  ?? false,
@@ -254,4 +259,18 @@ export function avisoPdfCierre(
   if (cierrePermisoDe(f)?.estado !== 'cerrado' || f.pdf_cierre_url) return null
   const otroDocumento = !!f.pdf_url && f.pdf_url !== f.pdf_apertura_url
   return f.cierre_subido && otroDocumento ? 'en_documento' : 'pendiente'
+}
+
+/** Avisos de un permiso publicado sin sus firmas como dato. */
+export function avisosFirmasSinDato(
+  f: Pick<Formulario, 'firmas_apertura_sin_dato' | 'firma_cierre_sin_dato'>,
+): string[] {
+  const avisos: string[] = []
+  if (f.firmas_apertura_sin_dato) {
+    avisos.push('Firmas no recuperables como dato: revisa el PDF de apertura')
+  }
+  if (f.firma_cierre_sin_dato) {
+    avisos.push('Firma de cierre no recuperable como dato: revisa el PDF de cierre')
+  }
+  return avisos
 }
