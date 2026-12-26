@@ -878,9 +878,19 @@ describe('CODIGOS_ACEPTADOS_NEG — el código suelto de 8 dígitos', () => {
       'LUCES OBSTRUCCION', 'BALIZAJE',
       'PARARRAYOS', 'PUESTA TIERRA',
       'LINEA VIDA', 'LINEAS VIDA',
+      'SIPRA',
     ])
     expect(TERMINOS_TELECOM_ALTURAS).not.toContain('TORRE')
     expect(TERMINOS_TELECOM_ALTURAS).not.toContain('TORRES')
+    // SPT NO está, y no es descuido: 3 letras contra un mínimo de 4, así que
+    // el tokenizador la descarta antes de armar bigramas; al caerse recompone
+    // la adyacencia («SISTEMAS SPT Y SIPRA» -> `SISTEMAS SIPRA`); y además
+    // choca con el ensayo geotecnico Standard Penetration Test.
+    expect(TERMINOS_TELECOM_ALTURAS).not.toContain('SPT')
+    expect(coincideTelecomAlturas('MANTENIMIENTO DEL SPT DEL EDIFICIO').coincide).toBe(false)
+    // SIPRA sí, y por eso el caso que la motivó queda cubierto.
+    expect(coincideTelecomAlturas('ADQUIRIR Y MANTENER LOS SISTEMAS SPT Y SIPRA DE LAS ESTACIONES').coincide)
+      .toBe(true)
     // Las que se dejaron FUERA a proposito, por discutibles.
     expect(coincideTelecomAlturas('MANTENIMIENTO DE LA TORRE DE CONTROL DEL AEROPUERTO').coincide)
       .toBe(false)
@@ -987,6 +997,34 @@ describe('codigo_en_secundarios — el cajon de menor confianza', () => {
     expect(c.veredicto).toBe('probable')
     expect(c.senal).toBe('codigo_en_secundarios')
     expect(sePersiste(c.veredicto)).toBe(true)
+  })
+
+  // ── EL CASO QUE MOTIVÓ A `SIPRA` ───────────────────────────────────────────
+  //
+  // Un contrato en tres fases cuyo objeto nombra «los sistemas SPT y SIPRA».
+  // Dos de sus fases YA traían el secundario aceptado 72103300: lo que les
+  // faltaba no era el código, era el TÉRMINO. Con `SIPRA` en el léxico entran
+  // por el camino de siempre —secundario aceptado + texto— sin ninguna puerta
+  // nueva ni excepción escrita para ellas. Si alguien quita `SIPRA`, esto cae.
+  it('SIPRA: fase con secundario aceptado entra por el camino NORMAL', () => {
+    const OBJ = 'MANTENIMIENTO PREVENTIVO Y CORRECTIVO DE LOS SISTEMAS SPT Y SIPRA'
+    const c = clasificarProceso('V1.72141100', OBJ, TERMINOS_NEG, sec(['72103300']))
+    expect(c.veredicto).toBe('probable')
+    expect(c.senal).toBe('codigo_en_secundarios')
+    expect(sePersiste(c.veredicto)).toBe(true)
+    // Entra por el léxico de telecom/alturas, no por el amplio: el objeto no
+    // trae ninguno de los 43 términos de edificaciones.
+    expect(coincideTelecomAlturas(OBJ).coincide).toBe(true)
+    expect(coincideVocabulario(OBJ, TERMINOS_NEG).coincide).toBe(false)
+  })
+
+  it('pero SIN el secundario aceptado, SIPRA sola no alcanza', () => {
+    // El léxico NO es una puerta de entrada por sí mismo: sigue haciendo falta
+    // que la entidad haya declarado el código. Las fases de ese mismo contrato
+    // que no lo traen se quedan fuera, y eso es correcto.
+    const c = clasificarProceso(
+      'V1.72141100', 'MANTENIMIENTO DE LOS SISTEMAS SPT Y SIPRA', TERMINOS_NEG, sec([]))
+    expect(c.veredicto).toBe('no')
   })
 
   it('EL SEGUNDO IDIOMA: secundario + texto de TELECOM tambien entra', () => {

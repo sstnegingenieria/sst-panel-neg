@@ -81,13 +81,17 @@ beforeEach(() => {
 })
 
 describe('veCampanaAvisos — quién ve la campana', () => {
-  it('la ven los tres roles destinatarios, y nadie más', () => {
+  it('la ven los roles destinatarios, y nadie más', () => {
     expect(veCampanaAvisos('gerencia_general')).toBe(true)
     expect(veCampanaAvisos('gerencia_administrativa')).toBe(true)
     expect(veCampanaAvisos('admin')).toBe(true)
+    // Desde el 26-dic-2026. Quien tiene que moverse antes del plazo es el
+    // frente comercial, y sin estar en la lista de destinatarios no tenía
+    // ningún aviso que leer: la campana se habilita con esa misma lista.
+    expect(veCampanaAvisos('operacion_comercial')).toBe(true)
     expect(veCampanaAvisos('sst')).toBe(false)
     expect(veCampanaAvisos('tecnico')).toBe(false)
-    expect(veCampanaAvisos('operacion_comercial')).toBe(false)
+    expect(veCampanaAvisos('director_proyectos')).toBe(false)
     expect(veCampanaAvisos(undefined)).toBe(false)
   })
 

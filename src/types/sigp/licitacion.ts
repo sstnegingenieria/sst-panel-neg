@@ -664,7 +664,7 @@ export const ORIGEN_FECHA_LABEL: Record<OrigenFecha, string> = {
 }
 
 export const MOTIVO_SEMAFORO_LABEL: Record<MotivoSemaforo, string> = {
-  MODALIDAD_SIN_HISTORIAL: 'NEG casi no ha ganado en esta modalidad',
+  MODALIDAD_SIN_HISTORIAL: 'NEG todavía no ha ganado en esta modalidad',
   MENOR_CUANTIA: 'Menor cuantía: hay dos cosas que verificar',
   SORTEO: 'Hay sorteo: presentarse no garantiza que te evalúen',
   LIMITACION_MIPYME: 'Reservado a MiPymes de otra región',

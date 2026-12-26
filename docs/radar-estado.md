@@ -32,7 +32,7 @@ son código que ya está en `main` y solo espera el deploy.
 
 | # | qué | cómo se verificó |
 |---|---|---|
-| 1 | El disparo | dos jobs `ENABLED`: `firebase-schedule-lic-ingerirRadarSecop{Manana,Tarde}-us-central1`, `30 6 * * 1-5` y `0 14 * * 1-5`, `America/Bogota` |
+| 1 | El disparo | dos jobs `ENABLED`: `firebase-schedule-lic-ingerirRadarSecop{Manana,Tarde}-us-central1`, `30 6 * * *` y `0 14 * * *`, `America/Bogota`. **Diarios desde el 26-dic-2026** (antes `1-5`): lo publicado el viernes por la noche o en fin de semana llegaba el lunes, y en mínima cuantía eso es la diferencia entre trabajarlo y verlo cerrado. El código nuevo queda escrito en el repo; el job de Cloud Scheduler **solo cambia al desplegar** |
 | 2 | La invocación | `run.invoker` con `radar-secop@` sobre los dos servicios de Cloud Run. **Lo escribió el CLI solo**, acotado al servicio, derivándolo de la cuenta que declara el código |
 | 3 | La escritura en Firestore | `radar-secop@` con **una sola fila** a nivel de proyecto: `roles/datastore.user` |
 | 4 | El app token | `SECOP_APP_TOKEN` presente en las funciones desplegadas |

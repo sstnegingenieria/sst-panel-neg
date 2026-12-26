@@ -235,10 +235,23 @@ describe('los umbrales aprobados el 3-dic-2026', () => {
     expect(nivelDeAviso(null, false, false)).toBeNull()
   })
 
-  it('T3 avisa a gerencia_general y admin; T1 ESCALA a gerencia_administrativa', () => {
-    expect(ROLES_POR_NIVEL.T3).toEqual(['gerencia_general', 'admin'])
-    expect(ROLES_POR_NIVEL.T1).toEqual(['gerencia_general', 'admin', 'gerencia_administrativa'])
-    expect(ROLES_POR_NIVEL.T0).toEqual(ROLES_POR_NIVEL.T1)
+  it('T3 avisa a gerencia, admin y al comercial; T1 ESCALA a gerencia_administrativa', () => {
+    expect(ROLES_POR_NIVEL.T3).toEqual(
+      ['gerencia_general', 'admin', 'operacion_comercial'])
+    expect(ROLES_POR_NIVEL.T1).toEqual(
+      ['gerencia_general', 'admin', 'gerencia_administrativa', 'operacion_comercial'])
+  })
+
+  // T0 YA NO ES IGUAL A T1, y la diferencia es el punto entero. T3 y T1 avisan
+  // de un plazo: sirven para moverse, y quien se mueve es el comercial. T0 dice
+  // «cerró sin movimiento», que es un reproche, y un reproche va a quien
+  // supervisa. La guarda de más abajo —la que exige que el comercial NUNCA esté
+  // en los destinatarios de un T0— sigue intacta: esto la hace explícita aquí.
+  it('T0 es la excepción: el reproche va a gerencia, NUNCA al comercial', () => {
+    expect(ROLES_POR_NIVEL.T0).toEqual(
+      ['gerencia_general', 'admin', 'gerencia_administrativa'])
+    expect(ROLES_POR_NIVEL.T0).not.toContain('operacion_comercial')
+    expect(ROLES_POR_NIVEL.T3).toContain('operacion_comercial')
   })
 
   it('CLAVE: en ningún nivel hay un UID — los destinatarios son ROLES', () => {
@@ -263,17 +276,17 @@ describe('resolución de destinatarios POR ROL', () => {
     usuario('uid-karen', 'operacion_comercial'),
   ]
 
-  it('T3 resuelve a las personas de gerencia_general y admin', () => {
+  it('T3 resuelve a las personas de gerencia_general, admin y el comercial', () => {
     const d = resolverDestinatarios(equipo, ROLES_POR_NIVEL.T3)
-    expect(d.uids).toEqual(['uid-giovanny', 'uid-root'])
-    expect(d.roles).toEqual(['gerencia_general', 'admin'])
+    expect(d.uids).toEqual(['uid-giovanny', 'uid-karen', 'uid-root'])
+    expect(d.roles).toEqual(['gerencia_general', 'admin', 'operacion_comercial'])
     expect(d.faltantes).toEqual([])
     expect(d.canal_roto).toBe(false)
   })
 
   it('T1 agrega a gerencia_administrativa', () => {
     const d = resolverDestinatarios(equipo, ROLES_POR_NIVEL.T1)
-    expect(d.uids).toEqual(['uid-giovanny', 'uid-marcela', 'uid-root'])
+    expect(d.uids).toEqual(['uid-giovanny', 'uid-karen', 'uid-marcela', 'uid-root'])
   })
 
   it('CLAVE: cambiar la PERSONA del rol cambia el destinatario, sin tocar nada más', () => {
@@ -322,7 +335,8 @@ describe('resolución de destinatarios POR ROL', () => {
       usuario('uid-root', 'admin'),
       usuario('uid-marcela', 'gerencia_administrativa', 'inactivo'),
     ], ROLES_POR_NIVEL.T1)
-    expect(d.faltantes).toEqual(['gerencia_administrativa'])
+    // Este equipo tampoco tiene comercial activo, así que falta él también.
+    expect(d.faltantes).toEqual(['gerencia_administrativa', 'operacion_comercial'])
     expect(d.uids).toContain('uid-root')          // le llega a admin
     expect(d.canal_roto).toBe(false)
     // `admin` ya estaba pedido en T1, así que ÉL es el respaldo de hecho.
@@ -343,12 +357,17 @@ describe('resolución de destinatarios POR ROL', () => {
 
   it('CANAL ROTO: sin ningún destinatario, se dice — un canal roto tiene que verse roto', () => {
     const d = resolverDestinatarios([
-      usuario('uid-karen', 'operacion_comercial'),       // ningún rol destinatario
+      // `director_proyectos` no es destinatario de ningún nivel. (Antes aquí
+      // había un `operacion_comercial`, que desde el 26-dic-2026 SÍ recibe
+      // T3 y T1: habría dejado de ser un canal roto y el test habría medido
+      // otra cosa sin avisar.)
+      usuario('uid-pedro', 'director_proyectos'),        // ningún rol destinatario
       usuario('uid-root', 'admin', 'inactivo'),          // ni respaldo
     ], ROLES_POR_NIVEL.T1)
     expect(d.uids).toEqual([])
     expect(d.canal_roto).toBe(true)
-    expect(d.faltantes).toEqual(['gerencia_general', 'admin', 'gerencia_administrativa'])
+    expect(d.faltantes).toEqual(
+      ['gerencia_general', 'admin', 'gerencia_administrativa', 'operacion_comercial'])
   })
 
   it('la lista vacía de usuarios no lanza', () => {
@@ -468,7 +487,7 @@ describe('el plan de la corrida', () => {
     expect(plan.utiles).toBe(3)
     expect(plan.nivel).toBe('T3')
     expect(plan.enviar).toBe(true)
-    expect(plan.roles).toEqual(['gerencia_general', 'admin'])
+    expect(plan.roles).toEqual(['gerencia_general', 'admin', 'operacion_comercial'])
   })
 
   it('lejos del umbral no genera nada, y el motivo se nombra', () => {
