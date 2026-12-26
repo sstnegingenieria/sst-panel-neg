@@ -9,7 +9,7 @@
 // "Registrar y avalar" se habilita con todo completo Y la declaración marcada —
 // y la regla de Firestore lo exige igual (la obligatoriedad no vive solo aquí).
 import { useEffect, useMemo, useState } from 'react'
-import { Timestamp, arrayUnion, doc, getDoc, serverTimestamp, updateDoc } from 'firebase/firestore'
+import { Timestamp, arrayUnion, doc, getDoc, serverTimestamp, deleteField, updateDoc } from 'firebase/firestore'
 import { auth, db } from '../../../firebase/config'
 import { toast } from '../../shared/Toast'
 import Modal from '../../shared/Modal'
@@ -85,6 +85,8 @@ export default function AvalFisicoModal({ verificacion, uid, onClose, onSaved }:
         sst_gate: p.sst_gate,
         fecha_actualizacion: serverTimestamp(),
         historial: arrayUnion(p.entradaHistorial),
+        // La nota de una novedad anterior no sobrevive al aval.
+        observacion_contratista: deleteField(),
       })
       toast('Aval físico registrado — contratista al día en este proyecto')
       onSaved()

@@ -1622,6 +1622,20 @@ service cloud.firestore {
           || avalFisicoValido(request.resource.data.sst_gate);
     }
 
+    // ── Observación para el CONTRATISTA (`observacion_contratista`) ───────
+    // Lo ÚNICO de este doc pensado para salir hacia el contratista (lo copia la
+    // CF del resumen de obras, frente SIGP). La observación interna
+    // (`sst_gate.observacion`, `historial[].motivo`) NUNCA se le expone.
+    // Escriben los roles que marcan el gate y admin (admin SOLO este campo: el
+    // gate sigue siendo de solo lectura para él). Borrarla siempre es válido.
+    function notaContratistaValida() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['observacion_contratista'])
+          || !('observacion_contratista' in request.resource.data)
+          || (request.resource.data.observacion_contratista is string
+              && request.resource.data.observacion_contratista.trim().size() >= 1
+              && request.resource.data.observacion_contratista.size() <= 500);
+    }
+
     match /verificaciones_sst/{proyectoId} {
       // 07-sep (decisión Giovanny): gestion_integral ENTRA al módulo — la
       // Caracterización asigna la habilitación de contratistas al SGI y el
@@ -1644,12 +1658,16 @@ service cloud.firestore {
       // (control declarado ≠ control verificado). Ahora un doc con `migrada_a`
       // niega CUALQUIER update (sst_gate / historial / fecha_actualizacion).
       allow update: if isAuthed()
-                    && rolActual() in ['sst', 'residente_sst', 'gestion_integral']
                     && !('migrada_a' in resource.data)
-                    && request.resource.data.diff(resource.data)
-                        .affectedKeys().hasOnly(['sst_gate', 'historial', 'fecha_actualizacion'])
-                    && historialSoloAgrega()
-                    && contenidoGateValido();
+                    && notaContratistaValida()
+                    && ((rolActual() in ['sst', 'residente_sst', 'gestion_integral']
+                          && request.resource.data.diff(resource.data).affectedKeys()
+                              .hasOnly(['sst_gate', 'historial', 'fecha_actualizacion', 'observacion_contratista'])
+                          && historialSoloAgrega()
+                          && contenidoGateValido())
+                        || (rolActual() == 'admin'
+                          && request.resource.data.diff(resource.data).affectedKeys()
+                              .hasOnly(['observacion_contratista', 'fecha_actualizacion'])));
     }
 
     // ────────────────────────────────────────────────────────────────
