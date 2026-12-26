@@ -36,7 +36,7 @@ import type { FechasFormulario } from '../../components/sigp/licitaciones/ModalA
 import {
   SECCIONES_BANDEJA, SECCION_LABEL, SEMAFORO_CHIP, SENAL_CHIP,
   seccionDe, ordenarPorCierre, repartirRadar, capacidadSemanal,
-  avisoAlFilo, FASE_MANIFESTACION, avisoDeCobertura,
+  avisoAlFilo, huboFaseManifestacion, avisoDeCobertura,
   clasificarManifestacion, TEXTO_MANIFESTACION,
   CITA_FUENTE_RADAR,
   repartirPorCapacidad, coincideBusqueda,
@@ -578,10 +578,9 @@ export default function Licitaciones() {
       <ModalAdmitir
         abierto={!!admitiendo}
         licitacion={admitiendo}
-        hubeManifestacion={
-          admitiendo?.radar?.fase === FASE_MANIFESTACION
-          || (admitiendo?.radar?.fases_previas ?? []).includes(FASE_MANIFESTACION)
-        }
+        hubeManifestacion={huboFaseManifestacion(
+          admitiendo?.radar?.fase, admitiendo?.radar?.fases_previas,
+        )}
         guardando={guardando}
         onCerrar={() => setAdmitiendo(null)}
         onConfirmar={confirmarAdmision}
