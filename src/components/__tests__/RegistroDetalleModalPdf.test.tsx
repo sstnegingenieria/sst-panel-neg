@@ -52,6 +52,27 @@ describe('RegistroDetalleModal — PDF del permiso', () => {
     expect(screen.getByRole('status').textContent).toContain('puede venir dentro')
   })
 
+  it('viejo bien cerrado (ya subió): nota neutra, no "pendiente"', () => {
+    abrir({ pdf_url: V, data: cerrado, fecha_cierre_servidor: {} })
+    expect(enlaces()).toEqual([V])
+    expect(aviso()).toBeNull()
+    expect(screen.getByRole('status').textContent).toContain('se subió dentro')
+  })
+
+  it('app sin actualizar corrige un permiso nuevo: se ven los dos PDF', () => {
+    abrir({ pdf_url: V, pdf_apertura_url: A, data: abierto })
+    expect(titulos()).toEqual(['PDF de apertura', 'Documento PDF (más reciente)'])
+    expect(enlaces()).toEqual([A, V])
+    expect(aviso()).toBeNull()
+  })
+
+  it('app sin actualizar cierra un permiso nuevo: no oculta el PDF del cierre', () => {
+    abrir({ pdf_url: V, pdf_apertura_url: A, data: cerrado, fecha_cierre_servidor: {} })
+    expect(enlaces()).toEqual([A, V])
+    expect(aviso()).toBeNull()
+    expect(screen.getByRole('status').textContent).toContain('se subió dentro')
+  })
+
   it('nuevo abierto: solo apertura', () => {
     abrir({ pdf_url: A, pdf_apertura_url: A, data: abierto })
     expect(titulos()).toEqual(['PDF de apertura'])

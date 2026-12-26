@@ -30,6 +30,8 @@ export interface Formulario {
   /** Permisos con dos documentos (app parche #7); ausentes en los anteriores. */
   pdf_apertura_url?: string
   pdf_cierre_url?: string
+  /** true si hay `fecha_cierre_servidor`: la app la escribe tras subir el PDF del cierre. */
+  cierre_subido?: boolean
   estado_sync?: string
   revision_sst?: RevisionSST
   descargado_sst?: boolean
@@ -71,6 +73,7 @@ export function normalizarDoc(id: string, raw: Record<string, unknown>): Formula
     pdf_url:            (raw.pdf_url           as string) ?? undefined,
     pdf_apertura_url:   textoNoVacio(raw.pdf_apertura_url),
     pdf_cierre_url:     textoNoVacio(raw.pdf_cierre_url),
+    cierre_subido:      raw.fecha_cierre_servidor != null,
     estado_sync:        '',
     revision_sst:       raw.revision_sst       as RevisionSST | undefined,
     descargado_sst:     (raw.descargado_sst    as boolean)  ?? false,
@@ -223,22 +226,32 @@ type ConPdf = Pick<Formulario, 'pdf_url' | 'pdf_apertura_url' | 'pdf_cierre_url'
 /**
  * PDF a mostrar de un formulario. Un permiso nuevo trae dos (apertura y
  * cierre); uno anterior solo `pdf_url`, que se muestra como siempre.
+ * `pdf_url` se muestra siempre que sea otro documento: una app sin actualizar
+ * solo escribe ese campo al corregir o cerrar.
  */
 export function documentosPdfDe(f: ConPdf): DocumentoPdf[] {
   const { pdf_url, pdf_apertura_url, pdf_cierre_url } = f
   const docs: DocumentoPdf[] = []
-  if (pdf_apertura_url) {
-    docs.push({ titulo: 'PDF de apertura', url: pdf_apertura_url })
-  } else if (pdf_url && pdf_url !== pdf_cierre_url) {
-    docs.push({ titulo: 'Documento PDF', url: pdf_url })
+  if (pdf_apertura_url) docs.push({ titulo: 'PDF de apertura', url: pdf_apertura_url })
+  if (pdf_url && pdf_url !== pdf_apertura_url && pdf_url !== pdf_cierre_url) {
+    docs.push({
+      titulo: pdf_apertura_url ? 'Documento PDF (más reciente)' : 'Documento PDF',
+      url: pdf_url,
+    })
   }
   if (pdf_cierre_url) docs.push({ titulo: 'PDF de cierre', url: pdf_cierre_url })
   return docs
 }
 
-/** Permiso cerrado sin PDF de cierre propio. No es un error: se avisa. */
-export function faltaPdfCierre(
-  f: Pick<Formulario, 'tipo' | 'campos_dinamicos' | 'pdf_cierre_url'>,
-): boolean {
-  return cierrePermisoDe(f)?.estado === 'cerrado' && !f.pdf_cierre_url
+/**
+ * Permiso cerrado sin PDF de cierre propio (no es un error, se avisa):
+ * - 'en_documento': la app anterior ya subió el cierre dentro de `pdf_url`.
+ * - 'pendiente': no consta que el PDF del cierre haya llegado.
+ */
+export function avisoPdfCierre(
+  f: Pick<Formulario, 'tipo' | 'campos_dinamicos' | 'cierre_subido'> & ConPdf,
+): 'pendiente' | 'en_documento' | null {
+  if (cierrePermisoDe(f)?.estado !== 'cerrado' || f.pdf_cierre_url) return null
+  const otroDocumento = !!f.pdf_url && f.pdf_url !== f.pdf_apertura_url
+  return f.cierre_subido && otroDocumento ? 'en_documento' : 'pendiente'
 }

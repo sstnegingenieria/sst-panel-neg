@@ -6,7 +6,7 @@ import { puedeAprobarRegistros } from '../types/sigp/permisos'
 import type { Obra } from './ObrasTable'
 import { getEstadoGeo } from '../utils/geo'
 import { SeccionCierrePermiso } from './CierrePermiso'
-import { documentosPdfDe, faltaPdfCierre } from '../types/formulario'
+import { documentosPdfDe, avisoPdfCierre } from '../types/formulario'
 
 interface Props {
   formulario: Formulario
@@ -149,16 +149,22 @@ export default function RegistroDetalleModal({ formulario: f, obra, onClose, onV
           )}
 
           {/* PDF: apertura y cierre del permiso, o el único documento */}
-          {faltaPdfCierre(f) && (
+          {avisoPdfCierre(f) === 'pendiente' && (
             <div
               role="status"
               className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-sm text-amber-800"
             >
               <strong>Cierre pendiente de subir.</strong> El permiso figura cerrado, pero no hay un
               PDF de cierre.
-              {!f.pdf_apertura_url && f.pdf_url &&
-                ' En permisos anteriores, el cierre puede venir dentro del documento de abajo.'}
+              {documentosPdfDe(f).some(d => d.titulo.startsWith('Documento PDF')) &&
+                ' En permisos anteriores, el cierre puede venir dentro del «Documento PDF».'}
             </div>
+          )}
+          {avisoPdfCierre(f) === 'en_documento' && (
+            <p role="status" className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-sm text-gray-600">
+              Sin PDF de cierre separado: el cierre se subió dentro del «Documento PDF» (app sin
+              actualizar).
+            </p>
           )}
           {documentosPdfDe(f).map(d => (
             <PdfViewer
