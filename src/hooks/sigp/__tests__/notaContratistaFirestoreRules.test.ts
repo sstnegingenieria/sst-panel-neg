@@ -88,6 +88,34 @@ describe('observacion_contratista — permitido', () => {
   }, TIMEOUT)
 })
 
+describe('observacion_contratista — no sobrevive a un cambio de estado', () => {
+  const gateDe = (estado: string) => ({ sst_gate: { estado, verificado_por: 'sofia', fecha: Timestamp.now() } })
+  /** Lo que escribe un panel SIN actualizar: el gate, sin mencionar la nota. */
+  const viejo = (de: string, a: string) => {
+    const ahora = Timestamp.now()
+    return {
+      sst_gate: { estado: a, verificado_por: 'sofia', fecha: ahora, ...(a === 'con_novedad' ? { observacion: 'interna' } : {}) },
+      fecha_actualizacion: ahora,
+      historial: arrayUnion({ de, a, por: 'sofia', fecha: ahora, motivo: 'interna' }),
+    }
+  }
+  for (const [de, a] of [['con_novedad', 'al_dia'], ['al_dia', 'con_novedad']]) {
+    it(`${de} → ${a} con nota previa: hay que cambiarla o borrarla`, async () => {
+      await sembrar({ ...gateDe(de), observacion_contratista: 'del estado anterior' })
+      await assertFails(updateDoc(doc(db('sofia'), REF), viejo(de, a)))
+      await assertSucceeds(updateDoc(doc(db('sofia'), REF), { ...viejo(de, a), observacion_contratista: 'nueva' }))
+    }, TIMEOUT)
+    it(`${de} → ${a} borrando la nota`, async () => {
+      await sembrar({ ...gateDe(de), observacion_contratista: 'del estado anterior' })
+      await assertSucceeds(updateDoc(doc(db('sofia'), REF), { ...viejo(de, a), observacion_contratista: deleteField() }))
+    }, TIMEOUT)
+  }
+  it('sin nota previa el panel viejo sigue marcando', async () => {
+    await sembrar(gateDe('con_novedad'))
+    await assertSucceeds(updateDoc(doc(db('sofia'), REF), viejo('con_novedad', 'al_dia')))
+  }, TIMEOUT)
+})
+
 describe('observacion_contratista — denegado', () => {
   for (const a of ['marcela', 'giovanny', 'diego', 'cesar', 'tomas'] as Actor[]) {
     it(`${ROLES[a]} no la escribe`, async () => {

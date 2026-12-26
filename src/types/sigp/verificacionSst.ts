@@ -42,7 +42,7 @@ export interface VerificacionSst {
   contratista_nombre: string
   estado: EstadoProyecto       // sincronizado por la Cloud Function
   obra_id: string              // pry_{proyectoId} — enlace a la obra-espejo
-  /** El gate — escrito SOLO por sst/residente_sst. Ausente = pendiente. */
+  /** El gate — escrito por sst/residente_sst/gestion_integral. Ausente = pendiente. */
   sst_gate?: SstGateProyecto
   historial?: EntradaHistorialGate[]
   /** Lo que LEE el contratista (máx. 500). Separado de la observación interna

@@ -15,7 +15,7 @@ import { render, screen, within, fireEvent, waitFor } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom'
 
 type Fila = { id: string; data: Record<string, unknown> }
-const estado = vi.hoisted(() => ({ rol: 'sst', filas: [] as Fila[], escrituras: [] as { path: string; payload: any }[], toasts: [] as string[] }))
+const estado = vi.hoisted(() => ({ rol: 'sst', servidor: undefined as Record<string, unknown> | undefined, filas: [] as Fila[], escrituras: [] as { path: string; payload: any }[], toasts: [] as string[] }))
 
 vi.mock('firebase/firestore', () => ({
   collection: (_db: unknown, path: string) => ({ __col: path }),
@@ -31,6 +31,10 @@ vi.mock('firebase/firestore', () => ({
   updateDoc: async (ref: { path: string }, payload: unknown) => { estado.escrituras.push({ path: ref.path, payload }) },
   arrayUnion: (...x: unknown[]) => ({ __union: x }),
   deleteField: () => '__borrar__',
+  runTransaction: async (_db: unknown, fn: (tx: unknown) => Promise<unknown>) => fn({
+    get: async (ref: { path: string }) => ({ data: () => estado.servidor ?? estado.filas.find(f => ref.path.endsWith('/' + f.id))?.data }),
+    update: (ref: { path: string }, payload: unknown) => { estado.escrituras.push({ path: ref.path, payload }) },
+  }),
   Timestamp: { now: () => ({ toDate: () => new Date('2026-11-08T12:00:00Z') }) },
 }))
 vi.mock('../firebase/config', () => ({ db: {}, auth: { currentUser: null } }))
@@ -130,6 +134,7 @@ describe('Verificación de contratistas — docs viejos y nuevos mezclados', () 
 describe('Observación para el contratista', () => {
   beforeEach(() => {
     estado.rol = 'sst'
+    estado.servidor = undefined
     estado.filas = docsMezclados()
     estado.escrituras = []
     estado.toasts = []
@@ -164,6 +169,18 @@ describe('Observación para el contratista', () => {
     fireEvent.click(screen.getByText('Marcar al día'))
     await waitFor(() => expect(estado.escrituras.length).toBe(2))
     expect(estado.escrituras[1].payload.observacion_contratista).toBe('Todo en orden')
+  })
+
+  it('no repone la nota si el estado cambió mientras se escribía', async () => {
+    estado.filas = [{ id: 'p1__c1', data: base({ contratista_id: 'c1', activa: true,
+      sst_gate: { estado: 'con_novedad' }, observacion_contratista: 'Faltan permisos' }) }]
+    await renderizar()
+    fireEvent.click(within(filas()[0]).getByText(/Nota al contratista/))
+    estado.servidor = { sst_gate: { estado: 'al_dia' } }
+    fireEvent.click(screen.getByText('Guardar nota'))
+    await waitFor(() => expect(estado.toasts.length).toBeGreaterThan(0))
+    expect(estado.toasts[0]).toMatch(/El estado cambió/)
+    expect(estado.escrituras.length).toBe(0)
   })
 
   it('admin solo corrige la nota: no toca el gate ni el historial', async () => {

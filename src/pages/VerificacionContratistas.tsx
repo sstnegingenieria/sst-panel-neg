@@ -25,7 +25,7 @@
 // residual conocido (endurecimiento futuro).
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { Link } from 'react-router-dom'
-import { collection, getDocs, getCountFromServer, query, where, doc, updateDoc, arrayUnion, deleteField, Timestamp } from 'firebase/firestore'
+import { collection, getDocs, getCountFromServer, query, where, doc, updateDoc, arrayUnion, deleteField, runTransaction, Timestamp } from 'firebase/firestore'
 import { db } from '../firebase/config'
 import { useAuth } from '../contexts/AuthContext'
 import { toast } from '../components/shared/Toast'
@@ -194,7 +194,7 @@ export default function VerificacionContratistas() {
       setNota('')
       await load()
     } catch {
-      toast('Error al registrar la verificación (verifica tu rol)', 'error')
+      toast('Error al registrar la verificación: recarga la página y verifica tu rol (la observación para el contratista no puede ser igual a la del estado anterior)', 'error')
     } finally { setAplicando(false) }
   }
 
@@ -206,11 +206,19 @@ export default function VerificacionContratistas() {
     if (!texto && estadoSstGate(v) === 'con_novedad') return
     setAplicando(true)
     try {
-      await updateDoc(doc(db, 'verificaciones_sst', v.docId), {
-        observacion_contratista: texto || deleteField(),
-        fecha_actualizacion: Timestamp.now(),
+      const ref = doc(db, 'verificaciones_sst', v.docId)
+      // Si alguien cambió el gate mientras se escribía, esta nota ya no aplica.
+      const vigente = await runTransaction(db, async tx => {
+        const actual = (await tx.get(ref)).data() as VerificacionFila | undefined
+        if (!actual || estadoSstGate(actual) !== estadoSstGate(v)) return false
+        tx.update(ref, {
+          observacion_contratista: texto || deleteField(),
+          fecha_actualizacion: Timestamp.now(),
+        })
+        return true
       })
-      toast('Observación para el contratista guardada')
+      if (vigente) toast('Observación para el contratista guardada')
+      else toast('El estado cambió mientras escribías: revisa la fila y vuelve a intentarlo', 'error')
       setNotaTarget(null)
       setNota('')
       await load()
@@ -342,7 +350,7 @@ export default function VerificacionContratistas() {
                         Contratista lee: {v.observacion_contratista}
                       </span>
                     )}
-                    {puedeNota && (gate === 'con_novedad' || (gate === 'al_dia' && v.observacion_contratista)) && (
+                    {puedeNota && gate !== 'pendiente' && (
                       <button onClick={() => { setNotaTarget(v); setNota(v.observacion_contratista ?? '') }} disabled={aplicando}
                         className="block text-[11px] text-brand-700 hover:underline mt-0.5 disabled:opacity-50">
                         ✎ Nota al contratista
