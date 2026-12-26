@@ -19,10 +19,11 @@
   codebase (-Codebase) y nunca corre el comando pelado.
 
   Pasos (cualquier fallo aborta SIN desplegar):
-    1. Sesion de PERSONA (no llave de servicio, no cuenta compartida), rama
-       main, arbol limpio, HEAD == origin/main tras git fetch, bitacora de
-       funciones sin lineas pendientes de un deploy anterior, y el PR
-       declarado REALMENTE MERGEADO en main (paso 1-ter).
+    1. Rama main, arbol limpio, HEAD == origin/main tras git fetch, bitacora
+       de funciones sin lineas pendientes de un deploy anterior, el PR
+       declarado REALMENTE MERGEADO en main (paso 1-ter) y, al final, sesion
+       de PERSONA (no llave de servicio, no cuenta compartida) con permisos
+       de despliegue (pasos 1-quater y 1-bis). Primero lo local y gratis.
     2. -Codebase existe en firebase.json (y no es el comando pelado).
     3. Lee de PROD las funciones vivas de ESE codebase (API de Cloud Functions
        v2 y v1, con la sesion de firebase-tools). Si no se puede leer, ABORTA:
@@ -45,6 +46,20 @@
   -Simulacro hace 1 a 4 y se detiene (solo lectura). Con -Pr tambien corre la
   comprobacion del paso 1-ter, que es como se pre-vuela un deploy ANTES del
   acto real.
+
+  EL SIMULACRO NO EXIGE SESION, Y DICE HASTA DONDE LLEGO. Tras cada deploy la
+  sesion de firebase-tools se cierra, asi que exigirla para una corrida de solo
+  lectura obligaba a re-loguearse para probar la guarda del PR — una compuerta
+  que ni siquiera mira a Firebase. Por eso el chequeo de sesion se movio al
+  FINAL del paso 1, detras de las compuertas de git y de la guarda.
+    · Simulacro SIN sesion -> corre bitacora + git + guarda del PR, imprime
+      "SIMULACRO PARCIAL" diciendo que comprobo y que NO, y sale con 4.
+    · Simulacro CON sesion -> identico a antes: pasos 1 a 4 completos, exit 0.
+    · Deploy real          -> la sesion sigue siendo OBLIGATORIA. Lo unico que
+      cambio es cual compuerta falla primero.
+  Se parte en dos modos a proposito en vez de saltarse los chequeos de permisos
+  y seguir: un "simulacro limpio" que no miro permisos ni prod seria una
+  promesa de mas, justo lo que la cabecera del paso 1-bis se cuida de no hacer.
 
   LA GUARDA DEL PR (paso 1-ter). El numero del PR nacio siendo solo una
   ETIQUETA para la bitacora: nadie comprobaba que ese PR estuviera en main. El
@@ -115,6 +130,11 @@ Set-Location $RepoRoot
 # habilita nada solo deja el agujero abierto.
 $CuentasCompartidas = @('sstnegingenieria@gmail.com')
 
+# Codigos de salida ya tomados por este script: 1 abortado, 2 no verificado,
+# 3 bitacora sin commitear. El simulacro parcial estrena el 4 en vez de salir
+# con 0: un envoltorio no deberia poder confundirlo con un simulacro limpio.
+$SALIDA_SIMULACRO_PARCIAL = 4
+
 # EL REMEDIO SE DICE EN LOS DOS MODELOS DE IAM, a proposito.
 #
 # El proyecto migra de bindings por PERSONA a un GRUPO
@@ -179,6 +199,15 @@ function Git-Salida([string[]]$argumentos) {
 # INDETERMINADO y nunca NO_MERGEADO: desde el historial no se puede distinguir
 # un PR sin mergear de uno mergeado con squash. Afirmar lo segundo seria
 # inventar una certeza que el metodo no da.
+# Quien tiene la sesion de firebase-tools, o cadena vacia si no hay ninguna.
+# Esta partido en funcion por una sola razon: es la linea que decide si el
+# simulacro puede seguir, y se puede probar sin sesion ni red pasandole las
+# salidas que el CLI produce de verdad.
+function Resolver-SesionFirebase([string]$salidaLoginList) {
+  if ($salidaLoginList -match 'Logged in as\s+(\S+)') { return $Matches[1] }
+  return ''
+}
+
 function Resolver-EstadoPr([string]$numero) {
   $n = ($numero -replace '^#', '').Trim()
 
@@ -246,8 +275,8 @@ if ($Simulacro) { Write-Host 'MODO SIMULACRO: solo lectura, no se despliega.' -F
 Write-Host "Repo: $RepoRoot"
 Write-Host "Codebase: $Codebase"
 
-# ═══ 1. Sesion de persona + estado de git ═══════════════════════════════════
-Paso '1/8' 'Sesion de persona, rama main, arbol limpio y HEAD == origin/main'
+# ═══ 1. Estado de git, guarda del PR y sesion de persona ════════════════════
+Paso '1/8' 'Rama main, arbol limpio, HEAD == origin/main, PR en main y sesion de persona'
 
 if ($env:GOOGLE_APPLICATION_CREDENTIALS) {
   Abortar ("GOOGLE_APPLICATION_CREDENTIALS esta definida ($env:GOOGLE_APPLICATION_CREDENTIALS).`n" +
@@ -258,11 +287,148 @@ if ($env:GOOGLE_APPLICATION_CREDENTIALS) {
     'y vuelve a correr el script.')
 }
 
+$bitacora = Join-Path $RepoRoot 'docs\bitacora-deploys-funciones.md'
+$bitacoraRel = 'docs/bitacora-deploys-funciones.md'
+$bitacoraSucia = Git-Salida @('status', '--porcelain', '--', $bitacoraRel)
+if ($bitacoraSucia) {
+  Abortar ("$bitacoraRel tiene cambios SIN COMMITEAR de un deploy anterior.`n" +
+    "Commitea y empuja esa linea y vuelve a correr.")
+}
+
+$rama = (Git-Salida @('branch', '--show-current') | Out-String).Trim()
+if ($rama -ne 'main') { Abortar "la rama actual es '$rama'; solo se despliega desde main." }
+$sucios = Git-Salida @('status', '--porcelain', '--untracked-files=no')
+if ($sucios) { Abortar ("hay cambios sin commit:`n" + ($sucios -join "`n")) }
+
+Write-Host 'git fetch origin ...'
+& git fetch origin --quiet
+if ($LASTEXITCODE -ne 0) { Abortar 'git fetch origin fallo.' }
+$head = (Git-Salida @('rev-parse', 'HEAD') | Out-String).Trim()
+$remoto = (Git-Salida @('rev-parse', 'origin/main') | Out-String).Trim()
+if ($head -ne $remoto) {
+  Abortar "HEAD ($($head.Substring(0,7))) != origin/main ($($remoto.Substring(0,7))). Actualiza main (git pull --ff-only) y vuelve a correr."
+}
+$commitCorto = $head.Substring(0, 7)
+Write-Host "OK: rama main, arbol limpio, HEAD == origin/main ($commitCorto)." -ForegroundColor Green
+
+# ── 1-ter. El PR declarado esta REALMENTE mergeado en main ──────────────────
+# Va aqui, y no en el paso 5, por una razon medida: el paso 5 ocurre DESPUES
+# del build del codebase. Preguntar el PR alli y recien entonces descubrir que
+# no esta en main es cobrarle a la persona el build entero para decirle que no
+# se podia desplegar. La comprobacion es local y gratis; va con las otras
+# compuertas de git.
+#
+# Leer metadatos del PR con gh NO es el acto de desplegar: el principio de
+# sesion de persona sigue aplicando al deploy, que es lo que firma la bitacora.
+$prSinVerificar = $false
+$prDeploy = ''
+
+if ($Pr) {
+  $prDeploy = $Pr.Trim()
+  Write-Host "PR(s) declarado(s) por parametro: $prDeploy"
+} elseif ($Simulacro) {
+  $prDeploy = (Read-Host 'PR(s) a verificar — OPCIONAL en simulacro, vacio salta la comprobacion').Trim()
+} else {
+  $prDeploy = (Read-Host 'PR(s) que se despliegan — numero(s), ej. 239 o "239, 241" (vacio ABORTA)').Trim()
+}
+
+if (-not $prDeploy) {
+  if (-not $Simulacro) {
+    Abortar 'deploy sin PR declarado. Indica que PR(s) traen estas funciones y vuelve a correr.'
+  }
+  Write-Host 'Sin PR: la comprobacion de merge se SALTA. Solo en simulacro.' -ForegroundColor Yellow
+  Write-Host '  (para pre-volar la guarda: -Simulacro -Pr <numero>)' -ForegroundColor DarkGray
+} else {
+  if ($prDeploy -notmatch '^[#0-9,\s]+$') { Abortar "'$prDeploy' no parece una lista de numeros de PR." }
+  $numerosPr = @($prDeploy -split '[,\s]+' | Where-Object { $_ } | ForEach-Object { $_ -replace '^#', '' })
+  if ($numerosPr.Count -eq 0) { Abortar "'$prDeploy' no trae ningun numero de PR." }
+  $prDeploy = (($numerosPr | ForEach-Object { '#' + $_ }) -join ' ')
+
+  Write-Host ''
+  Write-Host "Comprobando que $prDeploy este(n) en main ..."
+  $prNoMergeados = @()
+  $prIndeterminados = @()
+  foreach ($numPr in $numerosPr) {
+    $estadoPr = Resolver-EstadoPr $numPr
+    switch ($estadoPr.estado) {
+      'MERGEADO' {
+        Write-Host "  OK  #${numPr}: $($estadoPr.motivo)" -ForegroundColor Green
+      }
+      'NO_MERGEADO' {
+        Write-Host "  NO  #${numPr}: $($estadoPr.motivo)" -ForegroundColor Red
+        $prNoMergeados += $numPr
+      }
+      default {
+        Write-Host "  ??  #${numPr}: $($estadoPr.motivo)" -ForegroundColor Yellow
+        $prIndeterminados += $numPr
+      }
+    }
+  }
+
+  # CAMINO 1 — comprobado que NO esta en main: aborta duro, sin escotilla.
+  if ($prNoMergeados.Count -gt 0) {
+    $listaNo = (($prNoMergeados | ForEach-Object { '#' + $_ }) -join ' ')
+    Abortar ("$listaNo NO esta(n) en main, y main es lo que se despliega.`n`n" +
+      "Desplegar ahora publicaria el codigo de HEAD ($commitCorto) con una fila de`n" +
+      "bitacora que dice ese PR sin contenerlo: el no-op silencioso del 26-dic.`n`n" +
+      "QUE HACER: mergea el PR, actualiza main (git pull --ff-only) y vuelve a correr.`n" +
+      "Si lo que querias desplegar es OTRO PR, pasa ese numero.")
+  }
+
+  # CAMINO 2 — no se pudo comprobar: avisa, y exige una palabra PROPIA.
+  if ($prIndeterminados.Count -gt 0) {
+    $listaIndet = (($prIndeterminados | ForEach-Object { '#' + $_ }) -join ' ')
+    Write-Host ''
+    Write-Host "NO SE PUDO COMPROBAR si $listaIndet esta(n) en main (motivo arriba)." -ForegroundColor Yellow
+    Write-Host 'Esto NO dice que no esten: dice que este script no lo pudo verificar.' -ForegroundColor Yellow
+    if ($Simulacro) {
+      Write-Host 'En simulacro solo se avisa; en un deploy real pediria escribir SIN VERIFICAR.' -ForegroundColor Yellow
+    } else {
+      Write-Host 'Si sigues, el deploy queda marcado en la bitacora como "(sin verificar)".' -ForegroundColor Yellow
+      $respPr = Read-Host 'Escribe SIN VERIFICAR para continuar (cualquier otra cosa cancela)'
+      if ($respPr -cne 'SIN VERIFICAR') { Abortar 'cancelado: el PR no se pudo verificar contra main.' }
+      $prSinVerificar = $true
+    }
+  }
+}
+
+# ── 1-quater. Sesion de persona ─────────────────────────────────────────────
+# Este bloque va DESPUES de las compuertas de git y de la guarda del PR, no
+# antes. La razon: tras cada deploy la sesion se CIERRA (acuerdo de los tres
+# frentes), y mientras el chequeo de sesion fue lo PRIMERO del paso 1 no se
+# podia pre-volar la guarda del PR —que no mira a Firebase para nada— sin
+# volver a loguearse. Cambiar el orden no relaja NINGUN chequeo del deploy
+# real: los mismos siguen siendo obligatorios, solo cambia cual falla primero,
+# y ahora lo barato y local falla antes que lo que cuesta red.
 $loginList = (& npx firebase login:list 2>$null | Out-String)
-$quien = ''
-if ($loginList -match 'Logged in as\s+(\S+)') { $quien = $Matches[1] }
+$quien = Resolver-SesionFirebase $loginList
 if (-not $quien) {
-  Abortar 'no pude determinar la sesion de Firebase (npx firebase login:list). Inicia sesion con TU cuenta (npx firebase login).'
+  if (-not $Simulacro) {
+    Abortar 'no pude determinar la sesion de Firebase (npx firebase login:list). Inicia sesion con TU cuenta (npx firebase login).'
+  }
+  # SIMULACRO PARCIAL, y se dice con esas palabras. Sin sesion no hay forma de
+  # preguntar por permisos ni de leer prod: los pasos 1-bis, 2-bis, 2-ter, 3 y
+  # 4 salen TODOS de esta sesion. Seguir y llamarlo "simulacro limpio" seria
+  # justo la clase de promesa de mas que la cabecera del 1-bis se cuida de no
+  # hacer. Se dice que paso, que no, y se sale con codigo propio.
+  Write-Host ''
+  Write-Host 'SIMULACRO PARCIAL: no hay sesion de firebase-tools abierta.' -ForegroundColor Yellow
+  Write-Host ''
+  Write-Host 'COMPROBADO (no necesita sesion):' -ForegroundColor Green
+  Write-Host '  - bitacora sin lineas pendientes de commitear'
+  Write-Host "  - rama main, arbol limpio, HEAD == origin/main ($commitCorto)"
+  if ($prDeploy) {
+    Write-Host "  - la guarda del PR sobre $prDeploy"
+  } else {
+    Write-Host '  - (la guarda del PR se salto: no se paso -Pr)'
+  }
+  Write-Host ''
+  Write-Host 'NO COMPROBADO (todo esto sale de la sesion):' -ForegroundColor Yellow
+  Write-Host '  - permisos de despliegue (pasos 1-bis, 2-bis, 2-ter)'
+  Write-Host '  - funciones vivas en prod y la comparacion con lo declarado (pasos 3 y 4)'
+  Write-Host ''
+  Write-Host 'Para el simulacro COMPLETO: npx firebase login y vuelve a correr.' -ForegroundColor DarkGray
+  exit $SALIDA_SIMULACRO_PARCIAL
 }
 if ($CuentasCompartidas -contains $quien) {
   Abortar (@(
@@ -394,111 +560,6 @@ if ($permFaltan.Count -gt 0) {
 Write-Host ('OK: la sesion tiene los permisos de proyecto para desplegar (' + ($perm.tiene -join ', ') + ').') -ForegroundColor Green
 Write-Host '   (el actAs va en el paso 2-bis: es otro recurso; el horario, en el 2-ter)' -ForegroundColor DarkGray
 Write-Host '   (esta lista NO es completa: ver el limite declarado arriba del paso 1-bis)' -ForegroundColor DarkGray
-
-$bitacora = Join-Path $RepoRoot 'docs\bitacora-deploys-funciones.md'
-$bitacoraRel = 'docs/bitacora-deploys-funciones.md'
-$bitacoraSucia = Git-Salida @('status', '--porcelain', '--', $bitacoraRel)
-if ($bitacoraSucia) {
-  Abortar ("$bitacoraRel tiene cambios SIN COMMITEAR de un deploy anterior.`n" +
-    "Commitea y empuja esa linea y vuelve a correr.")
-}
-
-$rama = (Git-Salida @('branch', '--show-current') | Out-String).Trim()
-if ($rama -ne 'main') { Abortar "la rama actual es '$rama'; solo se despliega desde main." }
-$sucios = Git-Salida @('status', '--porcelain', '--untracked-files=no')
-if ($sucios) { Abortar ("hay cambios sin commit:`n" + ($sucios -join "`n")) }
-
-Write-Host 'git fetch origin ...'
-& git fetch origin --quiet
-if ($LASTEXITCODE -ne 0) { Abortar 'git fetch origin fallo.' }
-$head = (Git-Salida @('rev-parse', 'HEAD') | Out-String).Trim()
-$remoto = (Git-Salida @('rev-parse', 'origin/main') | Out-String).Trim()
-if ($head -ne $remoto) {
-  Abortar "HEAD ($($head.Substring(0,7))) != origin/main ($($remoto.Substring(0,7))). Actualiza main (git pull --ff-only) y vuelve a correr."
-}
-$commitCorto = $head.Substring(0, 7)
-Write-Host "OK: rama main, arbol limpio, HEAD == origin/main ($commitCorto)." -ForegroundColor Green
-
-# ── 1-ter. El PR declarado esta REALMENTE mergeado en main ──────────────────
-# Va aqui, y no en el paso 5, por una razon medida: el paso 5 ocurre DESPUES
-# del build del codebase. Preguntar el PR alli y recien entonces descubrir que
-# no esta en main es cobrarle a la persona el build entero para decirle que no
-# se podia desplegar. La comprobacion es local y gratis; va con las otras
-# compuertas de git.
-#
-# Leer metadatos del PR con gh NO es el acto de desplegar: el principio de
-# sesion de persona sigue aplicando al deploy, que es lo que firma la bitacora.
-$prSinVerificar = $false
-$prDeploy = ''
-
-if ($Pr) {
-  $prDeploy = $Pr.Trim()
-  Write-Host "PR(s) declarado(s) por parametro: $prDeploy"
-} elseif ($Simulacro) {
-  $prDeploy = (Read-Host 'PR(s) a verificar — OPCIONAL en simulacro, vacio salta la comprobacion').Trim()
-} else {
-  $prDeploy = (Read-Host 'PR(s) que se despliegan — numero(s), ej. 239 o "239, 241" (vacio ABORTA)').Trim()
-}
-
-if (-not $prDeploy) {
-  if (-not $Simulacro) {
-    Abortar 'deploy sin PR declarado. Indica que PR(s) traen estas funciones y vuelve a correr.'
-  }
-  Write-Host 'Sin PR: la comprobacion de merge se SALTA. Solo en simulacro.' -ForegroundColor Yellow
-  Write-Host '  (para pre-volar la guarda: -Simulacro -Pr <numero>)' -ForegroundColor DarkGray
-} else {
-  if ($prDeploy -notmatch '^[#0-9,\s]+$') { Abortar "'$prDeploy' no parece una lista de numeros de PR." }
-  $numerosPr = @($prDeploy -split '[,\s]+' | Where-Object { $_ } | ForEach-Object { $_ -replace '^#', '' })
-  if ($numerosPr.Count -eq 0) { Abortar "'$prDeploy' no trae ningun numero de PR." }
-  $prDeploy = (($numerosPr | ForEach-Object { '#' + $_ }) -join ' ')
-
-  Write-Host ''
-  Write-Host "Comprobando que $prDeploy este(n) en main ..."
-  $prNoMergeados = @()
-  $prIndeterminados = @()
-  foreach ($numPr in $numerosPr) {
-    $estadoPr = Resolver-EstadoPr $numPr
-    switch ($estadoPr.estado) {
-      'MERGEADO' {
-        Write-Host "  OK  #${numPr}: $($estadoPr.motivo)" -ForegroundColor Green
-      }
-      'NO_MERGEADO' {
-        Write-Host "  NO  #${numPr}: $($estadoPr.motivo)" -ForegroundColor Red
-        $prNoMergeados += $numPr
-      }
-      default {
-        Write-Host "  ??  #${numPr}: $($estadoPr.motivo)" -ForegroundColor Yellow
-        $prIndeterminados += $numPr
-      }
-    }
-  }
-
-  # CAMINO 1 — comprobado que NO esta en main: aborta duro, sin escotilla.
-  if ($prNoMergeados.Count -gt 0) {
-    $listaNo = (($prNoMergeados | ForEach-Object { '#' + $_ }) -join ' ')
-    Abortar ("$listaNo NO esta(n) en main, y main es lo que se despliega.`n`n" +
-      "Desplegar ahora publicaria el codigo de HEAD ($commitCorto) con una fila de`n" +
-      "bitacora que dice ese PR sin contenerlo: el no-op silencioso del 26-dic.`n`n" +
-      "QUE HACER: mergea el PR, actualiza main (git pull --ff-only) y vuelve a correr.`n" +
-      "Si lo que querias desplegar es OTRO PR, pasa ese numero.")
-  }
-
-  # CAMINO 2 — no se pudo comprobar: avisa, y exige una palabra PROPIA.
-  if ($prIndeterminados.Count -gt 0) {
-    $listaIndet = (($prIndeterminados | ForEach-Object { '#' + $_ }) -join ' ')
-    Write-Host ''
-    Write-Host "NO SE PUDO COMPROBAR si $listaIndet esta(n) en main (motivo arriba)." -ForegroundColor Yellow
-    Write-Host 'Esto NO dice que no esten: dice que este script no lo pudo verificar.' -ForegroundColor Yellow
-    if ($Simulacro) {
-      Write-Host 'En simulacro solo se avisa; en un deploy real pediria escribir SIN VERIFICAR.' -ForegroundColor Yellow
-    } else {
-      Write-Host 'Si sigues, el deploy queda marcado en la bitacora como "(sin verificar)".' -ForegroundColor Yellow
-      $respPr = Read-Host 'Escribe SIN VERIFICAR para continuar (cualquier otra cosa cancela)'
-      if ($respPr -cne 'SIN VERIFICAR') { Abortar 'cancelado: el PR no se pudo verificar contra main.' }
-      $prSinVerificar = $true
-    }
-  }
-}
 
 # ═══ 2. El codebase existe ══════════════════════════════════════════════════
 Paso '2/8' 'El codebase existe en firebase.json'

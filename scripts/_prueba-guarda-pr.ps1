@@ -1,6 +1,7 @@
-# Arnes de prueba de la guarda del PR. Extrae la funcion REAL del script con el
-# parser de PowerShell (nada de copiarla: una copia divergiria) y la ejercita
-# contra PRs de verdad de este repositorio.
+# Arnes de prueba de los ayudantes de deploy-funciones.ps1 (la guarda del PR y
+# el lector de sesion). Extrae las funciones REALES del script con el parser de
+# PowerShell (nada de copiarlas: una copia divergiria) y las ejercita contra
+# PRs de verdad de este repositorio y contra salidas reales del CLI.
 #
 # No es parte del deploy. Se corre a mano desde la raiz del repo:
 #   powershell -NoProfile -File scripts\_prueba-guarda-pr.ps1
@@ -19,13 +20,20 @@ if ($errores -and $errores.Count -gt 0) {
 Write-Host 'PARSEO: ok, sin errores de sintaxis' -ForegroundColor Green
 
 # ── 2. Extraer la funcion real y cargarla ───────────────────────────────────
-$fn = $ast.Find({
-    param($nodo)
-    $nodo -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $nodo.Name -eq 'Resolver-EstadoPr'
-  }, $true)
-if (-not $fn) { Write-Host 'No se encontro Resolver-EstadoPr' -ForegroundColor Red; exit 1 }
-Invoke-Expression $fn.Extent.Text
-Write-Host 'FUNCION: Resolver-EstadoPr cargada desde el archivo real' -ForegroundColor Green
+# Devuelve el TEXTO de la funcion; el Invoke-Expression va en el ambito del
+# script a proposito: hacerlo dentro de una funcion la definiria en el ambito
+# de esa funcion y se perderia al retornar.
+function Texto-FuncionDelScript([string]$nombre) {
+  $hallada = $ast.Find({
+      param($nodo)
+      $nodo -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $nodo.Name -eq $nombre
+    }, $true)
+  if (-not $hallada) { Write-Host "No se encontro $nombre" -ForegroundColor Red; exit 1 }
+  Write-Host "FUNCION: $nombre cargada desde el archivo real" -ForegroundColor Green
+  return $hallada.Extent.Text
+}
+Invoke-Expression (Texto-FuncionDelScript 'Resolver-EstadoPr')
+Invoke-Expression (Texto-FuncionDelScript 'Resolver-SesionFirebase')
 
 $fallos = 0
 function Comprobar([string]$caso, [string]$pr, [string]$esperado) {
@@ -75,6 +83,27 @@ if ($c34 -and $c340 -and $c34 -ne $c340) {
   Write-Host "  FALLA anclaje: #34='$c34' #340='$c340'" -ForegroundColor Red
   $fallos++
 }
+
+# ── 5. El lector de sesion (decide si el simulacro puede seguir) ─────────────
+Write-Host ''
+Write-Host 'LECTOR DE SESION:' -ForegroundColor Cyan
+function ComprobarSesion([string]$caso, [string]$salida, [string]$esperado) {
+  $r = Resolver-SesionFirebase $salida
+  $ok = ($r -eq $esperado)
+  if (-not $ok) { $script:fallos++ }
+  $color = if ($ok) { 'Green' } else { 'Red' }
+  $marca = if ($ok) { 'OK  ' } else { 'FALLA' }
+  $muestra = if ($esperado) { "'$esperado'" } else { 'sin sesion' }
+  Write-Host ("  $marca $caso -> $muestra") -ForegroundColor $color
+}
+ComprobarSesion 'sesion abierta' 'Logged in as alguien@negingenieria.com' 'alguien@negingenieria.com'
+ComprobarSesion 'con lineas alrededor' "algo antes`nLogged in as alguien@negingenieria.com`nalgo despues" 'alguien@negingenieria.com'
+ComprobarSesion 'sin sesion (texto real del CLI)' 'No authorized accounts, run "firebase login"' ''
+ComprobarSesion 'salida vacia (CLI no respondio)' '' ''
+# La cuenta compartida DEBE leerse: lo que la veta es la guarda que sigue en el
+# script, no este lector. Si devolviera vacio, el simulacro la daria por
+# "sin sesion" y el deploy real abortaria con el mensaje equivocado.
+ComprobarSesion 'cuenta compartida: se lee, no se oculta' 'Logged in as sstnegingenieria@gmail.com' 'sstnegingenieria@gmail.com'
 
 Write-Host ''
 if ($fallos -eq 0) {
