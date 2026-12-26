@@ -34,6 +34,7 @@ function Texto-FuncionDelScript([string]$nombre) {
 }
 Invoke-Expression (Texto-FuncionDelScript 'Resolver-EstadoPr')
 Invoke-Expression (Texto-FuncionDelScript 'Resolver-SesionFirebase')
+Invoke-Expression (Texto-FuncionDelScript 'Resolver-EntradasExternas')
 
 $fallos = 0
 function Comprobar([string]$caso, [string]$pr, [string]$esperado) {
@@ -104,6 +105,56 @@ ComprobarSesion 'salida vacia (CLI no respondio)' '' ''
 # script, no este lector. Si devolviera vacio, el simulacro la daria por
 # "sin sesion" y el deploy real abortaria con el mensaje equivocado.
 ComprobarSesion 'cuenta compartida: se lee, no se oculta' 'Logged in as sstnegingenieria@gmail.com' 'sstnegingenieria@gmail.com'
+
+# ── 6. El lector del metafile (define el "codebase efectivo") ────────────────
+Write-Host ''
+Write-Host 'CODEBASE EFECTIVO (metafile del bundle):' -ForegroundColor Cyan
+function ComprobarAlcance([string]$caso, [string]$json, [string]$carpeta, [string[]]$esperado) {
+  $r = @(Resolver-EntradasExternas $json $carpeta)
+  $ok = (([string]::Join('|', $r)) -eq ([string]::Join('|', @($esperado))))
+  if (-not $ok) { $script:fallos++ }
+  $color = if ($ok) { 'Green' } else { 'Red' }
+  $marca = if ($ok) { 'OK  ' } else { 'FALLA' }
+  $muestra = if ($r.Count -gt 0) { ($r -join ', ') } else { '(nada de fuera)' }
+  Write-Host ("  $marca $caso -> $muestra") -ForegroundColor $color
+  if (-not $ok) { Write-Host ("        esperaba: " + (@($esperado) -join ', ')) -ForegroundColor Red }
+}
+
+# Forma REAL del metafile de esbuild para este codebase: el entry y los imports
+# propios salen relativos a functions-radar, y los de `src/` suben con '../'.
+$metaReal = @'
+{"inputs":{
+  "src/index.ts":{"bytes":100},
+  "src/obligacion.ts":{"bytes":50},
+  "../src/utils/sigp/secopMapeo.ts":{"bytes":10},
+  "../src/utils/sigp/secopConsulta.ts":{"bytes":10},
+  "../src/types/sigp/vocabularioNeg.ts":{"bytes":10},
+  "../node_modules/firebase-functions/lib/index.js":{"bytes":10}
+}}
+'@
+ComprobarAlcance 'imports de src/ si, node_modules no' $metaReal 'functions-radar' @(
+  'src/types/sigp/vocabularioNeg.ts',
+  'src/utils/sigp/secopConsulta.ts',
+  'src/utils/sigp/secopMapeo.ts'
+)
+
+# La carpeta del codebase ya entra como ruta aparte en el diff: repetir sus
+# archivos aqui no agrega nada y ensuciaria el aviso.
+ComprobarAlcance 'solo archivos propios -> nada de fuera' '{"inputs":{"src/index.ts":{}}}' 'functions-radar' @()
+
+# Degradaciones: NUNCA deben tirar el script. Sin metafile o con basura, el
+# paso 4-bis dice "solo se mira la carpeta" en vez de reventar o mentir.
+ComprobarAlcance 'json vacio' '' 'functions-radar' @()
+ComprobarAlcance 'json corrupto' '{esto no es json' 'functions-radar' @()
+ComprobarAlcance 'json sin inputs' '{"outputs":{"lib/index.js":{}}}' 'functions-radar' @()
+
+# Separadores de Windows y rutas duplicadas: el metafile es texto de otra
+# herramienta, no se asume normalizado.
+ComprobarAlcance 'backslashes y duplicados' '{"inputs":{"..\\src\\utils\\sigp\\radarRutas.ts":{},"../src/utils/sigp/radarRutas.ts":{}}}' 'functions-radar' @('src/utils/sigp/radarRutas.ts')
+
+# El OTRO codebase (`functions/`) no tiene build ni metafile; si algun dia lo
+# tuviera, la funcion no debe estar cableada al radar.
+ComprobarAlcance 'otro codebase' '{"inputs":{"index.js":{},"../src/compartido.ts":{}}}' 'functions' @('src/compartido.ts')
 
 Write-Host ''
 if ($fallos -eq 0) {
