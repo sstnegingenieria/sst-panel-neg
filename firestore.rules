@@ -1622,6 +1622,30 @@ service cloud.firestore {
           || avalFisicoValido(request.resource.data.sst_gate);
     }
 
+    // ── Observación para el CONTRATISTA (`observacion_contratista`) ───────
+    // Lo ÚNICO de este doc pensado para salir hacia el contratista (lo copia la
+    // CF del resumen de obras, frente SIGP). La observación interna
+    // (`sst_gate.observacion`, `historial[].motivo`) NUNCA se le expone.
+    // Escriben los roles que marcan el gate y admin (admin SOLO este campo: el
+    // gate sigue siendo de solo lectura para él). Borrarla siempre es válido.
+    function notaContratistaValida() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['observacion_contratista'])
+          || !('observacion_contratista' in request.resource.data)
+          || (request.resource.data.observacion_contratista is string
+              && request.resource.data.observacion_contratista.trim().size() >= 1
+              && request.resource.data.observacion_contratista.size() <= 500);
+    }
+
+    // La nota describe UN estado del gate: si el estado cambia, debe cambiar o
+    // borrarse en la misma escritura. Un panel sin recargar no puede dejar
+    // "Faltan permisos" sobre un `al_dia` (ni "Todo en orden" sobre una novedad).
+    function notaNoSobreviveAlGate() {
+      return !('observacion_contratista' in resource.data)
+          || request.resource.data.get('sst_gate', {}).get('estado', 'pendiente')
+             == resource.data.get('sst_gate', {}).get('estado', 'pendiente')
+          || request.resource.data.diff(resource.data).affectedKeys().hasAny(['observacion_contratista']);
+    }
+
     match /verificaciones_sst/{proyectoId} {
       // 07-sep (decisión Giovanny): gestion_integral ENTRA al módulo — la
       // Caracterización asigna la habilitación de contratistas al SGI y el
@@ -1633,9 +1657,9 @@ service cloud.firestore {
         'sst', 'residente_sst', 'gestion_integral', 'admin',
         'gerencia_administrativa', 'gerencia_general'
       ];
-      // sst/residente_sst/gestion_integral marcan el gate — su ÚNICO campo
-      // de escritura (patrón hasOnly, como contratistas.estado). Nadie más
-      // escribe el gate; create/delete solo la Cloud Function.
+      // sst/residente_sst/gestion_integral marcan el gate (con su historial) y
+      // escriben la nota para el contratista (patrón hasOnly). admin escribe SOLO
+      // la nota; nadie más escribe aquí y create/delete solo la Cloud Function.
       // A4 (08-nov): los docs LEGACY `{proyectoId}` quedaron CONGELADOS por la
       // migración del 31-oct (marcador `migrada_a`) — el gate vigente vive en los
       // `{proyectoId}__{contratista_id}`, que es lo único que lee la regla de
@@ -1644,12 +1668,17 @@ service cloud.firestore {
       // (control declarado ≠ control verificado). Ahora un doc con `migrada_a`
       // niega CUALQUIER update (sst_gate / historial / fecha_actualizacion).
       allow update: if isAuthed()
-                    && rolActual() in ['sst', 'residente_sst', 'gestion_integral']
                     && !('migrada_a' in resource.data)
-                    && request.resource.data.diff(resource.data)
-                        .affectedKeys().hasOnly(['sst_gate', 'historial', 'fecha_actualizacion'])
-                    && historialSoloAgrega()
-                    && contenidoGateValido();
+                    && notaContratistaValida()
+                    && ((rolActual() in ['sst', 'residente_sst', 'gestion_integral']
+                          && request.resource.data.diff(resource.data).affectedKeys()
+                              .hasOnly(['sst_gate', 'historial', 'fecha_actualizacion', 'observacion_contratista'])
+                          && historialSoloAgrega()
+                          && contenidoGateValido()
+                          && notaNoSobreviveAlGate())
+                        || (rolActual() == 'admin'
+                          && request.resource.data.diff(resource.data).affectedKeys()
+                              .hasOnly(['observacion_contratista', 'fecha_actualizacion'])));
     }
 
     // ────────────────────────────────────────────────────────────────
