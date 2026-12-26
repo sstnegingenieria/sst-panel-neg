@@ -111,9 +111,15 @@ export default function Licitaciones() {
   //
   // La cola va en TRES grupos (`repartirRadar`, el único criterio de orden de
   // esta sección): sin fecha arriba, vigentes en el medio, VENCIDAS al final.
+  // `pista_secundaria` usa EL MISMO reparto que el radar a propósito: es la
+  // misma clase de cola —entrada sin dueño, que hay que triar— y partirla en
+  // dos criterios de orden distintos obligaría a aprender dos pantallas para
+  // el mismo trabajo. Lo que cambia es de dónde vino y cuánto hay que mirarla,
+  // y eso se dice con el texto de arriba, no con otra mecánica.
+  const esColaDeEntrada = seccion === 'radar' || seccion === 'pista_secundaria'
   const radar = useMemo(
-    () => repartirRadar(seccion === 'radar' ? filtradas : [], hoy, horasUtilesDia),
-    [filtradas, seccion, hoy, horasUtilesDia],
+    () => repartirRadar(esColaDeEntrada ? filtradas : [], hoy, horasUtilesDia),
+    [filtradas, esColaDeEntrada, hoy, horasUtilesDia],
   )
   const hayEnRadar = radar.sinFecha.length + radar.vigentes.length + radar.noAlcanza.length
     + radar.revisionGerencia.length
@@ -419,12 +425,22 @@ export default function Licitaciones() {
       )}
 
       {/* ══════════════════ RADAR ══════════════════ */}
-      {seccion === 'radar' && !cargando && (
+      {esColaDeEntrada && !cargando && (
         <div className="space-y-2">
-          <p className="text-xs text-gray-500">
-            Lo que el radar trajo y todavía no es de nadie. No compite por el cupo
-            de la semana: admitir uno es justamente lo que lo pone a competir.
-          </p>
+          {seccion === 'radar' ? (
+            <p className="text-xs text-gray-500">
+              Lo que el radar trajo y todavía no es de nadie. No compite por el cupo
+              de la semana: admitir uno es justamente lo que lo pone a competir.
+            </p>
+          ) : (
+            <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded px-2.5 py-2">
+              <strong>Menor confianza: conviene abrir el proceso antes de decidir.</strong>{' '}
+              Estos no entraron por el código principal, sino porque la entidad declaró
+              trabajo nuestro en una <strong>categoría secundaria</strong> y además el objeto
+              habla nuestro idioma. Las dos cosas a la vez, nunca una sola. En la práctica
+              suelen ser obra civil mal codificada —trabajo real de NEG—, no telecom.
+            </p>
+          )}
           {/* LA CITA DE FUENTE — obligación, no cortesía (directriz 2, que dice
               «inmediatamente»). Va en el ENCABEZADO de la sección y no por fila:
               cada fila ya muestra su procedencia, y una cita repetida 60 veces
@@ -466,17 +482,18 @@ export default function Licitaciones() {
             />
           ))}
 
-          {/* ── Lo que ya no alcanza ── */}
+          {/* ── Plazo apretado ── */}
           {radar.noAlcanza.length > 0 && (
             <section className="space-y-2 pt-4">
               <h2 className="text-sm font-semibold text-gray-500">
-                Ya no alcanza
+                Plazo apretado
                 <span className="ml-2 font-normal text-gray-400">{radar.noAlcanza.length}</span>
               </h2>
               <p className="text-xs text-gray-500">
-                Estos procesos ya no se pueden trabajar — cada fila dice por qué. Siguen a
-                la vista porque el radar los trajo y eso cuenta, pero no hay nada que hacer
-                en ellos. Descartarlos con <strong>«Cierra antes de poder armarlo»</strong>
+                El plazo no da para armar la propuesta. Cada fila dice cuántos días
+                hábiles quedan y cuántos hacen falta, para que la cuenta esté a la vista
+                y no haya que creerle al sistema. Siguen aquí porque el radar los trajo y
+                eso cuenta. Descartarlos con <strong>«Cierra antes de poder armarlo»</strong>
                 {' '}los saca de la cola dejando el motivo escrito.
               </p>
               {radar.noAlcanza.map(({ l, porque }) => (

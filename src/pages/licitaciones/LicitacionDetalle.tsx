@@ -411,11 +411,13 @@ export default function LicitacionDetalle() {
           {rojoPorModalidad && (
             <section className="bg-red-50 border border-red-200 rounded-lg p-4 space-y-3">
               <h2 className="text-sm font-semibold text-red-800">
-                Este proceso está fuera del perfil donde NEG suele ganar
+                NEG todavía no ha ganado en esta modalidad — puede ser una
+                oportunidad para estrenarse. ¿La trabajamos?
               </h2>
               <p className="text-sm text-red-900">
-                Es {MODALIDAD_LICITACION_LABEL[lic.modalidad].toLowerCase()}, y NEG
-                casi no ha ganado en esta modalidad.
+                Es {MODALIDAD_LICITACION_LABEL[lic.modalidad].toLowerCase()}. El dato
+                es ese y no se maquilla: no hay historial de adjudicaciones aquí.
+                Lo que cambia es la lectura — «sin historial» no es «no podemos».
               </p>
               {definicion && (
                 <p className="text-xs text-red-800/90">
@@ -429,18 +431,13 @@ export default function LicitacionDetalle() {
                   </p>
                   <p className="text-xs text-red-900 leading-relaxed">{limitaciones}</p>
                 </div>
-              ) : (
-                <p className="text-xs text-red-700/80">
-                  No se pudo cargar la explicación de esta marca. Sigue en rojo,
-                  pero sin el contexto que suele acompañarla.
-                </p>
-              )}
+              ) : null}
               {puedeGestionar && !lic.override_manual && (
                 <button
                   onClick={() => setModal('override')}
                   className="px-3 py-1.5 rounded border border-red-400 text-red-800 text-sm font-medium hover:bg-red-100"
                 >
-                  Trabajar de todos modos
+                  Trabajarla
                 </button>
               )}
             </section>

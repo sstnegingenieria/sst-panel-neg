@@ -175,6 +175,21 @@ export const TERMINOS_TELECOM_ALTURAS: readonly string[] = [
   // tokenizador forma el bigrama `LINEAS VIDA` y el adjetivo sobra.
   'LINEA VIDA',
   'LINEAS VIDA',
+  // SIPRA — Sistema Integral de Protección contra Rayos. Medido antes de
+  // entrar: 14 procesos en territorio sobre el piso, **ruido cero**, y la
+  // sigla aparece en la descripción en los 14. Es específica del oficio.
+  //
+  // ⚠ SU HERMANA `SPT` NO ESTÁ, Y NO ES UN OLVIDO. Tres razones medidas:
+  //  · Tiene 3 letras y `LARGO_MINIMO_PALABRA` es 4, así que el tokenizador
+  //    la descarta ANTES de armar bigramas: no puede existir como término
+  //    ni suelto ni dentro de `SISTEMA SPT`. Es el mismo muro de `LUZ`.
+  //  · Al caerse, la adyacencia se RECOMPONE: «SISTEMAS SPT Y SIPRA» produce
+  //    el bigrama `SISTEMAS SIPRA`, que el texto nunca dijo.
+  //  · Y además choca: `SPT` es también el ensayo geotécnico Standard
+  //    Penetration Test de los estudios de suelos.
+  // No hace falta: todo proceso con `SPT` que no persistía traía `SIPRA` en
+  // la misma frase. Ver `docs/medicion-sipra-spt.md`.
+  'SIPRA',
 ]
 
 /**

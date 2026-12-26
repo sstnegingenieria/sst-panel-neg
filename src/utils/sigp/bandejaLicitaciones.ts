@@ -25,15 +25,31 @@ import { ETIQUETA_FUERA_DE_ZONA, esZonaPrincipal } from './semaforo'
 export type LicitacionConId = Licitacion & { id: string }
 
 export type SeccionBandeja =
-  | 'radar' | 'activas' | 'registro_anterior' | 'descartadas' | 'cerradas'
+  | 'radar' | 'pista_secundaria' | 'activas' | 'registro_anterior'
+  | 'descartadas' | 'cerradas'
 
 /** El radar va PRIMERO: es la cola de entrada, lo que todavia no es de nadie. */
 export const SECCIONES_BANDEJA: SeccionBandeja[] = [
-  'radar', 'activas', 'registro_anterior', 'descartadas', 'cerradas',
+  'radar', 'pista_secundaria', 'activas', 'registro_anterior',
+  'descartadas', 'cerradas',
 ]
 
+/**
+ * ── POR QUÉ `pista_secundaria` NO SE LLAMA «TELECOM» ────────────────────────
+ *
+ * El cajón nació para rescatar telecom: procesos cuyo código principal no es
+ * de NEG pero que declaran trabajo nuestro en una categoría secundaria Y cuyo
+ * objeto habla el idioma del oficio. La primera semana en producción dijo
+ * otra cosa. De los seis primeros documentos —interventorías, reparaciones
+ * locativas, ferretería, una ruta sanitaria— NINGUNO era telecom: son obra
+ * civil mal codificada, que es trabajo real de NEG.
+ *
+ * Llamarlo «telecom» le mentiría a quien lo abre. Se llama por lo que es —de
+ * dónde vino la pista— y por lo que pide: que alguien lo mire.
+ */
 export const SECCION_LABEL: Record<SeccionBandeja, string> = {
   radar: 'Radar',
+  pista_secundaria: 'Detectado por pista secundaria — revisar',
   activas: 'Activas',
   registro_anterior: 'Del registro anterior',
   descartadas: 'Descartadas',
@@ -72,7 +88,13 @@ export function seccionDe(
 ): SeccionBandeja {
   if (l.estado === 'descartada') return 'descartadas'
   if (esLicitacionTerminal(l.estado)) return 'cerradas'
-  if (l.estado === 'detectada' && esDelRadar(l)) return 'radar'
+  if (l.estado === 'detectada' && esDelRadar(l)) {
+    // El cajón de MENOR confianza va aparte, no mezclado con el Radar: entró
+    // por una pista secundaria más el texto, nunca por el código principal.
+    // Hasta hoy solo lo distinguía un chip ámbar dentro de la misma lista, y
+    // un chip no separa una cola de trabajo.
+    return l.radar?.senal === 'codigo_en_secundarios' ? 'pista_secundaria' : 'radar'
+  }
   if (l.migrado === true) return 'registro_anterior'
   return 'activas'
 }
@@ -1012,7 +1034,8 @@ export function coincideBusqueda(l: LicitacionConId, q: string): boolean {
 /** Conteo por sección, para los pills con contador. */
 export function contarSecciones(ls: LicitacionConId[]): Record<SeccionBandeja, number> {
   const out: Record<SeccionBandeja, number> = {
-    radar: 0, activas: 0, registro_anterior: 0, descartadas: 0, cerradas: 0,
+    radar: 0, pista_secundaria: 0, activas: 0, registro_anterior: 0,
+    descartadas: 0, cerradas: 0,
   }
   for (const l of ls) out[seccionDe(l)]++
   return out

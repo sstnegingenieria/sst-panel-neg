@@ -409,7 +409,8 @@ aborta. Si uno aborta:
   día ya lo usó. Lo que sigue pendiente de ver es la primera corrida con la
   modalidad nueva de `#278`, después del paso 1.
 - **Los números de este guion se midieron el 14-nov.** Entre esa medición y la
-  sentada pueden haber corrido una o dos ingestas más (06:30 y 14:00, L–V), así
+  sentada pueden haber corrido una o dos ingestas más (06:30 y 14:00; L–V hasta
+  el 26-dic-2026, diarias desde entonces), así
   que las cuentas pueden no coincidir exactamente. La autoridad es el
   **dry-run**, no este documento: si el plan no se parece a lo que está escrito
   acá, el plan tiene razón, y conviene avisar antes de aplicar.

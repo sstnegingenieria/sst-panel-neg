@@ -29,7 +29,7 @@ export default function ModalOverride({ abierto, lic, limitaciones, onCerrar, on
   return (
     <Modal
       isOpen={abierto}
-      title="Trabajar de todos modos"
+      title="Trabajarla"
       onClose={onCerrar}
       size="lg"
       actions={[

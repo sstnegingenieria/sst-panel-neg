@@ -510,15 +510,28 @@ async function corridaDelRadar(): Promise<void> {
   logger.info('radar: ' + resumenLegible(registro))
 }
 
-/** 06:30 L–V (Bogotá) — la corrida de la mañana. */
+/**
+ * 06:30 TODOS LOS DÍAS (Bogotá) — la corrida de la mañana.
+ *
+ * Pasó de `1-5` a diario el 26-dic-2026. El motivo es concreto: con la
+ * ingesta solo de lunes a viernes, lo publicado un viernes por la noche o en
+ * fin de semana llegaba el lunes, y para un proceso de mínima cuantía dos o
+ * tres días de ventana perdidos son la diferencia entre trabajarlo y verlo
+ * cerrado. La ventana es incremental con solape y la escritura es
+ * idempotente, así que una corrida más no duplica nada: solo acorta la espera.
+ *
+ * El aviso de cierre (`avisarCierreLicitaciones`) SIGUE en `1-5` a propósito:
+ * avisar en domingo no adelanta ningún trabajo, y sus umbrales se cuentan en
+ * días HÁBILES.
+ */
 export const ingerirRadarSecopManana = onSchedule(
-  { ...OPCIONES_CORRIDA, schedule: '30 6 * * 1-5' },
+  { ...OPCIONES_CORRIDA, schedule: '30 6 * * *' },
   corridaDelRadar,
 )
 
-/** 14:00 L–V (Bogotá) — la segunda pasada del día, por la ventana de cierre. */
+/** 14:00 TODOS LOS DÍAS (Bogotá) — la segunda pasada, por la ventana de cierre. */
 export const ingerirRadarSecopTarde = onSchedule(
-  { ...OPCIONES_CORRIDA, schedule: '0 14 * * 1-5' },
+  { ...OPCIONES_CORRIDA, schedule: '0 14 * * *' },
   corridaDelRadar,
 )
 

@@ -179,9 +179,33 @@ export const UMBRAL_T1 = 1
  * T0 avisa a los tres, igual que T1: si el plazo se cerró sin que nadie
  * moviera el proceso, eso lo tiene que ver quien escala.
  */
+/**
+ * ── `operacion_comercial` ENTRA EN LOS TRES NIVELES (26-dic-2026) ───────────
+ *
+ * Hasta hoy el aviso de cierre solo le llegaba a la gerencia, que es quien
+ * supervisa. Pero quien tiene que MOVERSE antes del plazo es el frente
+ * comercial, y no veía nada: la campana se habilita con esta misma lista
+ * (`ROLES_DESTINATARIOS` sale de aquí), así que sin estar en ella no había
+ * avisos que leer. La gerencia conserva su vista íntegra; esto suma, no quita.
+ *
+ * ENTRA EN T3 Y T1, NO EN T0, y la distinción es deliberada. T3 y T1 son
+ * avisos ACCIONABLES —«quedan 3 días hábiles», «es el último día»—: sirven
+ * para que alguien se mueva, y quien se mueve es el comercial. T0 es otra
+ * cosa: dice «cerró sin movimiento», y eso es un REPROCHE, no una alerta.
+ * Un reproche va a quien supervisa, no a quien es supervisado; mandárselo al
+ * propio frente comercial convierte una herramienta de trabajo en una boleta.
+ * La guarda que lo prohíbe estaba escrita en los tests desde antes y se
+ * respeta: `plan.roles` de T0 sigue sin `operacion_comercial`.
+ *
+ * ⚠ LÍMITE CONOCIDO, Y NO ES MENOR: el aviso le llega por TODOS los procesos
+ * vigilados, no solo por los suyos. Hoy no se puede acotar porque una
+ * licitación NO TIENE CAMPO DE ASIGNACIÓN —no existe `asignado_a`—, así que
+ * «sus procesos» no es expresable todavía. Cuando la asignación exista, este
+ * es el primer sitio que hay que acotar.
+ */
 export const ROLES_POR_NIVEL: Record<NivelAviso, Rol[]> = {
-  T3: ['gerencia_general', 'admin'],
-  T1: ['gerencia_general', 'admin', 'gerencia_administrativa'],
+  T3: ['gerencia_general', 'admin', 'operacion_comercial'],
+  T1: ['gerencia_general', 'admin', 'gerencia_administrativa', 'operacion_comercial'],
   T0: ['gerencia_general', 'admin', 'gerencia_administrativa'],
 }
 

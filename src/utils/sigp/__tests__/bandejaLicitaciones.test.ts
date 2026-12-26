@@ -83,6 +83,25 @@ describe('seccionDe', () => {
     expect(seccionDe({ estado: 'detectada', radar: null })).toBe('activas')
   })
 
+  it('lo detectado por pista secundaria va a SU cajon, no al Radar', () => {
+    // El cajon de menor confianza se separa por SEÑAL, no por estado: hasta
+    // hoy solo lo distinguia un chip ambar dentro de la misma lista.
+    const pista = {
+      estado: 'detectada' as const,
+      radar: {
+        senal: 'codigo_en_secundarios' as const, terminos: ['adecuacion'],
+        vocabulario_version: 'v1.0', corrida: 'c1', fase: null,
+        fases_previas: [], portafolio: null, origen_fecha: 'publicacion' as const,
+      },
+    }
+    expect(seccionDe(pista)).toBe('pista_secundaria')
+    expect(SECCIONES_BANDEJA).toContain('pista_secundaria')
+    expect(SECCION_LABEL.pista_secundaria).toBe('Detectado por pista secundaria — revisar')
+    // Y NO dice «telecom»: la primera semana en produccion fue obra civil mal
+    // codificada, no telecom. La etiqueta no puede mentirle a quien la abre.
+    expect(SECCION_LABEL.pista_secundaria.toLowerCase()).not.toContain('telecom')
+  })
+
   it('un HISTÓRICO sin el campo `radar` NO se va al radar (llega undefined)', () => {
     // Los ~350 del registro de Karen se escribieron antes de que el campo
     // existiera. Con `!== null` en `esDelRadar` darían true y aterrizarían en
@@ -326,7 +345,7 @@ describe('coincideBusqueda / contarSecciones', () => {
     expect(coincideBusqueda(lic(), '   ')).toBe(true)
   })
 
-  it('los conteos cubren las CINCO secciones', () => {
+  it('los conteos cubren las SEIS secciones', () => {
     const c = contarSecciones([
       lic({ estado: 'en_evaluacion' }),
       lic({
@@ -337,9 +356,15 @@ describe('coincideBusqueda / contarSecciones', () => {
       lic({ estado: 'descartada', motivo_descarte: 'SORTEO', activa: false }),
       lic({ estado: 'perdida', activa: false }),
       lic({ estado: 'adjudicada', activa: false }),
+      // Entró por pista secundaria: cuenta en SU cajón, no en el Radar.
+      lic({
+        estado: 'detectada',
+        radar: { senal: 'codigo_en_secundarios', terminos: ['adecuacion'], vocabulario_version: 'v1.0', corrida: 'c1', fase: null, fases_previas: [], portafolio: null, origen_fecha: 'publicacion' },
+      }),
     ])
     expect(c).toEqual({
-      radar: 1, activas: 1, registro_anterior: 1, descartadas: 1, cerradas: 2,
+      radar: 1, pista_secundaria: 1, activas: 1, registro_anterior: 1,
+      descartadas: 1, cerradas: 2,
     })
   })
 })
