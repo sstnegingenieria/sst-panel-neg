@@ -1453,6 +1453,8 @@ export interface LicitacionDetectada {
    * primero.
    */
   estado_fuente: EstadoFuenteSecop | null
+  /** Fase de la fila leída; refrescable (ver `faseSecop.ts`). */
+  fase_actual: string | null
 }
 
 /** Metadatos del acto de ingesta — para el reporte y el triage, no para el doc. */
@@ -1724,6 +1726,7 @@ export function mapearProceso(
     manifestaciones: null,
     ofertas_recibidas: numeroSecop(f, CAMPO_SECOP.ofertas_recibidas),
     estado_fuente: estadoFuenteDe(textoONull(f, CAMPO_SECOP.estado_fuente)),
+    fase_actual: fase,
     migrado: false,
     capacidad_manual: null,
     activa: true,

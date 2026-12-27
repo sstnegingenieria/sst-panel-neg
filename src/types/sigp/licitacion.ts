@@ -524,6 +524,12 @@ export interface Licitacion {
    * NO ES `estado`. `estado` es la decisión de NEG y nadie la sobrescribe.
    */
   estado_fuente?: EstadoFuenteSecop | null
+  /**
+   * La fase de SECOP en la última lectura. Se refresca, a diferencia de
+   * `radar.fase`, que es la del nacimiento. Ausente en lo que el radar no ha
+   * vuelto a leer.
+   */
+  fase_actual?: string | null
   url_proceso: string
   entidad: EntidadLicitacion
   objeto: string
@@ -595,6 +601,13 @@ export interface Licitacion {
    * Inmutable: un histórico no se convierte en numerado ni al revés.
    */
   migrado: boolean
+
+  /**
+   * Registro de prueba hecho durante la construcción. No sale en la bandeja ni
+   * cuenta en ninguna medida. Se marca con un acto de datos, nunca desde la
+   * pantalla. Ausente = no es de prueba.
+   */
+  de_prueba?: boolean
 
   /**
    * Decisión MANUAL sobre la capacidad semanal (1.4). `null` = la licitación

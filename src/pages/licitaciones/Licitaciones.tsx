@@ -21,7 +21,7 @@ import {
   useLicitaciones, useConfigLicitaciones, useRadarNacieronVencidas,
 } from '../../hooks/sigp/useLicitaciones'
 import {
-  gestionaLicitacionesUI, asignaLicitacionUI, esAsignableALicitacion,
+  gestionaLicitacionesUI, asignaLicitacionUI, esAsignableALicitacion, veVencidosUI,
 } from '../../types/sigp/permisos'
 import { listarAsignables } from '../../utils/sigp/tareas'
 import type { PersonaAsignable } from '../../utils/sigp/tareas'
@@ -32,6 +32,7 @@ import {
   ORIGEN_FECHA_LABEL,
   lexicoParticipo, patchAvanzarLicitacion, patchDescartarLicitacion,
   patchCronogramaManual, tieneAsignacionFormal, patchAsignarResponsable,
+  patchRegistrarManifestacion,
 } from '../../types/sigp/licitacion'
 import { probabilidadSorteo } from '../../utils/sigp/semaforo'
 import type { MotivoDescarte, ProcedenciaRadar } from '../../types/sigp/licitacion'
@@ -40,7 +41,7 @@ import ModalAdmitir from '../../components/sigp/licitaciones/ModalAdmitir'
 import type { FechasFormulario } from '../../components/sigp/licitaciones/ModalAdmitir'
 import {
   SECCIONES_BANDEJA, SECCION_LABEL, SEMAFORO_CHIP,
-  seccionDe, ordenarPorCierre, repartirRadar, capacidadSemanal,
+  seccionDe, ordenarPorCierre, repartirRadar,
   avisoAlFilo, huboFaseManifestacion, avisoDeCobertura,
   clasificarManifestacion, TEXTO_MANIFESTACION,
   CITA_FUENTE_RADAR,
@@ -50,10 +51,14 @@ import {
   coincideAsignacion, FILTRO_ASIGNACION_INICIAL,
   FILTROS_ASIGNACION, FILTRO_ASIGNACION_LABEL,
   repartirPorPrioridad, esPrioritarioPara, TEXTO_ASIGNACION,
+  repartirVencidas, pideVerificarManifestacion, enRevisionDeGerencia, cierreIsoDe,
+  sinOfertasAun,
+  fechaEnPalabras, TEXTO_ALCANZABLE,
 } from '../../utils/sigp/bandejaLicitaciones'
 import type {
-  LicitacionConId, SeccionBandeja, NoAlcanza, FiltroAsignacion,
+  LicitacionConId, SeccionBandeja, NoAlcanza, FiltroAsignacion, FilaVencida,
 } from '../../utils/sigp/bandejaLicitaciones'
+import { esFaseDeObservaciones, pideVerificarSiContinua } from '../../utils/sigp/faseSecop'
 import { evaluarVentana, isoLocal, frasesSorteo } from '../../utils/sigp/ventanaLicitacion'
 import { fmtMoney } from '../../utils/sigp/formato'
 
@@ -70,20 +75,24 @@ export default function Licitaciones() {
   const { user } = useAuth()
   const puedeGestionar = gestionaLicitacionesUI(user?.rol)
 
+  const veVencidos = veVencidosUI(user?.rol)
+
   const [searchParams, setSearchParams] = useSearchParams()
-  const [seccion, setSeccion] = useState<SeccionBandeja>(() => {
-    const s = searchParams.get('seccion')
-    return SECCIONES_BANDEJA.includes(s as SeccionBandeja) ? (s as SeccionBandeja) : 'activas'
+  // `null` = nadie eligió todavía: se decide cuando cargan los datos.
+  const [seccionElegida, setSeccion] = useState<SeccionBandeja | null>(() => {
+    const s = searchParams.get('seccion') as SeccionBandeja | null
+    if (s === 'vencidas') return s
+    return s !== null && SECCIONES_BANDEJA.includes(s) ? s : null
   })
   const cambiarSeccion = (s: SeccionBandeja) => {
     setSeccion(s)
     const next = new URLSearchParams()
-    if (s !== 'activas') next.set('seccion', s)
+    next.set('seccion', s)
     setSearchParams(next, { replace: true })
   }
 
-  const { licitaciones, cargando, error, recargar } = useLicitaciones(true)
-  const { capacidad, horasUtilesDia } = useConfigLicitaciones(true)
+  const { licitaciones, cargando, cargada, error, recargar } = useLicitaciones(true)
+  const { capacidad, horasUtilesDia, fechaEntrega } = useConfigLicitaciones(true)
   const nacieronVencidas = useRadarNacieronVencidas(true)
 
   const [busqueda, setBusqueda] = useState('')
@@ -103,14 +112,32 @@ export default function Licitaciones() {
   // Se calcula sobre TODAS las licitaciones, no sobre las filtradas: lo que la
   // cola alcanza a ver no cambia porque alguien escriba en el buscador.
   const cobertura = useMemo(() => avisoDeCobertura(licitaciones, hoy), [licitaciones, hoy])
-  const conteos = useMemo(() => contarSecciones(licitaciones), [licitaciones])
+  const conteos = useMemo(() => contarSecciones(licitaciones, hoy), [licitaciones, hoy])
+
+  // Con Activas vacía se abre en Radar, que es donde está el trabajo. Se decide
+  // UNA vez: admitir el primero no debe cambiar la pantalla bajo los pies.
+  useEffect(() => {
+    if (cargada && seccionElegida === null) {
+      setSeccion(conteos.activas === 0 ? 'radar' : 'activas')
+    }
+  }, [cargada, seccionElegida, conteos.activas])
+  // Quien no puede ver «Se vencieron» y llega por el enlace cae en el Radar.
+  const seccion: SeccionBandeja = seccionElegida === 'vencidas' && !veVencidos
+    ? 'radar' : seccionElegida ?? 'activas'
+
+  const vencidas = useMemo(
+    () => repartirVencidas(
+      licitaciones.filter(l => coincideBusqueda(l, busqueda)), hoy, fechaEntrega),
+    [licitaciones, busqueda, hoy, fechaEntrega],
+  )
+  const [verAnteriores, setVerAnteriores] = useState(false)
 
   const filtradas = useMemo(
     () => licitaciones.filter(l =>
-      seccionDe(l) === seccion
+      seccionDe(l, hoy) === seccion
       && coincideBusqueda(l, busqueda)
       && coincideAsignacion(l, filtroAsignacion, user?.uid)),
-    [licitaciones, seccion, busqueda, filtroAsignacion, user?.uid],
+    [licitaciones, seccion, busqueda, filtroAsignacion, user?.uid, hoy],
   )
 
   const reparto = useMemo(
@@ -141,16 +168,11 @@ export default function Licitaciones() {
     [filtradas, esColaDeEntrada, hoy, horasUtilesDia],
   )
   const hayEnRadar = radar.sinFecha.length + radar.vigentes.length + radar.noAlcanza.length
-    + radar.revisionGerencia.length
   // La sección de «llegaron tarde» también se muestra sin documentos en la
   // cola, cuando la última corrida dejó de crear alguno: la cifra de los que
   // llegan tarde no puede desaparecer porque ya no se creen.
   const vencidasCorrida = nacieronVencidas && nacieronVencidas.procesos > 0
     ? nacieronVencidas : null
-  // La medición de capacidad se cuenta sobre TODA la colección, no sobre la
-  // cola: una que se venció esperando y después se descartó sigue contando.
-  const perdidas = useMemo(() => capacidadSemanal(licitaciones, hoy), [licitaciones, hoy])
-
   const cerradas = useMemo(
     () => (seccion === 'cerradas' ? [...filtradas].sort(ordenarPorCierre) : []),
     [filtradas, seccion],
@@ -322,6 +344,39 @@ export default function Licitaciones() {
     }
   }
 
+  // La fecha de manifestación se escribe desde la misma fila. Si ya pasó, el
+  // proceso sale del Radar: por eso se confirma antes, que un año mal tecleado
+  // lo escondería.
+  const registrarManifestacion = async (l: LicitacionConId, iso: string) => {
+    if (!user?.uid) return
+    const cierre = cierreIsoDe(l)
+    // Con fecha provisional la manifestación puede quedar después de ella.
+    if (cierre !== null && iso > cierre && sinOfertasAun(l, hoy) === null) {
+      toast('La manifestación no puede ser posterior al cierre', 'error')
+      return
+    }
+    if (iso < hoy && !window.confirm(
+      'Esa fecha ya pasó: el proceso saldrá del Radar. ¿Guardar?')) return
+    const limite = Timestamp.fromDate(new Date(`${iso}T12:00:00`))
+    await persistirTriage(
+      l,
+      patchRegistrarManifestacion(l, { uid: user.uid }, Timestamp.now(), limite),
+      `${l.numero_proceso} · fecha de manifestación registrada`,
+    )
+  }
+
+  const filaVencida = (v: FilaVencida) => (
+    <div key={v.l.id}>
+      <p className="text-[11px] text-gray-500 mb-0.5">
+        {v.por === 'cierre' ? 'Cerró' : 'La manifestación venció'} el {fechaEnPalabras(v.fecha)}
+        {enRevisionDeGerencia(v.l, hoy) ? ` · ${TEXTO_MANIFESTACION.seccion_revision}` : ''}
+      </p>
+      <Fila l={v.l} hoy={hoy} horasUtilesDia={horasUtilesDia}
+        puedeGestionar={puedeGestionar} uidQueMira={user?.uid} atenuada />
+    </div>
+  )
+  const totalVencidas = vencidas.llegaron.length + vencidas.esperando.length
+
   const descartar = async (motivo: MotivoDescarte, nota: string) => {
     const l = descartando
     if (!l || !user?.uid) return
@@ -383,11 +438,11 @@ export default function Licitaciones() {
           Alcance OPERATIVO, no frontera de confidencialidad: los cinco roles
           del módulo siguen pudiendo LEER todo (`coincideAsignacion` lo
           explica). Sirve para trabajar sobre lo propio, no para ocultar. */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={seccion === 'vencidas' ? 'hidden' : 'flex flex-wrap items-center gap-2'}>
         <span className="text-sm text-gray-600">Asignación:</span>
         {FILTROS_ASIGNACION.map(f => {
           const n = licitaciones.filter(
-            l => seccionDe(l) === seccion && coincideAsignacion(l, f, user?.uid),
+            l => seccionDe(l, hoy) === seccion && coincideAsignacion(l, f, user?.uid),
           ).length
           return (
             <button
@@ -411,10 +466,10 @@ export default function Licitaciones() {
       {error && (
         <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{error}</div>
       )}
-      {cargando && <p className="text-sm text-gray-500">Cargando…</p>}
+      {(cargando || !cargada) && <p className="text-sm text-gray-500">Cargando…</p>}
 
       {/* ══════════════════ ACTIVAS ══════════════════ */}
-      {seccion === 'activas' && !cargando && (
+      {seccion === 'activas' && seccionElegida !== null && !cargando && (
         <div className="space-y-6">
           <section className="space-y-2">
             <div className="flex items-baseline justify-between">
@@ -504,7 +559,7 @@ export default function Licitaciones() {
               }`}
             >Todos</button>
             {MOTIVOS_DESCARTE.map(m => {
-              const n = licitaciones.filter(l => seccionDe(l) === 'descartadas' && l.motivo_descarte === m).length
+              const n = licitaciones.filter(l => seccionDe(l, hoy) === 'descartadas' && l.motivo_descarte === m).length
               if (n === 0) return null
               return (
                 <button
@@ -559,7 +614,17 @@ export default function Licitaciones() {
             </p>
           )}
 
-          {hayEnRadar === 0 && <Vacio texto="El radar no ha traído procesos sin revisar." />}
+          {veVencidos && (
+            <p className="text-xs">
+              <button onClick={() => cambiarSeccion('vencidas')}
+                className="text-brand-700 font-medium hover:underline">
+                Se vencieron: {totalVencidas} desde la entrega
+                {' '}· {vencidas.anteriores.length} anteriores →
+              </button>
+            </p>
+          )}
+
+          {hayEnRadar === 0 && <Vacio texto="No hay procesos vigentes sin revisar." />}
 
           {[...radar.sinFecha, ...radar.vigentes].map(l => (
             <Fila
@@ -567,6 +632,7 @@ export default function Licitaciones() {
               puedeGestionar={puedeGestionar} uidQueMira={user?.uid} enRadar
               onAdmitir={puedeGestionar ? () => setAdmitiendo(l) : undefined}
               onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
+              onManifestacion={puedeGestionar ? iso => registrarManifestacion(l, iso) : undefined}
               ocupado={guardando}
             />
           ))}
@@ -579,17 +645,17 @@ export default function Licitaciones() {
                 <span className="ml-2 font-normal text-gray-400">{radar.noAlcanza.length}</span>
               </h2>
               <p className="text-xs text-gray-500">
-                El plazo no da para armar la propuesta. Cada fila dice cuántos días
-                hábiles quedan y cuántos hacen falta, para que la cuenta esté a la vista
-                y no haya que creerle al sistema. Siguen aquí porque el radar los trajo y
-                eso cuenta. Descartarlos con <strong>«Cierra antes de poder armarlo»</strong>
-                {' '}los saca de la cola dejando el motivo escrito.
+                Todavía no han cerrado, pero el plazo no alcanza para armar la propuesta.
+                Cada fila dice cuántos días hábiles quedan y cuántos hacen falta. Salen
+                del Radar solos el día después del cierre; si ya se sabe que no van,
+                se descartan con <strong>«Cierra antes de poder armarlo»</strong>.
               </p>
               {radar.noAlcanza.map(({ l, porque }) => (
                 <Fila
                   key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia}
                   puedeGestionar={puedeGestionar} uidQueMira={user?.uid} enRadar atenuada noAlcanza={porque}
                   onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
+                  onManifestacion={puedeGestionar ? iso => registrarManifestacion(l, iso) : undefined}
                   ocupado={guardando}
                 />
               ))}
@@ -625,49 +691,46 @@ export default function Licitaciones() {
             </section>
           )}
 
-          {/* ── v1.2 · Revisión de gerencia ──
-              La única sección de este bloque que señala una omisión nuestra, y
-              por eso es la única donde el texto se cuidó frase por frase: habla
-              del PROCESO («venció sin registro»), no de quién lo tenía. */}
-          {radar.revisionGerencia.length > 0 && (
-            <section className="space-y-2 pt-4">
-              <h2 className="text-sm font-semibold text-gray-500">
-                {TEXTO_MANIFESTACION.seccion_revision}
-                <span className="ml-2 font-normal text-gray-400">
-                  {radar.revisionGerencia.length}
-                </span>
-              </h2>
-              <p className="text-xs text-gray-500">
-                {TEXTO_MANIFESTACION.subtitulo_revision}{' '}
-                Cada fila se abre para dejar la justificación; marcarla revisada
-                es un acto aparte, de gerencia.
-              </p>
-              {radar.revisionGerencia.map(l => (
-                <Fila
-                  key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia}
-                  puedeGestionar={puedeGestionar} uidQueMira={user?.uid} enRadar atenuada
-                  onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
-                  ocupado={guardando}
-                />
-              ))}
-            </section>
-          )}
+        </div>
+      )}
 
-          {/* ── La medición de capacidad ── */}
-          <p className="text-xs text-gray-500 pt-3 border-t border-gray-200">
-            {/* Se DERIVA de `creado_en` y la fecha de cierre, no de un contador: se
-                puede mirar hacia atrás y no hay nada que acordarse de incrementar. */}
-            En los últimos {perdidas.dias} días se vencieron{' '}
-            <strong>{perdidas.vencidas_esperando}</strong> esperando en la cola.
-            {perdidas.nacieron_vencidas > 0 && (
-              <>
-                {' '}Otros <strong>{perdidas.nacieron_vencidas}</strong> ya venían cerrados
-                cuando el radar los encontró — ese no es tiempo que hayas perdido tú.
-              </>
-            )}
-            {perdidas.vencidas_esperando === 0 && perdidas.nacieron_vencidas === 0
-              && ' Nada se perdió por falta de tiempo.'}
+      {/* ══════════════════ SE VENCIERON ══════════════════
+          Solo gerencia. No es una pestaña: es la cuenta de lo que se dejó
+          pasar, separando lo que el radar trajo tarde de lo que esperó en la
+          cola. Cuenta desde la entrega; lo anterior se abre aparte. */}
+      {seccion === 'vencidas' && !cargando && cargada && (
+        <div className="space-y-4">
+          <p className="text-xs">
+            <button onClick={() => cambiarSeccion('radar')}
+              className="text-brand-700 font-medium hover:underline">← Volver al Radar</button>
           </p>
+          <p className="text-sm text-gray-700">
+            <strong>{totalVencidas}</strong> desde el {fechaEnPalabras(fechaEntrega)}.
+            {' '}Lo vencido antes no se cuenta aquí: está abajo, para consulta.
+          </p>
+
+          {([
+            [TEXTO_ALCANZABLE.esperando, TEXTO_ALCANZABLE.esperando_detalle, vencidas.esperando],
+            [TEXTO_ALCANZABLE.llegaron, TEXTO_ALCANZABLE.llegaron_detalle, vencidas.llegaron],
+          ] as const).map(([titulo, detalle, filas]) => (
+            <section key={titulo} className="space-y-2">
+              <h2 className="text-sm font-semibold text-gray-700">
+                {titulo}
+                <span className="ml-2 font-normal text-gray-400">{filas.length}</span>
+              </h2>
+              <p className="text-xs text-gray-500">{detalle}</p>
+              {filas.map(filaVencida)}
+            </section>
+          ))}
+
+          <section className="space-y-2 pt-3 border-t border-gray-200">
+            <button onClick={() => setVerAnteriores(v => !v)}
+              className="text-sm font-semibold text-gray-500 hover:text-gray-800">
+              {verAnteriores ? '▾' : '▸'} {TEXTO_ALCANZABLE.anteriores}
+              <span className="ml-2 font-normal text-gray-400">{vencidas.anteriores.length}</span>
+            </button>
+            {verAnteriores && vencidas.anteriores.map(filaVencida)}
+          </section>
         </div>
       )}
 
@@ -734,7 +797,8 @@ export default function Licitaciones() {
                 { value: '', label: 'Elegir…' },
                 ...reparto.dentro.map(l => ({
                   value: l.id,
-                  label: `${l.numero_proceso} — cierra ${fFecha(l.cronograma.cierre)}`,
+                  label: `${l.numero_proceso} — ${sinOfertasAun(l, hoy) !== null
+                    ? TEXTO_ALCANZABLE.cierre_provisional.toLowerCase() : 'cierra'} ${fFecha(l.cronograma.cierre)}`,
                 })),
               ]}
             />
@@ -847,6 +911,8 @@ interface FilaProps {
   /** Ya no alcanza, y por qué. Se dice en la fila, no solo en el encabezado. */
   noAlcanza?: NoAlcanza
   onSubir?: () => void
+  /** Escribir la fecha de manifestación sin salir de la fila. */
+  onManifestacion?: (iso: string) => void
   onLiberar?: () => void
   onAdmitir?: () => void
   onDescartar?: () => void
@@ -856,8 +922,14 @@ interface FilaProps {
 
 function Fila({
   l, hoy, horasUtilesDia, enCapacidad, atenuada, enRadar, noAlcanza, uidQueMira,
-  onSubir, onLiberar, onAdmitir, onDescartar, ocupado,
+  onSubir, onLiberar, onAdmitir, onDescartar, onManifestacion, ocupado,
 }: FilaProps) {
+  const [fechaManif, setFechaManif] = useState('')
+  const sinOfertas = sinOfertasAun(l, hoy)
+  // En pliego confirmado la manifestación todavía no abre: no hay qué verificar.
+  const verificarManif = enRadar === true && pideVerificarManifestacion(l)
+    && !esFaseDeObservaciones(l.fase_actual)
+  const sinCierre = enRadar === true && cierreIsoDe(l) === null
   const esMiPrioridad = esPrioritarioPara(l, uidQueMira)
   const ventana = evaluarVentana(isoDe(l.cronograma.cierre), l.modalidad, hoy, horasUtilesDia)
   // Informar, no decidir: la fila se queda donde está y dice en qué se mete
@@ -867,7 +939,7 @@ function Fila({
   // cola de gerencia el encabezado de la sección ya lo dice, y repetir ahí
   // «falta la fecha» convertiría en reclamo lo que no lo es: en el primero
   // nadie pudo registrarla, y en el segundo el dato ya no sirve de nada.
-  const faltaManifestacion = !noAlcanza
+  const faltaManifestacion = !noAlcanza && !verificarManif
     && clasificarManifestacion(l, hoy) === 'sin_confirmar'
   const fuente = lecturaDeLaFuente(l)
   const haySorteo = l.cronograma.sorteo !== null
@@ -1024,10 +1096,28 @@ function Fila({
           >
             {noAlcanza.frase}
           </span>
+        ) : sinCierre ? (
+          <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">
+            {TEXTO_ALCANZABLE.sin_fecha}
+          </span>
+        ) : sinOfertas ? (
+          <>
+            <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-700 border border-gray-300 font-medium">
+              {TEXTO_ALCANZABLE[sinOfertas]}
+            </span>
+            <span className="text-gray-500">
+              {TEXTO_ALCANZABLE.cierre_provisional} {fFecha(l.cronograma.cierre)}
+            </span>
+            {pideVerificarSiContinua(cierreIsoDe(l), hoy) && (
+              <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">
+                {TEXTO_ALCANZABLE.verificar_continua}
+              </span>
+            )}
+          </>
         ) : (
           <span className="text-gray-500">Cierra {fFecha(l.cronograma.cierre)}</span>
         )}
-        {enCapacidad && (
+        {enCapacidad && !sinOfertas && (
           <span className={`px-2 py-0.5 rounded font-medium ${
             ventana.insuficiente ? 'bg-red-100 text-red-700' : 'bg-gray-100 text-gray-600'
           }`}>
@@ -1051,6 +1141,35 @@ function Fila({
           </span>
         )}
       </div>
+
+      {verificarManif && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]
+                        bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5">
+          <span className="font-medium text-amber-900">
+            {TEXTO_ALCANZABLE.verificar_manifestacion}
+          </span>
+          {l.url_proceso && (
+            <a href={l.url_proceso} target="_blank" rel="noreferrer"
+              className="text-brand-700 hover:underline">Abrir en SECOP</a>
+          )}
+          {onManifestacion && (
+            <span className="ml-auto flex items-center gap-1.5">
+              <label className="text-amber-900">
+                Fecha límite
+                <input type="date" value={fechaManif}
+                  onChange={e => setFechaManif(e.target.value)}
+                  className="ml-1 border border-amber-300 rounded px-1.5 py-0.5 bg-white" />
+              </label>
+              <button disabled={ocupado || fechaManif === ''}
+                onClick={() => onManifestacion(fechaManif)}
+                className="px-2 py-0.5 rounded bg-brand-600 hover:bg-brand-700 text-white
+                           font-medium disabled:opacity-50">
+                Guardar
+              </button>
+            </span>
+          )}
+        </div>
+      )}
     </div>
   )
 }

@@ -1117,3 +1117,40 @@ describe('cuarta exclusión (11, 7-dic-2026) — los que nacen vencidos', () => 
     expect(estado.ultima_corrida!.nacieron_vencidas!.procesos).toBe(1)
   })
 })
+
+describe('dos fases del mismo proceso en la misma corrida', () => {
+  const reg = (doc_id: string, publicacion: string | null, fase: string, cierre: string) => ({
+    doc: {
+      cronograma: { publicacion, cierre },
+      radar: { fase, fases_previas: [], portafolio: 'PF-9' },
+    } as unknown as LicitacionDetectada,
+    meta: { doc_id },
+  })
+  const pliego = reg('secop_A', '2026-11-03', 'Presentación de observaciones', '2026-11-26')
+  const manif = reg('secop_B', '2026-11-18', 'Manifestación de interés (Menor Cuantía)', '2026-11-27')
+  const oferta = reg('secop_C', '2026-11-24', 'Presentación de oferta', '2026-11-28')
+
+  it('la fase vieja no vuelve a escribir sobre el documento: gana la última publicada', () => {
+    // El documento nació con la fila del pliego, así que esa fila «ya existe»
+    // por su propio id. Sin colapsar, escribían las dos y la fecha oscilaba.
+    for (const entrada of [[pliego, manif, oferta], [oferta, manif, pliego]]) {
+      const r = resolverPorPortafolio(
+        entrada, new Set(['secop_A']), new Map([['PF-9', 'secop_A']]))
+      expect(r.registros).toHaveLength(1)
+      expect(r.registros[0].meta.doc_id).toBe('secop_A')
+      expect(r.registros[0].doc.radar?.fase).toBe('Presentación de oferta')
+    }
+  })
+
+  it('una fase todavía en borrador no le gana a la publicada', () => {
+    const borrador = reg('secop_D', null, 'Presentación de oferta', '2026-12-30')
+    const r = resolverPorPortafolio(
+      [pliego, borrador], new Set(['secop_A']), new Map([['PF-9', 'secop_A']]))
+    expect(r.registros[0].doc.radar?.fase).toBe('Presentación de observaciones')
+  })
+
+  it('la fase actual se refresca; la de nacimiento no', () => {
+    expect(CAMPOS_REFRESCABLES).toContain('fase_actual')
+    expect(CAMPOS_PROTEGIDOS).toContain('radar')
+  })
+})

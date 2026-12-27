@@ -81,6 +81,7 @@ import {
   RUTA_ESTADO_OBLIGACION, CUENTA_SERVICIO_OBLIGACION,
   rutaAvisoLicitacion, rutaNotificacion, validarRutaEscrituraObligacion,
 } from '../../src/utils/sigp/obligacionRutas'
+import { sinRecibirOfertas } from '../../src/utils/sigp/faseSecop'
 
 if (getApps().length === 0) initializeApp()
 
@@ -148,7 +149,9 @@ function diaCivilDe(valor: unknown): string | null {
 }
 
 /** Proyecta el documento de la licitación a LO MÍNIMO que el aviso necesita. */
-function proyectarProceso(id: string, raw: Record<string, unknown>): ProcesoParaAviso {
+function proyectarProceso(
+  id: string, raw: Record<string, unknown>, hoyIso: string,
+): ProcesoParaAviso {
   const entidad = (raw.entidad ?? {}) as Record<string, unknown>
   const cronograma = (raw.cronograma ?? {}) as Record<string, unknown>
   return {
@@ -160,6 +163,13 @@ function proyectarProceso(id: string, raw: Record<string, unknown>): ProcesoPara
     estado: raw.estado as ProcesoParaAviso['estado'],
     cierre_iso: diaCivilDe(cronograma.cierre),
     creado_en_iso: diaCivilDe(raw.creado_en),
+    sin_recibir_ofertas: sinRecibirOfertas({
+      fase_actual: raw.fase_actual as string | null | undefined,
+      radar: raw.radar as { fase: string | null } | null | undefined,
+      estado_fuente: raw.estado_fuente as string | null | undefined,
+      publicado: cronograma.publicacion != null,
+      cierre_iso: diaCivilDe(cronograma.cierre),
+    }, hoyIso) !== null,
   }
 }
 
@@ -184,7 +194,7 @@ export async function corridaDeLaObligacion(): Promise<void> {
 
   // ── 1. ¿Hoy es día hábil en Colombia? ──
   if (!esHoyHabil(hoyIso)) {
-    const vigiladas = await leerVigiladas(db)
+    const vigiladas = await leerVigiladas(db, hoyIso)
     const resumen = { ...resumenVacio(hoyIso, true), vigilados: vigiladas.length }
     await registrarCorrida(db, resumen, ahora)
     logger.warn('obligación: ' + resumenLegibleObligacion(resumen))
@@ -193,7 +203,7 @@ export async function corridaDeLaObligacion(): Promise<void> {
 
   // ── 2. Los procesos vigilados y las personas de cada rol ──
   const [procesos, usuarios] = await Promise.all([
-    leerVigiladas(db),
+    leerVigiladas(db, hoyIso),
     leerDestinatarios(db),
   ])
 
@@ -285,10 +295,13 @@ export async function corridaDeLaObligacion(): Promise<void> {
  * exigiría un índice compuesto, y la regla de la casa es evitarlos: se filtra
  * en memoria, que además es donde vive el criterio de días hábiles.
  */
-async function leerVigiladas(db: Firestore): Promise<ProcesoParaAviso[]> {
+async function leerVigiladas(
+  db: Firestore, hoyIso: string,
+): Promise<ProcesoParaAviso[]> {
   const snap = await consultaLectura(db, COL_LICITACIONES_OBL)
     .where('estado', 'in', ESTADOS_VIGILADOS).get()
-  return snap.docs.map((d) => proyectarProceso(d.id, d.data() as Record<string, unknown>))
+  return snap.docs.map((d) =>
+    proyectarProceso(d.id, d.data() as Record<string, unknown>, hoyIso))
 }
 
 /**

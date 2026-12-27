@@ -41,6 +41,7 @@ const proceso = (extra: Partial<ProcesoParaAviso> = {}): ProcesoParaAviso => ({
   // Nace 25 días antes del cierre: trabajable al nacer. Las pruebas que
   // miden «nació vencida» lo sobrescriben.
   creado_en_iso: '2026-11-15',
+  sin_recibir_ofertas: false,
   ...extra,
 })
 
@@ -929,6 +930,17 @@ describe('coherencia del plan', () => {
       expect(plan.enviar).toBe(false)
       expect(plan.motivo).not.toBeNull()
       expect(plan.roles).toEqual([])
+    }
+  })
+})
+
+describe('lo que todavía no recibe ofertas no genera avisos de cierre', () => {
+  it('ni «quedan 3 días» ni «el plazo cerró»', () => {
+    for (const cierre_iso of ['2026-12-30', '2026-12-01']) {
+      const plan = planearAviso(
+        proceso({ cierre_iso, creado_en_iso: '2026-11-01', sin_recibir_ofertas: true }),
+        null, '2026-12-28')
+      expect(plan).toMatchObject({ enviar: false, nivel: null, motivo: 'sin_ofertas_aun' })
     }
   })
 })
