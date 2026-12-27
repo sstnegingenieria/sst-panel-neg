@@ -1,0 +1,376 @@
+// LA PUERTA DE ENTRADA — recibe un turno de lectura del buscador público.
+//
+// La extensión lee y entrega; el panel valida, muestra y escribe. Esta pantalla
+// es la mitad visible de esa frase. Lo que decide vive en `puertaLote.ts` y lo
+// que construye en `puertaEscritura.ts`, los dos puros y probados: acá no se
+// vuelve a decidir nada, para que no haya dos criterios.
+//
+// ── POR QUÉ LA PERSONA CONFIRMA, Y NO SE ESCRIBE SOLO ──────────────────────
+// Porque el lote viene de una página que nadie controla y porque el filtro se
+// equivoca. La confirmación no es una cortesía: es el punto donde alguien se
+// hace responsable de lo que entra, y queda firmado en cada documento
+// (`puerta.confirmado_por`).
+//
+// ── EL MENSAJE ES DATO, NUNCA INSTRUCCIÓN ──────────────────────────────────
+// Se acepta un mensaje solo si viene de ESTA ventana y de ESTE origen, y solo
+// si el `type` es el del contrato. Aun así, su contenido es dato: ningún campo
+// del lote decide qué hace esta pantalla, ni se pinta como HTML. Los textos
+// del buscador se renderizan como texto de React —que escapa— y nada acá
+// construye marcado a partir de ellos.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Timestamp, doc, runTransaction } from 'firebase/firestore'
+import { db } from '../../firebase/config'
+import { useAuth } from '../../contexts/AuthContext'
+import { toast } from '../../components/shared/Toast'
+import { useLicitaciones } from '../../hooks/sigp/useLicitaciones'
+import {
+  planearLote, indicePorNoticeUid,
+  type PlanLote, type Renglon, type DocExistente,
+} from '../../utils/sigp/puertaLote'
+import { construirLicitacionDePuerta, docIdPuerta } from '../../utils/sigp/puertaEscritura'
+
+/** Los dos únicos `type` que esta pantalla reconoce. Nada más se mira. */
+const TIPO_LOTE = 'NEG_SABUESO_LOTE_V1'
+const TIPO_LISTO = 'NEG_SABUESO_PANEL_LISTO_V1'
+const TIPO_ACUSE = 'NEG_SABUESO_ACUSE_V1'
+
+const fmt = (n: number) => n.toLocaleString('es-CO')
+
+export default function PuertaBuscador() {
+  const { user } = useAuth()
+  const { licitaciones, cargada, recargar } = useLicitaciones(true)
+  const [plan, setPlan] = useState<PlanLote | null>(null)
+  const [dudasAdmitidas, setDudasAdmitidas] = useState<Set<number>>(new Set())
+  const [guardando, setGuardando] = useState(false)
+  const [escrito, setEscrito] = useState<{ creados: number, turno: string } | null>(null)
+  // El turno ya acusado. Sin esto, un lote reenviado se volvería a mostrar
+  // encima del resultado que la persona acaba de ver.
+  const turnoAcusado = useRef<string | null>(null)
+
+  // El índice de lo que YA está. Se arma una vez por carga: es lo único que la
+  // puerta necesita de la bandeja, y pedir el documento entero de 459
+  // licitaciones para comparar tres campos sería caro sin motivo.
+  const bandeja = useMemo(() => indicePorNoticeUid(
+    licitaciones.map((l): DocExistente => ({
+      id: l.id,
+      numero_proceso: l.numero_proceso ?? '',
+      entidad: l.entidad?.nombre ?? '',
+      url_proceso: l.url_proceso ?? null,
+    })),
+  ), [licitaciones])
+
+  const recibir = useCallback((datos: unknown) => {
+    if (datos === null || typeof datos !== 'object') return
+    const d = datos as Record<string, unknown>
+    if (d.type !== TIPO_LOTE) return
+    const p = planearLote(d, bandeja)
+    if (turnoAcusado.current !== null && p.turno_id === turnoAcusado.current) return
+    setPlan(p)
+    setDudasAdmitidas(new Set())
+    setEscrito(null)
+  }, [bandeja])
+
+  useEffect(() => {
+    // La bandeja tiene que estar leída antes de juzgar un lote: con el índice a
+    // medias, todo parecería nuevo y se crearían duplicados en masa.
+    if (!cargada) return
+    const alLlegar = (e: MessageEvent) => {
+      if (e.source !== window) return
+      if (e.origin !== window.location.origin) return
+      recibir(e.data)
+    }
+    window.addEventListener('message', alLlegar)
+    // Avisar que el panel escucha va DESPUÉS de montar el oyente, nunca antes:
+    // al revés, la extensión podría contestar al vacío.
+    window.postMessage({ type: TIPO_LISTO }, window.location.origin)
+    return () => window.removeEventListener('message', alLlegar)
+  }, [cargada, recibir])
+
+  const alternarDuda = (i: number) => {
+    setDudasAdmitidas(prev => {
+      const s = new Set(prev)
+      if (s.has(i)) s.delete(i)
+      else s.add(i)
+      return s
+    })
+  }
+
+  const confirmar = async () => {
+    if (!user?.uid || plan === null || plan.rechazado) return
+    setGuardando(true)
+    const ahora = Timestamp.now()
+    const aCrear = plan.renglones
+      .map((r, i) => ({ r, i }))
+      .filter(({ r, i }) =>
+        r.destino === 'nace'
+        || (r.destino === 'por_verificar' && dudasAdmitidas.has(i)
+          && r.fila?.notice_uid != null))
+
+    let creados = 0
+    let yaEstaban = 0
+    let fallidos = 0
+    for (const { r, i } of aCrear) {
+      const ntc = r.fila!.notice_uid!
+      const id = docIdPuerta(ntc)
+      try {
+        const nuevo = construirLicitacionDePuerta(
+          { renglon: r, admitido_con_duda: dudasAdmitidas.has(i) },
+          plan, user.uid, ahora,
+        )
+        // TRANSACCIÓN con lectura previa, y no un `setDoc` a secas: un `setDoc`
+        // sobre un documento existente cuenta como `update` y PISARÍA lo que
+        // haya — incluido el trabajo que alguien ya hizo sobre ese proceso.
+        // Acá, si ya existe, se aborta y se cuenta como «ya estaba».
+        await runTransaction(db, async (tx) => {
+          const ref = doc(db, 'licitaciones', id)
+          const previo = await tx.get(ref)
+          if (previo.exists()) throw new Error('YA_EXISTE')
+          tx.set(ref, nuevo)
+        })
+        creados++
+      } catch (e) {
+        if ((e as Error).message === 'YA_EXISTE') yaEstaban++
+        else fallidos++
+      }
+    }
+
+    setGuardando(false)
+    setEscrito({ creados, turno: plan.turno_id })
+    turnoAcusado.current = plan.turno_id
+    // El acuse va DESPUÉS de escribir. El contrato es explícito: sin acuse la
+    // ventana de búsqueda no avanza y el turno siguiente vuelve a buscar desde
+    // la misma fecha. Acusar antes de escribir perdería un turno entero.
+    window.postMessage(
+      { type: TIPO_ACUSE, turno_id: plan.turno_id }, window.location.origin)
+
+    if (fallidos > 0) {
+      toast(`Se crearon ${creados}; ${fallidos} no se pudieron crear`, 'error')
+    } else if (yaEstaban > 0) {
+      toast(`Se crearon ${creados}; ${yaEstaban} ya existían`)
+    } else {
+      toast(`Se crearon ${creados} ${creados === 1 ? 'proceso' : 'procesos'}`)
+    }
+    void recargar()
+  }
+
+  const porNacer = plan === null ? 0 : plan.renglones.filter(r => r.destino === 'nace').length
+  const dudasElegidas = dudasAdmitidas.size
+
+  return (
+    <div className="space-y-5 max-w-5xl">
+      <header className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-display font-semibold text-gray-900">
+            Procesos nuevos del buscador
+          </h1>
+          <p className="text-sm text-gray-500 mt-0.5">
+            La extensión lee el buscador público y entrega lo leído. Acá se revisa
+            y se confirma: nada se guarda sin que alguien diga que sí.
+          </p>
+        </div>
+        <Link to="/licitaciones" className="text-sm text-brand-700 hover:underline shrink-0">
+          ← Bandeja
+        </Link>
+      </header>
+
+      {!cargada && (
+        <p className="text-sm text-gray-500">Leyendo la bandeja…</p>
+      )}
+
+      {cargada && plan === null && (
+        <div className="bg-white border rounded-lg p-6">
+          <p className="text-sm text-gray-700">
+            Esperando un turno de lectura. Abra el buscador público de SECOP y
+            use el botón <strong>Buscar procesos nuevos</strong>; al terminar, lo
+            leído aparece acá.
+          </p>
+          <p className="text-xs text-gray-500 mt-3">
+            La bandeja tiene {fmt(licitaciones.length)} procesos cargados para
+            comparar.
+          </p>
+        </div>
+      )}
+
+      {plan !== null && plan.rechazado && (
+        <div className="bg-red-50 border border-red-200 rounded-lg p-5">
+          <p className="font-medium text-red-800">No se recibió nada</p>
+          <p className="text-sm text-red-700 mt-1">{plan.motivo_rechazo}</p>
+        </div>
+      )}
+
+      {plan !== null && !plan.rechazado && (
+        <>
+          <div className="bg-white border rounded-lg p-5">
+            <p className="text-lg font-display font-semibold text-gray-900">
+              {plan.resumen}
+            </p>
+            <p className="text-xs text-gray-500 mt-1">Turno {plan.turno_id}</p>
+            {plan.leidos === 0 && (
+              <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200
+                rounded px-3 py-2 mt-3">
+                El turno volvió en cero. Puede ser que no haya nada nuevo, o que
+                el buscador haya cambiado: si se repite, hay que mirarlo.
+              </p>
+            )}
+          </div>
+
+          {escrito !== null && (
+            <div className="bg-brand-50 border border-brand-200 rounded-lg p-4">
+              <p className="text-sm text-brand-800">
+                Turno confirmado: se crearon <strong>{fmt(escrito.creados)}</strong>{' '}
+                {escrito.creados === 1 ? 'proceso' : 'procesos'}.
+              </p>
+            </div>
+          )}
+
+          {escrito === null && (
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => void confirmar()}
+                disabled={guardando || (porNacer === 0 && dudasElegidas === 0)}
+                className="px-4 py-2 rounded-md bg-brand-600 text-white text-sm
+                  font-medium hover:bg-brand-700 disabled:opacity-40"
+              >
+                {guardando
+                  ? 'Guardando…'
+                  : `Confirmar y crear ${fmt(porNacer + dudasElegidas)}`}
+              </button>
+              <span className="text-xs text-gray-500">
+                {porNacer} del filtro
+                {dudasElegidas > 0 && ` + ${dudasElegidas} admitidos con duda`}
+              </span>
+            </div>
+          )}
+
+          <Tabla
+            titulo="Nuevos"
+            renglones={plan.renglones.map((r, i) => ({ r, i }))
+              .filter(({ r }) => r.destino === 'nace')}
+          />
+          <Tabla
+            titulo="Por verificar"
+            ayuda="El filtro no supo decidirlos. Marque los que quiera crear igual:
+              quedan con la duda registrada."
+            renglones={plan.renglones.map((r, i) => ({ r, i }))
+              .filter(({ r }) => r.destino === 'por_verificar')}
+            admitibles={escrito === null}
+            admitidos={dudasAdmitidas}
+            alAdmitir={alternarDuda}
+          />
+          <Tabla
+            titulo="Ya estaban"
+            renglones={plan.renglones.map((r, i) => ({ r, i }))
+              .filter(({ r }) => r.destino === 'ya_estaba')}
+          />
+          <Tabla
+            titulo="Excluidos"
+            ayuda="Salieron por el objeto o por el piso de presupuesto. Se muestran
+              con su motivo para poder auditar el filtro, no para actuar sobre ellos."
+            renglones={plan.renglones.map((r, i) => ({ r, i }))
+              .filter(({ r }) => r.destino === 'excluido')}
+          />
+          <Tabla
+            titulo="Ilegibles"
+            ayuda="Filas que llegaron rotas. Se cuentan para que no desaparezcan sin dejar número."
+            renglones={plan.renglones.map((r, i) => ({ r, i }))
+              .filter(({ r }) => r.destino === 'malformada')}
+          />
+        </>
+      )}
+    </div>
+  )
+}
+
+function Tabla({ titulo, ayuda, renglones, admitibles, admitidos, alAdmitir }: {
+  titulo: string
+  ayuda?: string
+  renglones: { r: Renglon, i: number }[]
+  admitibles?: boolean
+  admitidos?: Set<number>
+  alAdmitir?: (i: number) => void
+}) {
+  if (renglones.length === 0) return null
+  return (
+    <section className="bg-white border rounded-lg overflow-hidden">
+      <div className="px-4 py-3 border-b bg-gray-50">
+        <h2 className="text-sm font-semibold text-gray-900">
+          {titulo} <span className="text-gray-500 font-normal">({renglones.length})</span>
+        </h2>
+        {ayuda && <p className="text-xs text-gray-500 mt-0.5">{ayuda}</p>}
+      </div>
+      <ul className="divide-y">
+        {renglones.map(({ r, i }) => (
+          <li key={i} className="px-4 py-3 text-sm">
+            <div className="flex items-start gap-3">
+              {admitibles && alAdmitir && r.fila?.notice_uid != null && (
+                <input
+                  type="checkbox"
+                  className="mt-1 shrink-0"
+                  checked={admitidos?.has(i) ?? false}
+                  onChange={() => alAdmitir(i)}
+                  aria-label={`Crear igual ${r.fila.referencia_sin_fase}`}
+                />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="font-medium text-gray-900 truncate">
+                  {r.fila?.entidad || '(sin entidad)'}
+                  {r.fila?.referencia_sin_fase
+                    && <span className="text-gray-500 font-normal"> · {r.fila.referencia_sin_fase}</span>}
+                </p>
+                {/* Texto de una página externa: se pinta como TEXTO. React lo
+                    escapa, y acá no se construye marcado a partir de él. */}
+                <p className="text-gray-700 mt-0.5">{r.fila?.objeto || '(sin objeto)'}</p>
+                <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs">
+                  {r.es_interventoria && (
+                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                      Interventoría · revisa la experiencia exigida
+                    </span>
+                  )}
+                  {r.familia !== null && r.destino !== 'nace' && (
+                    <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700">
+                      {r.familia}
+                    </span>
+                  )}
+                  {r.fila?.cuantia_cop != null && (
+                    <span className="text-gray-500">${fmt(r.fila.cuantia_cop)}</span>
+                  )}
+                  {r.fila?.palabra_origen && (
+                    <span className="text-gray-400">halló: {r.fila.palabra_origen}</span>
+                  )}
+                  {r.campos_descartados.length > 0 && (
+                    <span className="text-amber-700">
+                      campos descartados: {r.campos_descartados.join(', ')}
+                    </span>
+                  )}
+                </div>
+                {r.motivo !== null && (
+                  <p className="text-xs text-gray-600 mt-1">{r.motivo}</p>
+                )}
+                {r.ya_estaba_en !== null && (
+                  <Link
+                    to={`/licitaciones/${r.ya_estaba_en}`}
+                    className="text-xs text-brand-700 hover:underline"
+                  >
+                    ver el que ya estaba ↗
+                  </Link>
+                )}
+                {r.fila?.url_ficha != null && (
+                  <a
+                    href={r.fila.url_ficha}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs text-brand-700 hover:underline ml-3"
+                  >
+                    ficha en SECOP ↗
+                  </a>
+                )}
+              </div>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}

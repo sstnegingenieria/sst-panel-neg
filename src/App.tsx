@@ -31,6 +31,7 @@ import ShellResidente from './components/ShellResidente'
 import ActividadesSigp from './pages/sigp/ActividadesSigp'
 import Licitaciones from './pages/licitaciones/Licitaciones'
 import LicitacionNueva from './pages/licitaciones/LicitacionNueva'
+import PuertaBuscador from './pages/licitaciones/PuertaBuscador'
 import LicitacionDetalle from './pages/licitaciones/LicitacionDetalle'
 import AccionesMejora from './pages/acciones/AccionesMejora'
 import AccionMejoraDetalle from './pages/acciones/AccionMejoraDetalle'
@@ -152,6 +153,10 @@ function ProtectedRoutes() {
             (lección del Hotfix A). */}
         <Route path="/licitaciones" element={<ProtectedRoute rolesPermitidos={ROLES_VE_LICITACIONES} redirectTo="/sigp/panel"><Licitaciones /></ProtectedRoute>} />
         <Route path="/licitaciones/nueva" element={<ProtectedRoute rolesPermitidos={ROLES_VE_LICITACIONES} redirectTo="/sigp/panel"><LicitacionNueva /></ProtectedRoute>} />
+        {/* La puerta de entrada del botón sobre el buscador público. Mismo rol
+            que la bandeja: quien puede registrar un proceso a mano puede
+            confirmar un turno de lectura — es el mismo acto por otro camino. */}
+        <Route path="/licitaciones/puerta" element={<ProtectedRoute rolesPermitidos={ROLES_VE_LICITACIONES} redirectTo="/sigp/panel"><PuertaBuscador /></ProtectedRoute>} />
         <Route path="/licitaciones/:licitacionId" element={<ProtectedRoute rolesPermitidos={ROLES_VE_LICITACIONES} redirectTo="/sigp/panel"><LicitacionDetalle /></ProtectedRoute>} />
 
         {/* Acciones de mejora / NC (AC/AP, cláusula 10.2 — Fase 1). El flag

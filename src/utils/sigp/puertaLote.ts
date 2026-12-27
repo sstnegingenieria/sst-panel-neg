@@ -1,0 +1,477 @@
+/**
+ * LA PUERTA DE ENTRADA — qué hace el panel con un lote que viene de afuera
+ * =======================================================================
+ *
+ * La extensión lee el buscador público de SECOP y entrega lo leído. No filtra,
+ * no quita duplicados, no decide y no escribe en ninguna base. **El panel
+ * valida y escribe.** Este módulo es la mitad que valida y decide; es PURO —
+ * cero Firestore, cero React — para que cada regla se pueda probar sin red y
+ * sin navegador.
+ *
+ * ──────────────────────────────────────────────────────────────────────────
+ * EL LOTE NO ES CONFIABLE, Y NO POR DESCONFIAR DE KAREN
+ * ──────────────────────────────────────────────────────────────────────────
+ *
+ * El lote llega por `window.postMessage` en la pestaña del panel. Cualquier
+ * script del mismo origen puede emitir ese mensaje, y su contenido viene de
+ * una página externa que nadie controla. Entonces:
+ *
+ *  · Cada campo se valida por TIPO y por FORMA. Un `cuantia_cop` que llega
+ *    como texto, un `id_secop` con otra forma, una `publicacion_iso` que no es
+ *    una fecha: se descartan uno por uno, contados, sin tumbar el lote entero.
+ *  · Los textos son TEXTO PLANO. Nunca HTML, nunca instrucción. Este módulo no
+ *    los interpreta y la pantalla no los inyecta.
+ *  · El `url_ficha` que venga NO se guarda: se RECONSTRUYE desde el dominio
+ *    oficial a partir del `id_secop` validado. Es la misma regla que el diseño
+ *    del correo (§3.6 de `docs/ingesta-correo-secop.md`) y por el mismo
+ *    motivo: un enlace recibido es un enlace de otro.
+ *  · Hay un TOPE de filas. Un lote absurdamente grande se rechaza entero en
+ *    vez de escribirse a medias.
+ *
+ * ──────────────────────────────────────────────────────────────────────────
+ * LOS DOS IDENTIFICADORES, Y POR QUÉ NO SE PUEDEN CRUZAR SOLOS
+ * ──────────────────────────────────────────────────────────────────────────
+ *
+ * El radar nace del conjunto abierto, donde el identificador es
+ * `id_del_proceso` = **`CO1.REQ.<n>`**. El botón solo ve **`CO1.NTC.<n>`**, que
+ * es otro número, sin relación aritmética con el primero (medido el
+ * 27-dic-2026: `CO1.REQ.11537614` ↔ `CO1.NTC.11389527`). Así que un documento
+ * nacido del botón NO puede reusar el doc id del radar, y al revés tampoco.
+ *
+ * El puente existe igual, pero por otro lado: el radar **sí guarda
+ * `url_proceso`**, y esa URL lleva el `noticeUID=CO1.NTC.<n>` adentro. O sea
+ * que del lado del panel se puede saber si un proceso del botón YA está en la
+ * bandeja — extrayendo el NTC de las URLs que el radar guardó. Eso es lo que
+ * hace `indicePorNoticeUid`.
+ *
+ * Lo que este puente NO resuelve es la dirección contraria: que el RADAR, al
+ * correr mañana, reconozca un documento nacido del botón y lo adopte en vez de
+ * duplicarlo. Para eso haría falta tocar `functions-radar` (una identidad
+ * adicional por `notice_uid` antes de crear), y eso se reporta antes de
+ * hacerlo. Mientras no exista, el duplicado vive a lo sumo medio día y la
+ * puerta lo muestra como «Por verificar» con los dos a la vista, que es lo que
+ * la instrucción manda hacer con las dudas.
+ *
+ * ──────────────────────────────────────────────────────────────────────────
+ * EL ORDEN DE LAS DECISIONES
+ * ──────────────────────────────────────────────────────────────────────────
+ *
+ * Por fila, y en este orden, porque cada paso cuesta más que el anterior:
+ *
+ *  1. ¿La fila es válida? → si no, `malformada`, contada y fuera.
+ *  2. ¿Ya está en la bandeja? → `ya_estaba`. Se mira ANTES de filtrar: lo que
+ *     ya existe no se vuelve a juzgar («no recalcules documentos existentes»).
+ *  3. ¿Sin identificador? → `por_verificar`. Sin `CO1.NTC` no hay forma de
+ *     saber si es nuevo, y crear a ciegas es crear un duplicado.
+ *  4. ¿Qué dice el filtro por objeto? → `excluido` / `por_verificar` / sigue.
+ *  5. ¿Está bajo el piso de presupuesto? → `excluido`. Después del objeto
+ *     porque una cuantía ausente NO excluye y el objeto sí decide solo.
+ *  6. Nace.
+ *
+ * Nada de esto escribe. Devuelve un PLAN, y la persona lo confirma.
+ */
+
+import { leerObjeto, type VeredictoObjeto } from './filtroObjeto'
+import { normalizarObjeto } from '../../types/sigp/vocabularioNeg'
+import { PISO_PRESUPUESTO_COP } from './secopMapeo'
+
+/** Tope de filas de un lote. Más que esto no es un turno: es un error. */
+export const MAX_FILAS_LOTE = 120
+
+/** El dominio oficial. El `url_ficha` se reconstruye, nunca se copia. */
+const BASE_FICHA =
+  'https://community.secop.gov.co/Public/Tendering/OpportunityDetail/Index'
+
+/** Forma del identificador del aviso en el buscador público. */
+const FORMA_NOTICE_UID = /^CO1\.NTC\.\d{1,12}$/
+
+/**
+ * Una fila tal como la entrega la extensión. TODO opcional y de tipo
+ * desconocido a propósito: así está escrito lo que de verdad llega, y la
+ * validación es la que decide qué se puede usar.
+ */
+export type FilaCruda = Record<string, unknown>
+
+export interface LoteCrudo {
+  readonly turno_id?: unknown
+  readonly procesos?: unknown
+  readonly ok?: unknown
+  readonly motivo?: unknown
+  readonly palabras_usadas?: unknown
+  readonly avisos?: unknown
+}
+
+/** Lo que una fila es, después de validarla. Todo ya del tipo correcto. */
+export interface FilaValida {
+  readonly notice_uid: string | null
+  readonly referencia: string
+  readonly referencia_sin_fase: string
+  readonly entidad: string
+  readonly objeto: string
+  readonly fase: string
+  readonly estado: string
+  readonly publicacion_iso: string | null
+  readonly cuantia_cop: number | null
+  readonly palabra_origen: string
+  /** Reconstruido desde el dominio oficial. `null` sin identificador. */
+  readonly url_ficha: string | null
+}
+
+export type DestinoFila =
+  | 'nace'
+  | 'ya_estaba'
+  | 'excluido'
+  | 'por_verificar'
+  | 'malformada'
+
+export interface Renglon {
+  readonly destino: DestinoFila
+  readonly fila: FilaValida | null
+  /** Frase legible. Siempre presente salvo en `nace`. */
+  readonly motivo: string | null
+  /** Clave de la familia ajena, cuando el objeto decidió. */
+  readonly familia: string | null
+  readonly es_interventoria: boolean
+  /** Doc id del documento que ya estaba, cuando `ya_estaba`. */
+  readonly ya_estaba_en: string | null
+  /** Campos que la validación tuvo que descartar, para poder auditarla. */
+  readonly campos_descartados: readonly string[]
+}
+
+export interface PlanLote {
+  readonly turno_id: string
+  readonly leidos: number
+  readonly nuevos: number
+  readonly ya_estaban: number
+  readonly excluidos: number
+  readonly por_verificar: number
+  readonly malformadas: number
+  readonly renglones: readonly Renglon[]
+  /** El lote completo se rechazó. Nada que confirmar. */
+  readonly rechazado: boolean
+  readonly motivo_rechazo: string | null
+  /** La frase de la pantalla, ya armada: una sola fuente. */
+  readonly resumen: string
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// VALIDACIÓN
+// ───────────────────────────────────────────────────────────────────────────
+
+/** Texto plano acotado, o `''`. Recorta y colapsa espacios; nunca interpreta. */
+function texto(v: unknown, max: number): string {
+  if (typeof v !== 'string') return ''
+  return v.replace(/\s+/g, ' ').trim().slice(0, max)
+}
+
+/** Entero no negativo, o `null`. Un número que llega como texto NO se acepta. */
+function entero(v: unknown): number | null {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return null
+  return Math.round(v)
+}
+
+/** Fecha ISO verificable, o `null`. No basta con que parezca una fecha. */
+function fechaIso(v: unknown): string | null {
+  if (typeof v !== 'string' || v === '') return null
+  const t = Date.parse(v)
+  if (Number.isNaN(t)) return null
+  return new Date(t).toISOString()
+}
+
+/** El identificador, solo si tiene la forma exacta del buscador público. */
+export function noticeUidValido(v: unknown): string | null {
+  if (typeof v !== 'string') return null
+  const s = v.trim().toUpperCase()
+  return FORMA_NOTICE_UID.test(s) ? s : null
+}
+
+/** La URL de la ficha, ARMADA aquí. El enlace que venga en el lote se ignora. */
+export function urlFichaDe(noticeUid: string): string {
+  return `${BASE_FICHA}?noticeUID=${encodeURIComponent(noticeUid)}`
+    + '&isFromPublicArea=True'
+}
+
+/**
+ * Valida una fila. Devuelve la fila utilizable y la lista de campos que hubo
+ * que descartar — esa lista es la que permite auditar la validación en vez de
+ * confiar en ella.
+ *
+ * Una fila es INUTILIZABLE solo si no trae entidad ni objeto: sin eso no hay
+ * nada que mostrarle a una persona. Todo lo demás degrada a `null`.
+ */
+export function validarFila(cruda: FilaCruda): {
+  fila: FilaValida | null
+  campos_descartados: string[]
+} {
+  const descartados: string[] = []
+  const notice = noticeUidValido(cruda.id_secop)
+  if (cruda.id_secop != null && notice === null) descartados.push('id_secop')
+
+  const publicacion = fechaIso(cruda.publicacion_iso)
+  if (cruda.publicacion_iso != null && publicacion === null) {
+    descartados.push('publicacion_iso')
+  }
+  const cuantia = entero(cruda.cuantia_cop)
+  if (cruda.cuantia_cop != null && cuantia === null) descartados.push('cuantia_cop')
+
+  const entidad = texto(cruda.entidad, 300)
+  const objeto = texto(cruda.descripcion, 2000)
+  if (entidad === '' && objeto === '') {
+    return { fila: null, campos_descartados: [...descartados, 'entidad', 'descripcion'] }
+  }
+
+  const referencia = texto(cruda.referencia, 200)
+  return {
+    fila: {
+      notice_uid: notice,
+      referencia,
+      // Si la extensión no mandó la versión sin fase, se usa la referencia tal
+      // cual: es peor no tener con qué comparar que comparar de más.
+      referencia_sin_fase: texto(cruda.referencia_sin_fase, 200) || referencia,
+      entidad,
+      objeto,
+      fase: texto(cruda.fase, 120),
+      estado: texto(cruda.estado, 60),
+      publicacion_iso: publicacion,
+      // Una cuantía de 0 es «no se sabe», no «vale cero»: el buscador imprime
+      // '-' y 0 indistintamente, así que 0 degrada a null y NO excluye.
+      cuantia_cop: cuantia === 0 ? null : cuantia,
+      palabra_origen: texto(cruda.palabra_origen, 60),
+      url_ficha: notice === null ? null : urlFichaDe(notice),
+    },
+    campos_descartados: descartados,
+  }
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// DUPLICADOS
+// ───────────────────────────────────────────────────────────────────────────
+
+/** Lo que la puerta necesita saber de un documento que ya está en la bandeja. */
+export interface DocExistente {
+  readonly id: string
+  readonly numero_proceso: string
+  readonly entidad: string
+  readonly url_proceso: string | null
+}
+
+/** El `CO1.NTC` que vive dentro de una `url_proceso` del radar, o `null`. */
+export function noticeUidDeUrl(url: string | null | undefined): string | null {
+  if (typeof url !== 'string') return null
+  const m = url.match(/CO1\.NTC\.\d{1,12}/i)
+  return m === null ? null : m[0].toUpperCase()
+}
+
+/**
+ * Clave de respaldo: entidad normalizada + número de proceso sin el sufijo de
+ * fase. Se usa SOLO cuando el `notice_uid` no alcanza, y nunca para decidir
+ * sola — un empate por esta clave va a «Por verificar» con los dos a la vista.
+ */
+export function claveEntidadReferencia(entidad: string, referencia: string): string {
+  return `${normalizarObjeto(entidad)}|${normalizarObjeto(referencia)}`
+}
+
+export interface IndiceBandeja {
+  readonly porNoticeUid: ReadonlyMap<string, string>
+  readonly porEntidadReferencia: ReadonlyMap<string, string[]>
+}
+
+/**
+ * Arma los dos índices de lo que ya está. El primero es el bueno; el segundo
+ * existe porque los documentos del radar anteriores a que se guardara
+ * `url_proceso` no tienen de dónde sacar el NTC.
+ */
+export function indicePorNoticeUid(docs: readonly DocExistente[]): IndiceBandeja {
+  const porNoticeUid = new Map<string, string>()
+  const porEntidadReferencia = new Map<string, string[]>()
+  for (const d of docs) {
+    const ntc = noticeUidDeUrl(d.url_proceso)
+    // El PRIMERO gana: si dos docs comparten NTC eso ya es un duplicado de la
+    // bandeja, y resolverlo no es trabajo de la puerta.
+    if (ntc !== null && !porNoticeUid.has(ntc)) porNoticeUid.set(ntc, d.id)
+    const k = claveEntidadReferencia(d.entidad, d.numero_proceso)
+    const previos = porEntidadReferencia.get(k)
+    if (previos) previos.push(d.id)
+    else porEntidadReferencia.set(k, [d.id])
+  }
+  return { porNoticeUid, porEntidadReferencia }
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// EL PLAN
+// ───────────────────────────────────────────────────────────────────────────
+
+const VACIO = { familia: null, es_interventoria: false, ya_estaba_en: null }
+
+function frase(p: {
+  leidos: number, nuevos: number, ya_estaban: number,
+  excluidos: number, por_verificar: number, malformadas: number,
+}): string {
+  const partes = [
+    `${p.nuevos} ${p.nuevos === 1 ? 'nuevo' : 'nuevos'}`,
+    `${p.ya_estaban} ya ${p.ya_estaban === 1 ? 'estaba' : 'estaban'}`,
+    `${p.excluidos} ${p.excluidos === 1 ? 'excluido' : 'excluidos'}`,
+    `${p.por_verificar} por verificar`,
+  ]
+  // Las malformadas solo se nombran cuando las hay: en un turno sano la frase
+  // no tiene por qué cargar un cero que no le dice nada a nadie.
+  if (p.malformadas > 0) {
+    partes.push(`${p.malformadas} ${p.malformadas === 1 ? 'ilegible' : 'ilegibles'}`)
+  }
+  return `Leídos ${p.leidos}: ${partes.join(', ')}`
+}
+
+/**
+ * Decide qué hacer con cada fila del lote. PURO: no escribe, no lee Firestore,
+ * no mira el reloj salvo por lo que se le pase.
+ *
+ * `duplicadosDelLote` existe porque la misma licitación llega una vez por cada
+ * palabra que la encontró — la extensión manda duplicados A PROPÓSITO, y
+ * deduplicarlos es trabajo de acá. El primero nace; los demás no son «ya
+ * estaban» (eso es de la bandeja) sino la misma fila otra vez, y se cuentan
+ * aparte para no inflar ninguna cifra.
+ */
+export function planearLote(
+  lote: LoteCrudo,
+  bandeja: IndiceBandeja,
+): PlanLote {
+  const turno_id = texto(lote.turno_id, 80) || '(sin turno)'
+  const crudas = Array.isArray(lote.procesos) ? lote.procesos : null
+
+  if (crudas === null) {
+    return rechazo(turno_id, 'el lote no trae una lista de procesos')
+  }
+  if (crudas.length > MAX_FILAS_LOTE) {
+    return rechazo(turno_id,
+      `el lote trae ${crudas.length} filas y el tope es ${MAX_FILAS_LOTE}: `
+      + 'no se escribe nada')
+  }
+
+  const renglones: Renglon[] = []
+  const vistosEnElLote = new Set<string>()
+
+  for (const cruda of crudas) {
+    if (cruda === null || typeof cruda !== 'object') {
+      renglones.push({
+        destino: 'malformada', fila: null, ...VACIO,
+        motivo: 'la fila no es un objeto', campos_descartados: [],
+      })
+      continue
+    }
+    const { fila, campos_descartados } = validarFila(cruda as FilaCruda)
+    if (fila === null) {
+      renglones.push({
+        destino: 'malformada', fila: null, ...VACIO,
+        motivo: 'la fila no trae ni entidad ni objeto', campos_descartados,
+      })
+      continue
+    }
+
+    // Duplicado DENTRO del lote: la misma licitación hallada por dos palabras.
+    const claveLote = fila.notice_uid
+      ?? claveEntidadReferencia(fila.entidad, fila.referencia_sin_fase)
+    if (vistosEnElLote.has(claveLote)) continue
+    vistosEnElLote.add(claveLote)
+
+    // 2. ¿Ya está en la bandeja? Antes de filtrar: lo que existe no se rejuzga.
+    if (fila.notice_uid !== null) {
+      const id = bandeja.porNoticeUid.get(fila.notice_uid)
+      if (id !== undefined) {
+        renglones.push({
+          destino: 'ya_estaba', fila, familia: null, es_interventoria: false,
+          motivo: 'ya está en la bandeja', ya_estaba_en: id, campos_descartados,
+        })
+        continue
+      }
+    }
+    const candidatos = bandeja.porEntidadReferencia.get(
+      claveEntidadReferencia(fila.entidad, fila.referencia_sin_fase)) ?? []
+    if (candidatos.length === 1) {
+      renglones.push({
+        destino: 'ya_estaba', fila, familia: null, es_interventoria: false,
+        motivo: 'coincide por entidad y número de proceso',
+        ya_estaba_en: candidatos[0], campos_descartados,
+      })
+      continue
+    }
+    if (candidatos.length > 1) {
+      // Dos o más candidatos: la clave de respaldo no decide sola. A la
+      // persona, con los dos a la vista — es la orden explícita de la
+      // instrucción para las dudas.
+      renglones.push({
+        destino: 'por_verificar', fila, familia: null, es_interventoria: false,
+        motivo: `hay ${candidatos.length} procesos parecidos en la bandeja: `
+          + 'compárelos antes de crear',
+        ya_estaba_en: candidatos[0], campos_descartados,
+      })
+      continue
+    }
+
+    // 3. Sin identificador no se puede saber si es nuevo.
+    if (fila.notice_uid === null) {
+      renglones.push({
+        destino: 'por_verificar', fila, ...VACIO,
+        motivo: 'la fila llegó sin identificador del aviso: no se puede saber '
+          + 'si ya estaba',
+        campos_descartados,
+      })
+      continue
+    }
+
+    // 4. El filtro por objeto, el mismo del radar.
+    const l = leerObjeto(fila.objeto)
+    const destinoObjeto: Record<VeredictoObjeto, DestinoFila> = {
+      adentro: 'nace', fuera_por_objeto: 'excluido', por_verificar: 'por_verificar',
+    }
+    if (l.veredicto !== 'adentro') {
+      renglones.push({
+        destino: destinoObjeto[l.veredicto], fila, familia: l.familia,
+        es_interventoria: l.es_interventoria, motivo: l.motivo,
+        ya_estaba_en: null, campos_descartados,
+      })
+      continue
+    }
+
+    // 5. El piso de presupuesto. Una cuantía ausente NO excluye.
+    if (fila.cuantia_cop !== null && fila.cuantia_cop < PISO_PRESUPUESTO_COP) {
+      renglones.push({
+        destino: 'excluido', fila, familia: null,
+        es_interventoria: l.es_interventoria,
+        motivo: 'bajo el piso de presupuesto: '
+          + `${fila.cuantia_cop.toLocaleString('es-CO')} COP`,
+        ya_estaba_en: null, campos_descartados,
+      })
+      continue
+    }
+
+    renglones.push({
+      destino: 'nace', fila, familia: l.familia,
+      es_interventoria: l.es_interventoria, motivo: null,
+      ya_estaba_en: null, campos_descartados,
+    })
+  }
+
+  const cuenta = (d: DestinoFila) => renglones.filter(r => r.destino === d).length
+  const p = {
+    leidos: crudas.length,
+    nuevos: cuenta('nace'),
+    ya_estaban: cuenta('ya_estaba'),
+    excluidos: cuenta('excluido'),
+    por_verificar: cuenta('por_verificar'),
+    malformadas: cuenta('malformada'),
+  }
+  return {
+    turno_id, ...p, renglones,
+    rechazado: false, motivo_rechazo: null,
+    resumen: frase(p),
+  }
+}
+
+function rechazo(turno_id: string, motivo: string): PlanLote {
+  return {
+    turno_id, leidos: 0, nuevos: 0, ya_estaban: 0, excluidos: 0,
+    por_verificar: 0, malformadas: 0, renglones: [],
+    rechazado: true, motivo_rechazo: motivo,
+    resumen: `No se recibió nada: ${motivo}`,
+  }
+}

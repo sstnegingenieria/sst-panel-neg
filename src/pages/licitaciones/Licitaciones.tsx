@@ -398,12 +398,20 @@ export default function Licitaciones() {
           </p>
         </div>
         {puedeGestionar && (
+          <div className="flex items-center gap-2 shrink-0">
+          <Link
+            to="/licitaciones/puerta"
+            className="px-4 py-2 rounded-lg border border-brand-600 text-brand-700 hover:bg-brand-50 text-sm font-semibold"
+          >
+            Procesos nuevos del buscador
+          </Link>
           <Link
             to="/licitaciones/nueva"
             className="px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold"
           >
             + Registrar proceso
           </Link>
+          </div>
         )}
       </header>
 

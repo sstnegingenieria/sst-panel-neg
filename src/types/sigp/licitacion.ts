@@ -513,6 +513,37 @@ export function esDelRadar(
   return l.radar != null
 }
 
+/**
+ * Por qué la PUERTA trajo un proceso: el rastro de quién, cuándo y de qué
+ * turno salió.
+ *
+ * Vive en el documento y no en una colección de turnos por una razón que no es
+ * de gusto: las reglas de `licitaciones` admiten `create` con la sesión de la
+ * persona, y una colección nueva necesitaría una regla nueva — o sea un
+ * despliegue, que es un acto de Giovanny. Puesto acá, el rastro existe desde
+ * el primer día y sin tocar reglas. Lo que NO alcanza a guardar así es lo
+ * EXCLUIDO (un documento inactivo no se puede crear: la regla exige
+ * `activa == true`), y eso queda dicho como pendiente.
+ */
+export interface ProcedenciaPuerta {
+  /** El turno de lectura del que salió. Varios procesos comparten turno. */
+  turno_id: string
+  /** Cuántas filas leyó ESE turno. Da escala a lo que la persona confirmó. */
+  leidos: number
+  /** Quién confirmó el turno. Es la misma persona que firma `creado_por`. */
+  confirmado_por: string
+  /** La palabra del buscador que lo encontró. Sirve para afinar la lista. */
+  palabra_origen: string
+  /**
+   * Entró pese a que el filtro no supo decidirlo. No es una queja: es la
+   * diferencia entre «el filtro lo aprobó» y «una persona lo admitió igual»,
+   * y sin ella no hay forma de revisar después si el filtro se quedó corto.
+   */
+  admitido_con_duda: boolean
+  /** El motivo de la duda, cuando la hubo. */
+  motivo_duda: string | null
+}
+
 // ── Documento de la colección `licitaciones` ─────────────────────────────────
 
 export interface Licitacion {
@@ -535,6 +566,19 @@ export interface Licitacion {
   origen: OrigenLicitacion
   /** Por qué lo trajo el radar, o `null` si no vino de ahí. Ver `esDelRadar`. */
   radar: ProcedenciaRadar | null
+  /**
+   * Por qué lo trajo LA PUERTA — el botón sobre el buscador público — o
+   * `null`/ausente si no vino de ahí.
+   *
+   * Bloque aparte de `radar` y no un `origen` más, por la misma razón que
+   * `radar` no es un `origen`: dicen cosas distintas. `origen` es de qué
+   * SISTEMA sale el proceso (SECOP II); esto es por qué CAMINO llegó a la
+   * bandeja. Los dos caminos leen el mismo SECOP II.
+   *
+   * OPCIONAL: todo lo que ya está en producción nació sin él, y `undefined`
+   * ahí significa «no vino por la puerta», que es la verdad.
+   */
+  puerta?: ProcedenciaPuerta | null
   /**
    * EL ESTADO QUE LA FUENTE REPORTA, refrescado en cada corrida del radar.
    *
