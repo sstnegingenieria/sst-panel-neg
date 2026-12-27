@@ -222,6 +222,53 @@ describe('licitaciones/{id} — create', () => {
       consecutivo: CONS,
     })))
   }, TIMEOUT)
+
+  // ── La asignación nace vacía ──
+  const registro = (por: string) => ({ por, por_nombre: por, en: null })
+
+  it('12c. comercial crea con la asignación en null y sin responsable → permitido', async () => {
+    await assertSucceeds(setDoc(doc(db('karen'), NUEVA), licValida('karen', {
+      asignacion_registro: null, responsable_uid: '',
+    })))
+  }, TIMEOUT)
+
+  it('12d. RECHAZO: el comercial no nace asignado, ni a sí mismo', async () => {
+    await assertFails(setDoc(doc(db('karen'), NUEVA), licValida('karen', {
+      asignacion_registro: registro('karen'),
+    })))
+  }, TIMEOUT)
+
+  it('12e. RECHAZO: ni con el registro a nombre de gerencia', async () => {
+    await assertFails(setDoc(doc(db('karen'), NUEVA), licValida('karen', {
+      asignacion_registro: registro('giovanny'),
+    })))
+  }, TIMEOUT)
+
+  it('12f. RECHAZO: responsable_uid de un tercero sin ser gerencia', async () => {
+    await assertFails(setDoc(doc(db('karen'), NUEVA), licValida('karen', {
+      responsable_uid: 'diego',
+    })))
+    await assertFails(setDoc(doc(db('diego'), NUEVA), licValida('diego', {
+      responsable_uid: 'karen', asignacion_registro: registro('diego'),
+    })))
+  }, TIMEOUT)
+
+  it('12g. gerencia y admin nacen el proceso ya asignado, firmando', async () => {
+    for (const actor of ['giovanny', 'root'] as const) {
+      await assertSucceeds(setDoc(doc(db(actor), `licitaciones/lic_${actor}`), licValida(actor, {
+        responsable_uid: 'karen', asignacion_registro: registro(actor),
+      })))
+    }
+  }, TIMEOUT)
+
+  it('12h. RECHAZO: gerencia sin firmar — registro ajeno o ausente', async () => {
+    await assertFails(setDoc(doc(db('giovanny'), NUEVA), licValida('giovanny', {
+      responsable_uid: 'karen', asignacion_registro: registro('marcela'),
+    })))
+    await assertFails(setDoc(doc(db('giovanny'), NUEVA), licValida('giovanny', {
+      responsable_uid: 'karen',
+    })))
+  }, TIMEOUT)
 })
 
 // ───────────────────────── licitaciones — update ─────────────────────────
