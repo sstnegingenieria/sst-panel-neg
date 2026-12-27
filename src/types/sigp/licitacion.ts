@@ -1130,6 +1130,16 @@ export function ordenCronogramaValido(f: FechasCronograma): boolean {
  *
  * Solo toca las claves que vienen en `fechas`: lo que no se menciona no se
  * mueve. `null` explícito SÍ limpia — es una persona diciendo "me equivoqué".
+ *
+ * ── SE COMPARA POR DÍA, NO POR INSTANTE ────────────────────────
+ * El formulario no pide hora: devuelve las 12:00 del día. Si el día es el que
+ * ya estaba guardado, nadie cambió nada y se conserva el `Timestamp` original,
+ * que puede traer la hora real del plazo (dato abierto). Reescribirlo a las
+ * 12:00 puede dejar una fecha MÁS TARDE que el plazo verdadero. El orden
+ * también se juzga por día, igual que en el formulario.
+ *
+ * Si el día de la manifestación sí cambió, pasa a ser lectura de una persona
+ * (`'portal'`); si se borró, se borra su procedencia.
  */
 export function patchCronogramaManual(
   l: Pick<Licitacion, 'cronograma'>, fechas: FechasCronograma,
@@ -1137,17 +1147,39 @@ export function patchCronogramaManual(
 ) {
   if (!actor.uid.trim()) return null
   const cronograma = { ...l.cronograma }
-  let toco = false
+  const cambiadas: (keyof FechasCronograma)[] = []
   for (const k of ['manifestacion', 'sorteo', 'cierre'] as const) {
     if (!(k in fechas)) continue
     const v = fechas[k] ?? null
-    if ((cronograma[k]?.toMillis?.() ?? null) === (v?.toMillis?.() ?? null)) continue
+    if (diaLocal(cronograma[k]) === diaLocal(v)) continue
     cronograma[k] = v
-    toco = true
+    cambiadas.push(k)
   }
-  if (!toco) return null
-  if (!ordenCronogramaValido(cronograma)) return null
-  return { cronograma, actualizado_por: actor.uid, actualizado_en: ahora }
+  if (cambiadas.length === 0) return null
+  const porDia = (t: Timestamp | null) => {
+    const dia = diaLocal(t)
+    return dia === null ? null : { toMillis: () => dia } as Timestamp
+  }
+  if (!ordenCronogramaValido({
+    manifestacion: porDia(cronograma.manifestacion),
+    sorteo: porDia(cronograma.sorteo),
+    cierre: porDia(cronograma.cierre),
+  })) return null
+  const registro: RegistroManifestacion | null = cronograma.manifestacion === null
+    ? null
+    : { por: actor.uid, en: ahora, fuente: 'portal' }
+  return {
+    cronograma,
+    ...(cambiadas.includes('manifestacion') ? { manifestacion_registro: registro } : {}),
+    actualizado_por: actor.uid,
+    actualizado_en: ahora,
+  }
+}
+
+/** La medianoche local del día en que cae un `Timestamp`, en milisegundos. */
+function diaLocal(t: Timestamp | null | undefined): number | null {
+  const ms = t?.toMillis?.()
+  return ms === undefined ? null : new Date(ms).setHours(0, 0, 0, 0)
 }
 
 export function patchAvanzarLicitacion(

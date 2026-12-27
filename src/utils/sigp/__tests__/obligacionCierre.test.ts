@@ -20,6 +20,7 @@ import {
   construirAviso, idAviso, TIPO_AVISO_CIERRE,
   resumenVacio, resumenLegibleObligacion, indicadoresLectura, tasaAvisosAbiertos,
   UMBRAL_REVISION_CANAL,
+  planearAvisoManifestacion,
 } from '../obligacionCierre'
 import type {
   ProcesoParaAviso, ProyeccionAviso, UsuarioParaAviso, PlanAviso, Destinatarios,
@@ -805,7 +806,7 @@ describe('el resumen de la corrida', () => {
       ...resumenVacio('2026-12-04'),
       vigilados: 20, avisados: 2, notificaciones: 4,
       sin_fecha_cierre: 5, sin_fecha_cierre_ids: ['a', 'b', 'c', 'd', 'e'],
-      por_nivel: { T3: 2, T1: 0, T0: 0 },
+      por_nivel: { T3: 2, T1: 0, T0: 0, M3: 0, M1: 0 },
     }
     const frase = resumenLegibleObligacion(r)
     expect(frase).toContain('5 proceso(s) vigilados SIN fecha de cierre')
@@ -816,7 +817,7 @@ describe('el resumen de la corrida', () => {
     const r = {
       ...resumenVacio('2026-12-04'),
       vigilados: 3, avisados: 3, notificaciones: 6,
-      por_nivel: { T3: 1, T1: 1, T0: 1 },
+      por_nivel: { T3: 1, T1: 1, T0: 1, M3: 0, M1: 0 },
       cerrados_sin_movimiento: 1,
       roles_faltantes: ['gerencia_administrativa'],
       canal_roto: 1,
@@ -833,7 +834,7 @@ describe('el resumen de la corrida', () => {
   it('una corrida normal no anuncia lo que no pasó', () => {
     const frase = resumenLegibleObligacion({
       ...resumenVacio('2026-12-04'), vigilados: 8, avisados: 1, notificaciones: 2,
-      por_nivel: { T3: 1, T1: 0, T0: 0 },
+      por_nivel: { T3: 1, T1: 0, T0: 0, M3: 0, M1: 0 },
     })
     expect(frase).not.toContain('SIN fecha')
     expect(frase).not.toContain('SIN MOVIMIENTO')
@@ -942,5 +943,119 @@ describe('lo que todavía no recibe ofertas no genera avisos de cierre', () => {
         null, '2026-12-28')
       expect(plan).toMatchObject({ enviar: false, nivel: null, motivo: 'sin_ofertas_aun' })
     }
+  })
+})
+
+/**
+ * El eje de la MANIFESTACIÓN (27-dic-2026). Avisa a 3 y 1 día hábil del plazo
+ * para manifestar interés, que en menor cuantía es la fecha que manda: sin
+ * manifestar a tiempo no hay a qué presentarse aunque el cierre esté lejos.
+ */
+describe('avisos de manifestación', () => {
+  // 2026-12-28 es lunes; 2026-12-25 fue festivo (Navidad).
+  const mc = (extra: Partial<ProcesoParaAviso> = {}) => proceso({
+    modalidad: 'menor_cuantia', cierre_iso: '2027-01-30',
+    manifestacion_iso: '2026-12-30', ...extra,
+  })
+
+  it('no avisa fuera de menor cuantía', () => {
+    const plan = planearAvisoManifestacion(
+      mc({ modalidad: 'minima_cuantia' }), null, '2026-12-28')
+    expect(plan).toMatchObject({ enviar: false, motivo: 'sin_manifestacion' })
+  })
+
+  it('se APAGA al manifestar, y al descartar', () => {
+    // No hay marca que mantener: el estado lo apaga solo.
+    for (const estado of ['manifestada', 'descartada', 'presentada'] as const) {
+      expect(planearAvisoManifestacion(mc({ estado }), null, '2026-12-28'))
+        .toMatchObject({ enviar: false, motivo: 'sin_manifestacion' })
+    }
+  })
+
+  it('sin plazo conocido no inventa un aviso', () => {
+    expect(planearAvisoManifestacion(mc({ manifestacion_iso: null }), null, '2026-12-28'))
+      .toMatchObject({ enviar: false, motivo: 'sin_fecha_manifestacion' })
+  })
+
+  it('M3 a tres días hábiles o menos', () => {
+    const plan = planearAvisoManifestacion(mc(), null, '2026-12-28')
+    expect(plan.nivel).toBe('M3')
+    expect(plan.enviar).toBe(true)
+    expect(plan.utiles).toBe(diasHabilesLicitacion('2026-12-28', '2026-12-30'))
+  })
+
+  it('M1 el último día hábil, y el día del límite todavía avisa', () => {
+    expect(planearAvisoManifestacion(
+      mc({ manifestacion_iso: '2026-12-29' }), null, '2026-12-28').nivel).toBe('M1')
+    // El propio día del límite: queda 0 días hábiles y es el aviso que más
+    // importa, porque es el último momento en que manifestar sirve de algo.
+    const hoyMismo = planearAvisoManifestacion(
+      mc({ manifestacion_iso: '2026-12-28' }), null, '2026-12-28')
+    expect(hoyMismo).toMatchObject({ nivel: 'M1', enviar: true, utiles: 0 })
+  })
+
+  it('vencida NO manda nada: no existe M0', () => {
+    // La bandeja ya lo dice sola —cae en «Se vencieron»— y un aviso de «ya no
+    // alcanzaste» no habilita ninguna acción.
+    expect(planearAvisoManifestacion(
+      mc({ manifestacion_iso: '2026-12-23' }), null, '2026-12-28'))
+      .toMatchObject({ enviar: false, nivel: null, motivo: 'manifestacion_vencida' })
+  })
+
+  it('lejos del umbral todavía no avisa', () => {
+    expect(planearAvisoManifestacion(
+      mc({ manifestacion_iso: '2027-01-20' }), null, '2026-12-28'))
+      .toMatchObject({ enviar: false, motivo: 'lejos_del_umbral' })
+  })
+
+  it('M3 sale una vez; M1 vuelve cada día hábil', () => {
+    const p3 = mc()
+    const previa = {
+      ...proyeccionVacia(p3.id),
+      niveles: { M3: { ultimo_dia: '2026-12-28', veces: 1, roles: [], destinatarios: [], notificacion_ids: [] } },
+    }
+    expect(planearAvisoManifestacion(p3, previa, '2026-12-28'))
+      .toMatchObject({ enviar: false, motivo: 'ya_enviado' })
+
+    const p1 = mc({ manifestacion_iso: '2026-12-29' })
+    const conM1 = (dia: string) => ({
+      ...proyeccionVacia(p1.id),
+      niveles: { M1: { ultimo_dia: dia, veces: 1, roles: [], destinatarios: [], notificacion_ids: [] } },
+    })
+    // Dos corridas el mismo día no duplican…
+    expect(planearAvisoManifestacion(p1, conM1('2026-12-28'), '2026-12-28').enviar).toBe(false)
+    // …pero al día siguiente vuelve a salir.
+    expect(planearAvisoManifestacion(p1, conM1('2026-12-28'), '2026-12-29').enviar).toBe(true)
+  })
+
+  it('los destinatarios son los mismos del cierre', () => {
+    expect(ROLES_POR_NIVEL.M3).toEqual(ROLES_POR_NIVEL.T3)
+    expect(ROLES_POR_NIVEL.M1).toEqual(ROLES_POR_NIVEL.T1)
+  })
+
+  it('no estorba al eje del cierre: los niveles no se pisan en la proyección', () => {
+    // Un proceso puede estar a un día hábil de manifestar y a tres semanas del
+    // cierre: los dos planes se calculan sobre la MISMA proyección sin que uno
+    // marque al otro como enviado.
+    const p = mc({ manifestacion_iso: '2026-12-29', cierre_iso: '2027-01-30' })
+    const previa = {
+      ...proyeccionVacia(p.id),
+      niveles: { M1: { ultimo_dia: '2026-12-28', veces: 1, roles: [], destinatarios: [], notificacion_ids: [] } },
+    }
+    expect(planearAviso(p, previa, '2026-12-28').motivo).toBe('lejos_del_umbral')
+    expect(planearAvisoManifestacion(p, previa, '2026-12-28').motivo).toBe('ya_enviado')
+  })
+
+  it('el texto nombra el plazo correcto y no habla de incumplimiento', () => {
+    const p = mc({ manifestacion_iso: '2026-12-30' })
+    const titulo = tituloAviso('M3', 2, p)
+    const mensaje = mensajeAviso('M3', 2, p)
+    expect(titulo).toContain('Manifestar interés')
+    expect(mensaje).toContain('2026-12-30')
+    expect(mensaje).toContain('manifestar interés')
+    for (const prohibido of ['incumpl', 'Incumpl']) {
+      expect(titulo + mensaje).not.toContain(prohibido)
+    }
+    expect(tituloAviso('M1', 0, p)).toContain('HOY es el último día')
   })
 })

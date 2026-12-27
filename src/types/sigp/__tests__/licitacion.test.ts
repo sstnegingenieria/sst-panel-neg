@@ -1246,6 +1246,51 @@ describe('patchCronogramaManual', () => {
     )).toBeNull()
   })
 
+  const aLas = (iso: string, hora: number) => {
+    const d = new Date(`${iso}T00:00:00`)
+    d.setHours(hora)
+    return { toDate: () => d, toMillis: () => d.getTime() } as unknown as ReturnType<typeof dia>
+  }
+  const delRadar = {
+    ...CRONO_VACIO,
+    manifestacion: aLas('2026-11-15', 15),
+    cierre: aLas('2026-11-20', 9),
+  }
+
+  it('el mismo día a otra hora no es un cambio: gana la hora guardada', () => {
+    expect(patchCronogramaManual(
+      { cronograma: delRadar },
+      { manifestacion: aLas('2026-11-15', 12), cierre: aLas('2026-11-20', 12) },
+      ACTOR_K, AHORA,
+    )).toBeNull()
+  })
+
+  it('el orden se juzga por día: una hora conservada no descarta la edición', () => {
+    const p = patchCronogramaManual(
+      { cronograma: delRadar },
+      { sorteo: aLas('2026-11-15', 12) },   // mismo día que el plazo de las 3 p. m.
+      ACTOR_K, AHORA,
+    )
+    expect(p?.cronograma.sorteo?.toMillis()).toBe(aLas('2026-11-15', 12).toMillis())
+    expect(p?.cronograma.manifestacion?.toMillis()).toBe(delRadar.manifestacion.toMillis())
+    // No se tocó la manifestación: su procedencia no se reclama.
+    expect(p).not.toHaveProperty('manifestacion_registro')
+  })
+
+  it('cambiar el día de la manifestación la deja como lectura del portal', () => {
+    const p = patchCronogramaManual(
+      { cronograma: delRadar }, { manifestacion: aLas('2026-11-16', 12) }, ACTOR_K, AHORA,
+    )
+    expect(p?.manifestacion_registro).toEqual({ por: ACTOR_K.uid, en: AHORA, fuente: 'portal' })
+  })
+
+  it('borrarla también borra su procedencia: no hay registro sin fecha', () => {
+    const p = patchCronogramaManual(
+      { cronograma: delRadar }, { manifestacion: null }, ACTOR_K, AHORA,
+    )
+    expect(p?.manifestacion_registro).toBeNull()
+  })
+
   it('sin actor no hay patch: toda escritura tiene autor', () => {
     expect(patchCronogramaManual(
       { cronograma: CRONO_VACIO }, { sorteo: dia('2026-11-17') }, { uid: '  ' }, AHORA,

@@ -1741,7 +1741,7 @@ describe('fechaQueGobierna', () => {
     toMillis: () => ms, toDate: () => new Date(ms),
   } as unknown as Timestamp)
   const dia = (iso: string, hora = '17:00') => tsp(new Date(`${iso}T${hora}:00Z`).getTime())
-  const mc = (extra: Partial<Licitacion>) => lic({
+  const mc = (extra: Partial<Licitacion> & { id?: string }) => lic({
     modalidad: 'menor_cuantia', estado: 'detectada', ...extra,
   })
   const cron = (manifestacion: Timestamp | null, cierre: Timestamp | null) =>

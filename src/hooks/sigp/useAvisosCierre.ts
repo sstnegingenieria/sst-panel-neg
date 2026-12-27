@@ -46,7 +46,7 @@ import {
 import { db } from '../../firebase/config'
 import { useAuth } from '../../contexts/AuthContext'
 import {
-  ROLES_DESTINATARIOS, TIPO_AVISO_CIERRE,
+  NIVELES_AVISO, ROLES_DESTINATARIOS, TIPO_AVISO_CIERRE,
 } from '../../utils/sigp/obligacionCierre'
 import type { NivelAviso } from '../../utils/sigp/obligacionCierre'
 import type { Rol } from '../../types/sigp/roles'
@@ -95,7 +95,7 @@ function normalizarAviso(id: string, raw: Record<string, unknown>): AvisoEnCampa
     leido_en_iso: aIso(raw.leido_en),
     ruta: typeof raw.ruta === 'string' && raw.ruta.startsWith('/') ? raw.ruta : null,
     licitacion_id: typeof raw.licitacion_id === 'string' ? raw.licitacion_id : null,
-    nivel: (['T3', 'T1', 'T0'] as const).includes(raw.nivel as NivelAviso)
+    nivel: NIVELES_AVISO.includes(raw.nivel as NivelAviso)
       ? (raw.nivel as NivelAviso) : null,
     dias_habiles_utiles: typeof raw.dias_habiles_utiles === 'number'
       ? raw.dias_habiles_utiles : null,
