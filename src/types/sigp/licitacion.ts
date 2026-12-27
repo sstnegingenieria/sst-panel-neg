@@ -597,6 +597,13 @@ export interface Licitacion {
   migrado: boolean
 
   /**
+   * Registro de prueba hecho durante la construcción. No sale en la bandeja ni
+   * cuenta en ninguna medida. Se marca con un acto de datos, nunca desde la
+   * pantalla. Ausente = no es de prueba.
+   */
+  de_prueba?: boolean
+
+  /**
    * Decisión MANUAL sobre la capacidad semanal (1.4). `null` = la licitación
    * cae donde la deje el orden por fecha de cierre (lo normal).
    *

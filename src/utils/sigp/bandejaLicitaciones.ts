@@ -35,6 +35,11 @@ export type SeccionBandeja =
    * bandeja pinta es `SECCIONES_BANDEJA`, que deliberadamente lo deja fuera.
    */
   | 'fuera_de_bandeja'
+  /**
+   * Lo del radar que se venció sin que nadie lo tomara. Tampoco es pestaña: se
+   * llega por un enlace y solo lo ve gerencia (ver `repartirVencidas`).
+   */
+  | 'vencidas'
 
 /**
  * Las pestañas QUE SE PINTAN. El radar va PRIMERO: es la cola de entrada, lo
@@ -76,7 +81,8 @@ export const SECCION_LABEL: Record<SeccionBandeja, string> = {
   activas: 'Activas',
   descartadas: 'Descartadas',
   cerradas: 'Cerradas',
-  fuera_de_bandeja: 'Anterior al panel (no se muestra)',
+  fuera_de_bandeja: 'Fuera de la bandeja (no se muestra)',
+  vencidas: 'Se vencieron',
 }
 
 /** Tope por defecto si `configuracion/licitaciones` no existe todavía. */
@@ -107,7 +113,8 @@ export const CAPACIDAD_SEMANAL_DEFAULT = 5
  */
 export function seccionDe(
   l: Pick<Licitacion, 'estado'>
-    & Partial<Pick<Licitacion, 'radar' | 'migrado'>>,
+    & Partial<Pick<Licitacion, 'radar' | 'migrado' | 'de_prueba' | 'cronograma'>>,
+  hoy: string = isoLocal(new Date()),
 ): SeccionBandeja {
   // ── `migrado` SE EVALÚA PRIMERO, y el orden es el cambio (26-dic-2026) ─────
   // Antes esta línea estaba al final, así que un histórico `descartada` caía en
@@ -115,14 +122,114 @@ export function seccionDe(
   // que no fuera ninguna de las dos. Ahora lo anterior al panel no aparece en
   // NINGUNA pestaña, que es lo que se pidió, y por eso la condición tiene que
   // ir antes que los dos terminales.
-  if (l.migrado === true) return 'fuera_de_bandeja'
+  if (l.migrado === true || l.de_prueba === true) return 'fuera_de_bandeja'
   if (l.estado === 'descartada') return 'descartadas'
   if (esLicitacionTerminal(l.estado)) return 'cerradas'
   // Los de `codigo_en_secundarios` entran al Radar NORMAL: la señal sigue en el
   // dato, pero no parte la cola en dos (ver `SECCION_LABEL`).
-  if (l.estado === 'detectada' && esDelRadar(l)) return 'radar'
+  if (l.estado === 'detectada' && esDelRadar(l)) {
+    // Lo vencido sale del Radar y de su contador: el Radar es lo que todavía
+    // se puede alcanzar. No se borra ni cambia de estado: cambia de vista.
+    return l.cronograma && fechaDeVencimiento({ cronograma: l.cronograma }, hoy) !== null
+      ? 'vencidas' : 'radar'
+  }
   return 'activas'
 }
+
+/**
+ * La fecha con la que un proceso se venció, o `null` si sigue vivo.
+ *
+ * Cuentan dos: el cierre de ofertas y la manifestación de interés que alguien
+ * haya escrito. La primera que pasó es la que lo sacó: sin manifestar a
+ * tiempo, el cierre ya no sirve de nada. El día del límite todavía está vivo.
+ */
+export function fechaDeVencimiento(
+  l: Pick<Licitacion, 'cronograma'>, hoy: string,
+): { fecha: string; por: 'manifestacion' | 'cierre' } | null {
+  const manif = l.cronograma.manifestacion?.toDate?.()
+  const candidatas: { fecha: string; por: 'manifestacion' | 'cierre' }[] = []
+  if (manif) candidatas.push({ fecha: isoLocal(manif), por: 'manifestacion' })
+  const cierre = cierreIsoDe(l)
+  if (cierre) candidatas.push({ fecha: cierre, por: 'cierre' })
+  return candidatas
+    .filter(c => c.fecha < hoy)
+    .sort((a, b) => a.fecha.localeCompare(b.fecha))[0] ?? null
+}
+
+/** Desde cuándo «Se vencieron» cuenta, si la configuración no dice otra cosa. */
+export const FECHA_ENTREGA_DEFAULT = '2027-01-04'
+
+/** Sanea la fecha de configuración: cualquier otra cosa cae al valor por defecto. */
+export function fechaEntregaValida(v: unknown): string {
+  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))
+    ? v
+    : FECHA_ENTREGA_DEFAULT
+}
+
+export interface FilaVencida {
+  l: LicitacionConId
+  fecha: string
+  por: 'manifestacion' | 'cierre'
+  /** `true` si ya estaba vencido el día en que entró al panel. */
+  llego_vencido: boolean
+}
+
+export interface RepartoVencidas {
+  /** Desde la entrega: el radar los trajo tarde. */
+  llegaron: FilaVencida[]
+  /** Desde la entrega: hubo tiempo y nadie los trabajó. */
+  esperando: FilaVencida[]
+  /** Vencidos antes de la entrega: se consultan aparte y no se le cargan a nadie. */
+  anteriores: FilaVencida[]
+}
+
+/** Arma la vista «Se vencieron». Recibe cualquier lista: filtra ella misma. */
+export function repartirVencidas(
+  ls: readonly LicitacionConId[], hoy: string, fechaEntrega: string,
+): RepartoVencidas {
+  const out: RepartoVencidas = { llegaron: [], esperando: [], anteriores: [] }
+  for (const l of ls) {
+    if (seccionDe(l, hoy) !== 'vencidas') continue
+    const v = fechaDeVencimiento(l, hoy)
+    if (!v) continue
+    const creado = l.creado_en?.toDate?.()
+    const fila: FilaVencida = {
+      l, ...v, llego_vencido: creado ? v.fecha < isoLocal(creado) : false,
+    }
+    if (v.fecha < fechaEntrega) out.anteriores.push(fila)
+    else if (fila.llego_vencido) out.llegaron.push(fila)
+    else out.esperando.push(fila)
+  }
+  const reciente = (a: FilaVencida, b: FilaVencida) =>
+    b.fecha.localeCompare(a.fecha) || a.l.numero_proceso.localeCompare(b.l.numero_proceso, 'es')
+  out.llegaron.sort(reciente)
+  out.esperando.sort(reciente)
+  out.anteriores.sort(reciente)
+  return out
+}
+
+/**
+ * ¿Hay que pedirle a alguien que mire en SECOP si todavía se puede manifestar?
+ *
+ * Toda menor cuantía del radar sin fecha de manifestación escrita: la fecha no
+ * está en los datos abiertos, y la fase guardada es la del día en que entró.
+ */
+export function pideVerificarManifestacion(
+  l: Pick<Licitacion, 'estado' | 'modalidad' | 'cronograma'>,
+): boolean {
+  return l.estado === 'detectada' && l.modalidad === 'menor_cuantia'
+    && l.cronograma.manifestacion == null
+}
+
+export const TEXTO_ALCANZABLE = {
+  verificar_manifestacion: 'Verifica en SECOP si todavía se puede manifestar interés',
+  sin_fecha: 'Sin fecha: verificar en SECOP',
+  llegaron: 'Llegaron vencidos',
+  llegaron_detalle: 'El radar los trajo cuando ya no había nada que hacer.',
+  esperando: 'Se vencieron esperando',
+  esperando_detalle: 'Hubo tiempo y nadie los trabajó.',
+  anteriores: 'Vencidos antes de la entrega',
+} as const
 
 /**
  * ── POR QUÉ LO ANTERIOR AL PANEL SALE DE TODAS LAS PESTAÑAS (26-dic-2026) ───
@@ -562,11 +669,12 @@ export function porQueNoAlcanza(
   if (v.vencida) return { motivo: 'plazo_vencido', frase: 'El plazo ya pasó' }
   if (v.insuficiente) {
     const d = v.dias_habiles ?? 0
+    const faltan = `hacen falta ${v.necesarios}`
     return {
       motivo: 'ventana_insuficiente',
       frase: d === 0
-        ? 'Cierra hoy: no da tiempo de armarla'
-        : `Quedan ${d} día${d === 1 ? '' : 's'} hábil${d === 1 ? '' : 'es'} y hacen falta ${v.necesarios}`,
+        ? `Plazo apretado: cierra hoy y ${faltan}`
+        : `Plazo apretado: ${d === 1 ? 'queda 1 día hábil' : `quedan ${d} días hábiles`}, ${faltan}`,
     }
   }
   return null
@@ -976,6 +1084,8 @@ export function capacidadSemanal(
   let vencidas_esperando = 0
   let nacieron_vencidas = 0
   for (const l of ls) {
+    // Los de prueba no miden nada.
+    if (l.de_prueba === true) continue
     const cierre = cierreIsoDe(l)
     if (!cierre || cierre >= hoy || cierre < desde) continue
     if (nacioVencida(l)) nacieron_vencidas++
@@ -1235,11 +1345,13 @@ export function esPrioritarioPara(
  * —la suma de las cinco entradas es la colección entera— y eso es lo que
  * permite verificar que al sacar lo anterior al panel no se perdió nada.
  */
-export function contarSecciones(ls: LicitacionConId[]): Record<SeccionBandeja, number> {
+export function contarSecciones(
+  ls: LicitacionConId[], hoy: string = isoLocal(new Date()),
+): Record<SeccionBandeja, number> {
   const out: Record<SeccionBandeja, number> = {
-    radar: 0, activas: 0, descartadas: 0, cerradas: 0, fuera_de_bandeja: 0,
+    radar: 0, activas: 0, descartadas: 0, cerradas: 0, fuera_de_bandeja: 0, vencidas: 0,
   }
-  for (const l of ls) out[seccionDe(l)]++
+  for (const l of ls) out[seccionDe(l, hoy)]++
   return out
 }
 

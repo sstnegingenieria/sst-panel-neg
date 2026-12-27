@@ -14,7 +14,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { collection, doc, getDoc, getDocs } from 'firebase/firestore'
 import { db } from '../../firebase/config'
 import type { LicitacionConId } from '../../utils/sigp/bandejaLicitaciones'
-import { CAPACIDAD_SEMANAL_DEFAULT } from '../../utils/sigp/bandejaLicitaciones'
+import {
+  CAPACIDAD_SEMANAL_DEFAULT, FECHA_ENTREGA_DEFAULT, fechaEntregaValida,
+} from '../../utils/sigp/bandejaLicitaciones'
 import { HORAS_UTILES_DIA_DEFAULT, horasUtilesValidas } from '../../utils/sigp/ventanaLicitacion'
 import type { RegistroSemaforoVersiones } from '../../types/sigp/semaforoVersiones'
 
@@ -22,6 +24,8 @@ export function useLicitaciones(habilitado: boolean) {
   const [licitaciones, setLicitaciones] = useState<LicitacionConId[]>([])
   const [cargando, setCargando] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // `true` desde que la primera lectura terminó: antes, una lista vacía no dice nada.
+  const [cargada, setCargada] = useState(false)
 
   const recargar = useCallback(async () => {
     if (!habilitado) return
@@ -35,12 +39,13 @@ export function useLicitaciones(habilitado: boolean) {
       setLicitaciones([])
     } finally {
       setCargando(false)
+      setCargada(true)
     }
   }, [habilitado])
 
   useEffect(() => { void recargar() }, [recargar])
 
-  return { licitaciones, cargando, error, recargar }
+  return { licitaciones, cargando, cargada, error, recargar }
 }
 
 /**
@@ -49,7 +54,8 @@ export function useLicitaciones(habilitado: boolean) {
  *
  *  · `capacidad_semanal` — cuántas licitaciones caben en una semana.
  *  · `horas_utiles_dia`  — horas que se dedican a UNA licitación en un día
- *    hábil; alimenta el reloj de ventana. Ver el comentario de
+ *    hábil; alimenta el reloj de ventana.
+ *  · `fecha_entrega`     — desde cuándo cuenta la vista «Se vencieron». Ver el comentario de
  *    `HORAS_UTILES_DIA_DEFAULT`: es un supuesto no medido y tampoco conoce
  *    los festivos colombianos (sesgo permisivo declarado).
  *
@@ -62,20 +68,25 @@ export function useConfigLicitaciones(habilitado: boolean) {
   const [capacidad, setCapacidad] = useState(CAPACIDAD_SEMANAL_DEFAULT)
   const [horasUtilesDia, setHorasUtilesDia] = useState(HORAS_UTILES_DIA_DEFAULT)
   const [cargada, setCargada] = useState(false)
+  const [fechaEntrega, setFechaEntrega] = useState(FECHA_ENTREGA_DEFAULT)
 
   const recargar = useCallback(async () => {
     if (!habilitado) return
     try {
       const s = await getDoc(doc(db, 'configuracion', 'licitaciones'))
       const d = s.exists()
-        ? (s.data() as { capacidad_semanal?: unknown; horas_utiles_dia?: unknown })
+        ? (s.data() as {
+            capacidad_semanal?: unknown; horas_utiles_dia?: unknown; fecha_entrega?: unknown
+          })
         : {}
+      setFechaEntrega(fechaEntregaValida(d.fecha_entrega))
       const cap = d.capacidad_semanal
       setCapacidad(typeof cap === 'number' && cap > 0 ? Math.floor(cap) : CAPACIDAD_SEMANAL_DEFAULT)
       setHorasUtilesDia(horasUtilesValidas(d.horas_utiles_dia))
     } catch {
       setCapacidad(CAPACIDAD_SEMANAL_DEFAULT)
       setHorasUtilesDia(HORAS_UTILES_DIA_DEFAULT)
+      setFechaEntrega(FECHA_ENTREGA_DEFAULT)
     } finally {
       setCargada(true)
     }
@@ -83,7 +94,7 @@ export function useConfigLicitaciones(habilitado: boolean) {
 
   useEffect(() => { void recargar() }, [recargar])
 
-  return { capacidad, horasUtilesDia, cargada, recargar }
+  return { capacidad, horasUtilesDia, fechaEntrega, cargada, recargar }
 }
 
 /**

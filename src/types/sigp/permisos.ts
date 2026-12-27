@@ -450,6 +450,13 @@ export const ROLES_CIERRA_REVISION_GERENCIA: Rol[] = [
 export const cierraRevisionGerenciaUI = (rol: string | undefined) =>
   en(rol, ROLES_CIERRA_REVISION_GERENCIA)
 
+// Quién ve «Se vencieron»: lo que el área dejó pasar. Es un filtro de PANTALLA,
+// no una frontera: los cinco roles del módulo pueden leer los documentos.
+export const ROLES_VE_VENCIDOS: Rol[] = [
+  'gerencia_general', 'gerencia_administrativa', 'admin',
+]
+export const veVencidosUI = (rol: string | undefined) => en(rol, ROLES_VE_VENCIDOS)
+
 // Quién ASIGNA el responsable de una licitación (Cambio A, 26-dic-2026).
 // Espejo de `asignaLicitacion()` en firestore.rules.
 //

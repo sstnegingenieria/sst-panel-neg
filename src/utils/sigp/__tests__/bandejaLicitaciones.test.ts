@@ -13,6 +13,8 @@ import {
   lecturaDeLaFuente, FRASE_FUENTE,
   clasificarManifestacion, manifestacionAbiertaAlDetectar,
   repartirPorPrioridad, esPrioritarioPara, TEXTO_ASIGNACION,
+  fechaDeVencimiento, repartirVencidas, pideVerificarManifestacion,
+  fechaEntregaValida, FECHA_ENTREGA_DEFAULT,
   enRevisionDeGerencia, compuertaManifestacion, TEXTO_MANIFESTACION,
   FASE_MANIFESTACION, FASE_PRESENTACION_OFERTA,
 } from '../bandejaLicitaciones'
@@ -382,6 +384,7 @@ describe('coincideBusqueda / contarSecciones', () => {
     ])
     expect(c).toEqual({
       radar: 2, activas: 1, descartadas: 1, cerradas: 2, fuera_de_bandeja: 2,
+      vencidas: 0,
     })
     // LA PROPIEDAD QUE IMPORTA: no se pierde ni un documento al sacar lo
     // anterior al panel — la suma de las secciones es el total que entró.
@@ -692,7 +695,7 @@ describe('porQueNoAlcanza', () => {
     // distinción del día civil— y son igual de intrabajables.
     const r = porQueNoAlcanza(conFase(HOY, 'minima_cuantia', 'Presentación de oferta', []), HOY, HU)
     expect(r?.motivo).toBe('ventana_insuficiente')
-    expect(r?.frase).toBe('Cierra hoy: no da tiempo de armarla')
+    expect(r?.frase).toBe('Plazo apretado: cierra hoy y hacen falta 1')
   })
 
   it('con tiempo de sobra devuelve null', () => {
@@ -1567,5 +1570,115 @@ describe('instrucción 15 — el inferido se marca, el muerto confirmado no entr
     expect(nacioVencida(inferido)).toBe(false)
     // el que no tiene dato duro queda marcado, no suprimido
     expect(clasificarManifestacion(inferido, HOY_M)).toBe('sin_confirmar')
+  })
+})
+
+// ── Radar solo con lo alcanzable ───────────────────────────────────────────
+
+describe('lo vencido sale del Radar', () => {
+  const HOY_V = '2026-12-27'
+  const ENTREGA = '2026-12-20'
+  const fecha = (iso: string) => {
+    const d = new Date(`${iso}T12:00:00`)
+    return { toMillis: () => d.getTime(), toDate: () => d } as unknown as Timestamp
+  }
+  const radarDoc = (
+    o: { cierre?: string | null; manif?: string; creado?: string }
+      & Partial<Licitacion> & { id?: string },
+  ) => {
+    const { cierre = null, manif, creado = '2026-12-01', ...extra } = o
+    return lic({
+      estado: 'detectada',
+      modalidad: 'menor_cuantia',
+      radar: {
+        senal: 'texto_coincide', terminos: ['redes'], vocabulario_version: 'v1.0',
+        corrida: 'c1', fase: null, fases_previas: [], portafolio: null,
+        origen_fecha: 'publicacion',
+      },
+      creado_en: fecha(creado),
+      cronograma: {
+        publicacion: null, sorteo: null, adjudicacion: null,
+        manifestacion: manif ? fecha(manif) : null,
+        cierre: cierre ? fecha(cierre) : null,
+      },
+      ...extra,
+    })
+  }
+
+  it('el día del cierre todavía está en el Radar; al siguiente sale', () => {
+    const l = radarDoc({ cierre: HOY_V })
+    expect(seccionDe(l, HOY_V)).toBe('radar')
+    expect(seccionDe(l, '2026-12-28')).toBe('vencidas')
+  })
+
+  it('sin fecha de cierre se queda en el Radar', () => {
+    expect(seccionDe(radarDoc({ cierre: null }), HOY_V)).toBe('radar')
+  })
+
+  it('con la manifestación escrita ya pasada sale, aunque el cierre siga vivo', () => {
+    const l = radarDoc({ cierre: '2027-01-15', manif: '2026-12-22' })
+    expect(seccionDe(l, HOY_V)).toBe('vencidas')
+    expect(fechaDeVencimiento(l, HOY_V)).toEqual({ fecha: '2026-12-22', por: 'manifestacion' })
+  })
+
+  it('si NEG ya lo tomó, la manifestación pasada no lo mueve', () => {
+    const l = radarDoc({ cierre: '2026-12-01', manif: '2026-11-25', estado: 'manifestada' })
+    expect(seccionDe(l, HOY_V)).toBe('activas')
+  })
+
+  it('Radar + Se vencieron suman lo de antes: ninguno se pierde', () => {
+    const ls = [
+      radarDoc({ cierre: '2027-01-10' }),
+      radarDoc({ cierre: null }),
+      radarDoc({ cierre: '2026-12-01' }),
+      radarDoc({ cierre: '2026-12-22', creado: '2026-12-24' }),
+      radarDoc({ cierre: '2027-01-15', manif: '2026-12-22' }),
+    ]
+    const c = contarSecciones(ls, HOY_V)
+    expect(c.radar).toBe(2)
+    expect(c.vencidas).toBe(3)
+    expect(c.radar + c.vencidas).toBe(ls.length)
+  })
+
+  it('separa lo que llegó vencido, lo que esperó y lo anterior a la entrega', () => {
+    const v = repartirVencidas([
+      radarDoc({ id: 'viejo', cierre: '2026-12-01' }),
+      radarDoc({ id: 'espero', cierre: '2026-12-22' }),
+      radarDoc({ id: 'tarde', cierre: '2026-12-22', creado: '2026-12-24' }),
+      radarDoc({ id: 'vivo', cierre: '2027-01-10' }),
+    ], HOY_V, ENTREGA)
+    expect(v.esperando.map(f => f.l.id)).toEqual(['espero'])
+    expect(v.llegaron.map(f => f.l.id)).toEqual(['tarde'])
+    expect(v.anteriores.map(f => f.l.id)).toEqual(['viejo'])
+  })
+
+  it('el vencido el mismo día de la entrega ya cuenta', () => {
+    const v = repartirVencidas([radarDoc({ cierre: ENTREGA })], HOY_V, ENTREGA)
+    expect(v.esperando).toHaveLength(1)
+    expect(v.anteriores).toHaveLength(0)
+  })
+
+  it('los registros de prueba no salen en ninguna parte', () => {
+    const l = radarDoc({ cierre: '2026-12-22', de_prueba: true })
+    expect(seccionDe(l, HOY_V)).toBe('fuera_de_bandeja')
+    expect(seccionDe({ estado: 'en_evaluacion', de_prueba: true })).toBe('fuera_de_bandeja')
+    expect(repartirVencidas([l], HOY_V, ENTREGA).esperando).toHaveLength(0)
+    expect(capacidadSemanal([l], HOY_V)).toMatchObject({
+      vencidas_esperando: 0, nacieron_vencidas: 0,
+    })
+  })
+
+  it('toda menor cuantía sin fecha de manifestación pide verificarla', () => {
+    expect(pideVerificarManifestacion(radarDoc({}))).toBe(true)
+    expect(pideVerificarManifestacion(radarDoc({ manif: '2027-01-05' }))).toBe(false)
+    expect(pideVerificarManifestacion(radarDoc({ modalidad: 'minima_cuantia' }))).toBe(false)
+    expect(pideVerificarManifestacion(radarDoc({ estado: 'en_evaluacion' }))).toBe(false)
+  })
+
+  it('la fecha de entrega mal escrita cae al valor por defecto', () => {
+    expect(fechaEntregaValida('2027-01-12')).toBe('2027-01-12')
+    for (const malo of [undefined, null, 20270104, '4-ene', '2027-13-40']) {
+      expect(fechaEntregaValida(malo)).toBe(FECHA_ENTREGA_DEFAULT)
+    }
   })
 })
