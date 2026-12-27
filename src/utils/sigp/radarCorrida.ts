@@ -284,9 +284,18 @@ void _TODOS_LOS_CAMPOS
  * la fecha de manifestación se la BORRABA — en silencio, y sin que nadie
  * pudiera notarlo hasta necesitarla.
  *
- * El límite de manifestación no existe en datos abiertos (medido: 85,8 % de
- * 10.421 procesos). O sea: si una persona lo escribe, es el ÚNICO lugar donde
- * existe. Pisarlo no es perder un refresco, es perder el dato.
+ * ── ACTUALIZACIÓN (27-dic-2026): el límite de manifestación SÍ existe ──────
+ * Decía acá que no existe en datos abiertos (medido: 85,8 % de 10.421 procesos
+ * sin él). Esa medición era sobre `p6dx-8zbt`, que efectivamente no lo trae;
+ * el dataset que lo trae es `f3ev-294c`, y ahí está lleno en los 1.661
+ * procesos de menor cuantía publicados del 1 al 22 de diciembre de 2026 (ver
+ * `cronogramaAbierto.ts`).
+ *
+ * La regla de abajo NO cambia, y ahora importa más: lo que escribe una persona
+ * es una lectura del portal —con sus adendas— y el dato abierto es una copia
+ * que puede ir atrasada. Quién puede escribir qué lo decide
+ * `decidirManifestacion`; acá solo se garantiza que el origen no VACÍE lo que
+ * alguien llenó.
  *
  * La regla es asimétrica a propósito, y es la misma de `completarSiFalta`:
  * el origen puede LLENAR un hueco, nunca VACIAR lo que alguien lleno.
@@ -576,13 +585,40 @@ export function fechasATimestamp<T>(
   return {
     ...doc,
     cronograma: {
-      publicacion: c.publicacion === null ? null : hacer(c.publicacion),
-      manifestacion: null,
-      sorteo: null,
-      cierre: c.cierre === null ? null : hacer(c.cierre),
-      adjudicacion: null,
+      publicacion: convertir(c.publicacion, hacer),
+      manifestacion: convertir(c.manifestacion, hacer),
+      sorteo: convertir(c.sorteo, hacer),
+      cierre: convertir(c.cierre, hacer),
+      adjudicacion: convertir(c.adjudicacion, hacer),
     },
   }
+}
+
+/**
+ * Convierte si es ISO, DEJA PASAR si ya es otra cosa.
+ *
+ * ── POR QUÉ NO DEVUELVE `null` Y YA (arreglo del 27-dic-2026) ──────────────
+ * Esta función se usa en DOS caminos y solo uno nace del mapeo:
+ *  · al CREAR, el documento viene del mapeo y las fechas son ISO o `null`;
+ *  · al REFRESCAR, `index.ts` le pasa el patch que ya pasó por
+ *    `preservandoLoDePersona` — y ahí `cronograma.manifestacion` puede traer
+ *    el `Timestamp` que una persona escribió, rescatado del documento viejo.
+ *
+ * Mientras acá decía `manifestacion: null` fijo, el segundo camino DESHACÍA
+ * el rescate: `preservandoLoDePersona` conservaba la fecha, y tres líneas
+ * después se escribía `null` encima. El propio docblock de
+ * `SUBCAMPOS_DE_PERSONA` cuenta el incidente que esa preservación vino a
+ * evitar; el arreglo estaba a medias y nadie lo notaba porque las pruebas
+ * comparaban ISO contra ISO sin pasar por el conversor.
+ *
+ * Que el campo entre o no al patch es decisión de `patchRadarSobreExistente`.
+ * Acá no se decide nada: se convierte lo que haya que convertir.
+ */
+function convertir<T>(valor: unknown, hacer: (iso: string) => T): T | null {
+  if (valor === null || valor === undefined) return null
+  if (typeof valor === 'string') return hacer(valor)
+  // Ya es un `Timestamp` preservado del documento existente: pasa tal cual.
+  return valor as T
 }
 
 // ── 3. El plan de escritura y el registro de la corrida ─────────────────────

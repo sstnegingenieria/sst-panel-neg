@@ -199,22 +199,70 @@ export interface CronogramaLicitacion {
  * contrastar con nada, y «¿de dónde salió esto?» es exactamente la pregunta
  * que alguien va a hacer cuando una fecha no cuadre con el portal.
  *
- * `fuente` es un literal con un solo valor a propósito. Hoy la única
- * procedencia legítima es el portal de SECOP —el dato no existe en datos
- * abiertos—, y dejarlo como `string` invitaría a escribir «correo» o «me
- * dijeron», que es justo lo que no debe sostener un dato que decide si un
- * proceso se puede presentar. Si algún día hay otra fuente legítima se
- * agrega al literal, y el compilador obliga a revisar cada lugar que lo lee.
+ * `fuente` es un literal CERRADO a propósito. Dejarlo como `string`
+ * invitaría a escribir «correo» o «me dijeron», que es justo lo que no debe
+ * sostener un dato que decide si un proceso se puede presentar. Cada vez que
+ * aparece una procedencia legítima se agrega al literal, y el compilador
+ * obliga a revisar cada lugar que lo lee.
  *
- * ES CAMPO PROTEGIDO: lo escribe una persona y el radar no lo toca nunca
- * (`CAMPOS_PROTEGIDOS` de `radarCorrida.ts`).
+ * ── `'dato_abierto'` (27-dic-2026) ──────────────────────────────────────
+ * Hasta hoy el único valor era `'portal'`, con el argumento de que «el dato no
+ * existe en datos abiertos». **Resultó que sí existe**: el dataset
+ * `f3ev-294c` trae `plazo_para_manifestaci_n` lleno en los 1.661 procesos de
+ * menor cuantía publicados del 1 al 22 de diciembre de 2026 (ver
+ * `cronogramaAbierto.ts`). El radar lo lee solo y ya no hay que copiarlo del
+ * portal proceso por proceso.
+ *
+ * Las dos procedencias NO valen lo mismo y por eso se distinguen:
+ *  · `'portal'` — lo leyó una persona en SECOP. **Gana siempre.** El radar no
+ *    lo pisa ni cuando el dato abierto dice otra cosa; cuando difieren, la
+ *    bandeja muestra las dos y la persona decide.
+ *  · `'dato_abierto'` — lo trajo la corrida. Es bueno para trabajar y se
+ *    refresca en cada corrida, pero no sustituye una lectura del portal: por
+ *    eso la fila lleva la leyenda que pide confirmarlo antes de decidir.
+ *
+ * SIGUE SIENDO CAMPO PROTEGIDO cuando la fuente es `'portal'`: lo escribe una
+ * persona y el radar no lo toca nunca (`CAMPOS_PROTEGIDOS` de
+ * `radarCorrida.ts`).
  */
 export interface RegistroManifestacion {
-  /** uid de quien lo registró. */
+  /** uid de quien lo registró, o `ACTOR_RADAR` si lo trajo la corrida. */
   por: string
   /** Cuándo se registró. NO es la fecha límite: esa va en el cronograma. */
   en: Timestamp
-  fuente: 'portal'
+  fuente: 'portal' | 'dato_abierto'
+}
+
+/**
+ * LO QUE EL DATO ABIERTO DICE DEL CRONOGRAMA, aparte (27-dic-2026).
+ *
+ * Esto NO vive dentro de `cronograma` y la separación es deliberada:
+ *
+ *  1. `cronograma.manifestacion` es la fecha que GOBIERNA — la que ordena la
+ *     bandeja y dispara los avisos. Si el radar escribiera ahí encima, una
+ *     fecha leída del portal por una persona desaparecería en la siguiente
+ *     corrida, que es exactamente lo que no puede pasar.
+ *  2. Teniendo las dos por separado, «si no coinciden se muestran las dos»
+ *     sale solo: no hay que guardar un histórico ni adivinar cuál era cuál.
+ *  3. Es campo del radar, refrescable, y no toca ningún campo protegido.
+ *
+ * `leido_en` es cuándo lo trajo la corrida, y es lo que sostiene la leyenda
+ * «Según dato abierto del [fecha]» de la bandeja. Sin esa fecha la leyenda
+ * sería un adorno: lo que la hace útil es saber si el dato es de esta mañana
+ * o de hace tres semanas.
+ */
+export interface CronogramaAbiertoLicitacion {
+  /** Plazo de manifestación de interés según `f3ev-294c`. */
+  manifestacion: Timestamp | null
+  /** Realización del sorteo según `f3ev-294c`. */
+  sorteo: Timestamp | null
+  /** Cuándo lo leyó la corrida. */
+  leido_en: Timestamp
+  /**
+   * Las filas del proceso se contradicen entre sí: no se guardó fecha. La
+   * bandeja sigue pidiendo verificar en SECOP.
+   */
+  en_conflicto: boolean
 }
 
 /**
@@ -548,7 +596,7 @@ export interface Licitacion {
   semaforo_calculado_en: Timestamp
   override_manual: OverrideSemaforo | null
 
-  // ── Manifestación de interés: la fecha que no está en la fuente (v1.2) ──
+  // ── Manifestación de interés (v1.2; el dato abierto llegó el 27-dic) ──
   /**
    * Procedencia de `cronograma.manifestacion`. `null` = la fecha no se ha
    * registrado (o se registró antes de que este campo existiera, que para
@@ -557,6 +605,14 @@ export interface Licitacion {
    * Opcional porque los documentos que ya están en producción no lo tienen.
    */
   manifestacion_registro?: RegistroManifestacion | null
+  /**
+   * Lo que el dato abierto dice del cronograma, aparte de lo que gobierna.
+   * Ver `CronogramaAbiertoLicitacion` para por qué va separado.
+   *
+   * Opcional: lo escribe la corrida, así que los documentos anteriores a este
+   * cambio no lo tienen hasta que la corrida los relea.
+   */
+  cronograma_abierto?: CronogramaAbiertoLicitacion | null
   /**
    * Cola de revisión de gerencia. `null` o ausente = este proceso no está en
    * ella. Ver `RevisionGerencia` y `requiereRevisionGerencia`.
@@ -1074,6 +1130,16 @@ export function ordenCronogramaValido(f: FechasCronograma): boolean {
  *
  * Solo toca las claves que vienen en `fechas`: lo que no se menciona no se
  * mueve. `null` explícito SÍ limpia — es una persona diciendo "me equivoqué".
+ *
+ * ── SE COMPARA POR DÍA, NO POR INSTANTE ────────────────────────
+ * El formulario no pide hora: devuelve las 12:00 del día. Si el día es el que
+ * ya estaba guardado, nadie cambió nada y se conserva el `Timestamp` original,
+ * que puede traer la hora real del plazo (dato abierto). Reescribirlo a las
+ * 12:00 puede dejar una fecha MÁS TARDE que el plazo verdadero. El orden
+ * también se juzga por día, igual que en el formulario.
+ *
+ * Si el día de la manifestación sí cambió, pasa a ser lectura de una persona
+ * (`'portal'`); si se borró, se borra su procedencia.
  */
 export function patchCronogramaManual(
   l: Pick<Licitacion, 'cronograma'>, fechas: FechasCronograma,
@@ -1081,17 +1147,39 @@ export function patchCronogramaManual(
 ) {
   if (!actor.uid.trim()) return null
   const cronograma = { ...l.cronograma }
-  let toco = false
+  const cambiadas: (keyof FechasCronograma)[] = []
   for (const k of ['manifestacion', 'sorteo', 'cierre'] as const) {
     if (!(k in fechas)) continue
     const v = fechas[k] ?? null
-    if ((cronograma[k]?.toMillis?.() ?? null) === (v?.toMillis?.() ?? null)) continue
+    if (diaLocal(cronograma[k]) === diaLocal(v)) continue
     cronograma[k] = v
-    toco = true
+    cambiadas.push(k)
   }
-  if (!toco) return null
-  if (!ordenCronogramaValido(cronograma)) return null
-  return { cronograma, actualizado_por: actor.uid, actualizado_en: ahora }
+  if (cambiadas.length === 0) return null
+  const porDia = (t: Timestamp | null) => {
+    const dia = diaLocal(t)
+    return dia === null ? null : { toMillis: () => dia } as Timestamp
+  }
+  if (!ordenCronogramaValido({
+    manifestacion: porDia(cronograma.manifestacion),
+    sorteo: porDia(cronograma.sorteo),
+    cierre: porDia(cronograma.cierre),
+  })) return null
+  const registro: RegistroManifestacion | null = cronograma.manifestacion === null
+    ? null
+    : { por: actor.uid, en: ahora, fuente: 'portal' }
+  return {
+    cronograma,
+    ...(cambiadas.includes('manifestacion') ? { manifestacion_registro: registro } : {}),
+    actualizado_por: actor.uid,
+    actualizado_en: ahora,
+  }
+}
+
+/** La medianoche local del día en que cae un `Timestamp`, en milisegundos. */
+function diaLocal(t: Timestamp | null | undefined): number | null {
+  const ms = t?.toMillis?.()
+  return ms === undefined ? null : new Date(ms).setHours(0, 0, 0, 0)
 }
 
 export function patchAvanzarLicitacion(

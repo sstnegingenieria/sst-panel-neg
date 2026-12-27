@@ -1249,3 +1249,53 @@ describe('dos fases del mismo proceso en la misma corrida', () => {
     expect(CAMPOS_PROTEGIDOS).toContain('radar')
   })
 })
+
+/**
+ * El refresco borraba la fecha de manifestación escrita a mano (27-dic-2026).
+ *
+ * `preservandoLoDePersona` la rescataba del documento viejo y
+ * `fechasATimestamp` la volvía a poner en `null` tres líneas después, en el
+ * camino de refresco de `functions-radar/src/index.ts`. Las pruebas no lo
+ * veían porque comparaban ISO contra ISO sin pasar por el conversor.
+ */
+describe('la fecha de manifestación sobrevive al refresco', () => {
+  // Un doble de `Timestamp`: lo que `preservandoLoDePersona` rescata del
+  // documento existente NO es una cadena ISO.
+  const ts = (iso: string) => ({ __ts: iso })
+  const aTs = (iso: string) => ts(iso)
+
+  it('fechasATimestamp deja pasar un Timestamp ya convertido', () => {
+    const patch = {
+      cronograma: {
+        publicacion: '2026-12-01T05:00:00.000Z',
+        manifestacion: ts('2027-01-06T22:00:00.000Z'),
+        sorteo: null,
+        cierre: '2027-01-08T19:00:00.000Z',
+        adjudicacion: null,
+      },
+    }
+    const salida = fechasATimestamp(patch as never, aTs)
+    expect(salida.cronograma.manifestacion).toEqual(ts('2027-01-06T22:00:00.000Z'))
+    // Y lo que sí era ISO se convirtió.
+    expect(salida.cronograma.cierre).toEqual(ts('2027-01-08T19:00:00.000Z'))
+    expect(salida.cronograma.sorteo).toBeNull()
+  })
+
+  it('el camino completo (preservar → convertir) conserva la fecha', () => {
+    const antes = {
+      publicacion: ts('2026-12-01T05:00:00.000Z'),
+      manifestacion: ts('2027-01-06T22:00:00.000Z'),
+      sorteo: null, cierre: ts('2027-01-08T19:00:00.000Z'), adjudicacion: null,
+    }
+    // Lo que trae el mapeo de `p6dx`: nunca la manifestación.
+    const delOrigen = {
+      publicacion: '2026-12-01T05:00:00.000Z',
+      manifestacion: null, sorteo: null,
+      cierre: '2027-01-09T19:00:00.000Z', adjudicacion: null,
+    }
+    const preservado = preservandoLoDePersona('cronograma', antes, delOrigen)
+    const escrito = fechasATimestamp({ cronograma: preservado } as never, aTs)
+    expect(escrito.cronograma.manifestacion).toEqual(ts('2027-01-06T22:00:00.000Z'))
+    expect(escrito.cronograma.cierre).toEqual(ts('2027-01-09T19:00:00.000Z'))
+  })
+})

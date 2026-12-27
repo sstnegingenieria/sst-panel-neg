@@ -157,9 +157,28 @@ export function siguienteDiaHabil(iso: string): string {
 // ── 3 · Los umbrales ────────────────────────────────────────────────────────
 
 /** `T3` heads-up · `T1` escalado · `T0` el cierre pasó sin movimiento. */
-export type NivelAviso = 'T3' | 'T1' | 'T0'
+/**
+ * Los niveles del CIERRE (T) y los de la MANIFESTACIÓN (M).
+ *
+ * Son dos ejes, no una escala: un mismo proceso puede estar a tres días
+ * hábiles de su plazo de manifestación y a tres semanas de su cierre. Por eso
+ * `M3`/`M1` no se intercalan con `T3`/`T1` — se planean aparte y se marcan
+ * aparte. Que compartan la proyección no los mezcla: está indexada por nivel.
+ *
+ * NO HAY `M0`, y es deliberado. `T0` dice «cerró sin movimiento» y es un
+ * reproche; una manifestación vencida no necesita reproche porque la bandeja
+ * ya lo dice sola —el proceso cae en «Se vencieron»— y un aviso de «ya no
+ * alcanzaste» no habilita ninguna acción.
+ */
+export type NivelAviso = 'T3' | 'T1' | 'T0' | 'M3' | 'M1'
 
-export const NIVELES_AVISO: NivelAviso[] = ['T3', 'T1', 'T0']
+export const NIVELES_AVISO: NivelAviso[] = ['T3', 'T1', 'T0', 'M3', 'M1']
+
+/** Los del cierre, en orden de urgencia creciente. */
+export const NIVELES_CIERRE: NivelAviso[] = ['T3', 'T1', 'T0']
+
+/** Los de la manifestación. */
+export const NIVELES_MANIFESTACION: NivelAviso[] = ['M3', 'M1']
 
 /**
  * Los umbrales aprobados el 3-dic-2026.
@@ -207,6 +226,11 @@ export const ROLES_POR_NIVEL: Record<NivelAviso, Rol[]> = {
   T3: ['gerencia_general', 'admin', 'operacion_comercial'],
   T1: ['gerencia_general', 'admin', 'gerencia_administrativa', 'operacion_comercial'],
   T0: ['gerencia_general', 'admin', 'gerencia_administrativa'],
+  // Los mismos destinatarios que el cierre (27-dic-2026): manifestar interés
+  // es una acción del frente comercial con supervisión de gerencia, igual que
+  // presentar. `M3`/`M1` calcan a `T3`/`T1`.
+  M3: ['gerencia_general', 'admin', 'operacion_comercial'],
+  M1: ['gerencia_general', 'admin', 'gerencia_administrativa', 'operacion_comercial'],
 }
 
 /**
@@ -226,6 +250,37 @@ export const ROL_RESPALDO: Rol = 'admin'
  * `planearAviso`), porque «por qué T3 nunca salió» es la pregunta que nadie
  * recuerda tres meses después.
  */
+/**
+ * Estados en los que todavía falta manifestar. Fuera de estos el aviso se
+ * APAGA: manifestada ya cumplió, y descartada o presentada salieron del juego.
+ * Es exactamente lo que pide «los avisos se apagan al manifestar o descartar»,
+ * y se apagan solos, sin marca que mantener.
+ */
+export const ESTADOS_CON_MANIFESTACION_PENDIENTE: EstadoLicitacion[] = [
+  'detectada', 'en_evaluacion', 'en_preparacion',
+]
+
+/**
+ * El nivel del aviso de MANIFESTACIÓN, o `null`.
+ *
+ * Mismos umbrales que el cierre (3 y 1 día hábil) y misma razón para que sean
+ * `<=`: con `==`, un festivo o una corrida caída saltan el umbral y el aviso
+ * nunca sale.
+ *
+ * Vencida NO genera nivel: no hay `M0` (ver `NivelAviso`). Y el día del límite
+ * cuenta como vivo, con `utiles = 0` → `M1`: ese es el aviso más importante de
+ * los dos, porque es el último momento en que manifestar sirve de algo.
+ */
+export function nivelDeAvisoManifestacion(
+  utiles: number | null, vencida: boolean,
+): NivelAviso | null {
+  if (vencida) return null
+  if (utiles === null) return null
+  if (utiles <= UMBRAL_T1) return 'M1'
+  if (utiles <= UMBRAL_T3) return 'M3'
+  return null
+}
+
 export function nivelDeAviso(
   utiles: number | null, cierreVencido: boolean, nacioVencido: boolean,
 ): NivelAviso | null {
@@ -379,6 +434,13 @@ export interface ProcesoParaAviso {
   creado_en_iso: string | null
   /** Proyecto de pliego o borrador: su fecha es provisional y no se avisa. */
   sin_recibir_ofertas: boolean
+  /**
+   * Plazo de manifestación de interés ('YYYY-MM-DD'), o `null` si no se
+   * conoce. Desde el 27-dic-2026 el radar lo trae del dato abierto.
+   */
+  manifestacion_iso?: string | null
+  /** La modalidad: solo en menor cuantía hay manifestación que avisar. */
+  modalidad?: string
 }
 
 /** Nombre corto del proceso: el consecutivo si ya se quemó, si no el número. */
@@ -395,6 +457,11 @@ export function tituloAviso(nivel: NivelAviso, utiles: number | null, p: Proceso
   const r = rotuloProceso(p)
   if (nivel === 'T0') return `⛔ Cerró sin movimiento · ${r}`
   const n = utiles ?? 0
+  if (nivel === 'M3' || nivel === 'M1') {
+    return n <= 0
+      ? `✋ HOY es el último día para manifestar interés · ${r}`
+      : `✋ Manifestar interés: ${n} día${n === 1 ? '' : 's'} hábil${n === 1 ? '' : 'es'} · ${r}`
+  }
   if (n <= 0) return `⏳ Cierra HOY · ${r}`
   return `⏳ Cierra en ${n} día${n === 1 ? '' : 's'} hábil${n === 1 ? '' : 'es'} · ${r}`
 }
@@ -413,6 +480,15 @@ export function mensajeAviso(nivel: NivelAviso, utiles: number | null, p: Proces
       + `Queda registrado como cierre sin movimiento. ${DECLARACION_HORA}`
   }
   const n = utiles ?? 0
+  if (nivel === 'M3' || nivel === 'M1') {
+    const plazoM = n <= 0
+      ? `el plazo para manifestar interés vence HOY (${p.manifestacion_iso})`
+      : `queda${n === 1 ? '' : 'n'} ${n} día${n === 1 ? '' : 's'} hábil${n === 1 ? '' : 'es'} `
+        + `para manifestar interés (hasta el ${p.manifestacion_iso})`
+    return `${cabeza} · ${plazoM}. Sin manifestar a tiempo no hay a qué `
+      + `presentarse, aunque el cierre sea el ${p.cierre_iso ?? 'sin fecha'}. `
+      + `Estado actual: ${estado}. ${DECLARACION_HORA}`
+  }
   const plazo = n <= 0
     ? `cierra HOY (${p.cierre_iso})`
     : `cierra el ${p.cierre_iso} · ${n} día${n === 1 ? '' : 's'} hábil${n === 1 ? '' : 'es'} útil${n === 1 ? '' : 'es'}`
@@ -478,6 +554,9 @@ export type MotivoSinAviso =
   | 'lejos_del_umbral'     // todavía no cruza T3
   | 'nacio_vencida'        // el cierre ya había pasado cuando se detectó
   | 'ya_enviado'           // T3/T0 son de un disparo; T1 ya salió hoy
+  | 'sin_manifestacion'     // no es menor cuantía, o ya manifestó/se descartó
+  | 'sin_fecha_manifestacion'  // menor cuantía sin plazo conocido
+  | 'manifestacion_vencida'    // el plazo ya pasó: no hay M0 que mandar
 
 export interface PlanAviso {
   licitacion_id: string
@@ -549,13 +628,76 @@ export function planearAviso(
 
   // Los niveles menos urgentes que nunca salieron quedan marcados como
   // superados: el registro dice por qué T3 no salió en vez de callarlo.
-  const orden: NivelAviso[] = ['T3', 'T1', 'T0']
+  const orden = NIVELES_CIERRE
   const omitir = orden
     .slice(0, orden.indexOf(nivel))
     .filter((n) => prev.niveles[n] === undefined && prev.omitidos[n] === undefined)
 
   return {
     ...base, utiles, vencido, nivel, enviar, omitir,
+    motivo: enviar ? null : 'ya_enviado',
+    roles: ROLES_POR_NIVEL[nivel],
+  }
+}
+
+/**
+ * EL PLAN DEL AVISO DE MANIFESTACIÓN, hoy. Decide, no escribe.
+ *
+ * Eje aparte del cierre, con la MISMA mecánica de idempotencia y sobre la
+ * MISMA proyección (está indexada por nivel, así que `M3` y `T3` no se
+ * estorban):
+ *  · **M3** sale UNA vez.
+ *  · **M1** sale CADA DÍA HÁBIL mientras siga faltando manifestar — mismo
+ *    argumento que `T1`: un aviso de un disparo se apaga por inacción, que es
+ *    justo lo que no puede pasar con el último día para manifestar.
+ *
+ * Se apaga solo: en cuanto el proceso pasa a `manifestada` (o se descarta, o
+ * se presenta) deja de estar en `ESTADOS_CON_MANIFESTACION_PENDIENTE` y no hay
+ * nada que recordar ni marca que limpiar.
+ *
+ * `sin_recibir_ofertas` NO lo frena, a diferencia del cierre. Ahí la razón era
+ * que la fecha de un proyecto de pliego es provisional; el plazo de
+ * manifestación, en cambio, es el que la entidad publicó para manifestar, y si
+ * pasa sin que nadie lo haga el proceso se perdió igual.
+ */
+export function planearAvisoManifestacion(
+  p: ProcesoParaAviso, proyeccion: ProyeccionAviso | null, hoyIso: string,
+): PlanAviso {
+  const prev = proyeccion ?? proyeccionVacia(p.id)
+  const base = {
+    licitacion_id: p.id, utiles: null as number | null, vencido: false,
+    nivel: null as NivelAviso | null, enviar: false, omitir: [] as NivelAviso[],
+    roles: [] as Rol[],
+  }
+  if (p.modalidad !== 'menor_cuantia'
+      || !ESTADOS_CON_MANIFESTACION_PENDIENTE.includes(p.estado)) {
+    return { ...base, motivo: 'sin_manifestacion' }
+  }
+  const fecha = p.manifestacion_iso ?? null
+  if (fecha === null) return { ...base, motivo: 'sin_fecha_manifestacion' }
+  if (fechaIsoAUtc(fecha) === null || fechaIsoAUtc(hoyIso) === null) {
+    return { ...base, motivo: 'fecha_invalida' }
+  }
+
+  const vencida = fecha < hoyIso
+  const utiles = vencida ? 0 : (diasHabilesLicitacion(hoyIso, fecha) ?? 0)
+  const nivel = nivelDeAvisoManifestacion(utiles, vencida)
+  if (nivel === null) {
+    return {
+      ...base, utiles, vencido: vencida,
+      motivo: vencida ? 'manifestacion_vencida' : 'lejos_del_umbral',
+    }
+  }
+
+  const yaSalio = prev.niveles[nivel]
+  const repetible = nivel === 'M1'
+  const enviar = yaSalio === undefined || (repetible && yaSalio.ultimo_dia !== hoyIso)
+  const omitir = NIVELES_MANIFESTACION
+    .slice(0, NIVELES_MANIFESTACION.indexOf(nivel))
+    .filter((x) => prev.niveles[x] === undefined && prev.omitidos[x] === undefined)
+
+  return {
+    ...base, utiles, vencido: vencida, nivel, enviar, omitir,
     motivo: enviar ? null : 'ya_enviado',
     roles: ROLES_POR_NIVEL[nivel],
   }
@@ -706,7 +848,7 @@ export const resumenVacio = (dia: string, diaNoHabil = false): ResumenObligacion
   nacieron_vencidas: 0,
   avisados: 0,
   notificaciones: 0,
-  por_nivel: { T3: 0, T1: 0, T0: 0 },
+  por_nivel: { T3: 0, T1: 0, T0: 0, M3: 0, M1: 0 },
   cerrados_sin_movimiento: 0,
   roles_faltantes: [],
   canal_roto: 0,
@@ -727,7 +869,8 @@ export function resumenLegibleObligacion(r: ResumenObligacion): string {
   }
   const partes = [
     `obligación ${r.dia}: ${r.vigilados} vigilado(s)`,
-    `${r.avisados} avisado(s) (T3 ${r.por_nivel.T3} · T1 ${r.por_nivel.T1} · T0 ${r.por_nivel.T0})`,
+    `${r.avisados} avisado(s) (T3 ${r.por_nivel.T3} · T1 ${r.por_nivel.T1} · T0 ${r.por_nivel.T0}`
+      + ` · manifestación M3 ${r.por_nivel.M3} · M1 ${r.por_nivel.M1})`,
     `${r.notificaciones} aviso(s) escrito(s)`,
   ]
   if (r.sin_fecha_cierre > 0) {
