@@ -12,6 +12,7 @@ import {
   fueraDeZonaPrincipal, ordenarZonaPrincipalPrimero, ETIQUETA_FUERA_DE_ZONA,
   lecturaDeLaFuente, FRASE_FUENTE,
   clasificarManifestacion, manifestacionAbiertaAlDetectar,
+  repartirPorPrioridad, esPrioritarioPara, TEXTO_ASIGNACION,
   enRevisionDeGerencia, compuertaManifestacion, TEXTO_MANIFESTACION,
   FASE_MANIFESTACION, FASE_PRESENTACION_OFERTA,
 } from '../bandejaLicitaciones'
@@ -83,9 +84,11 @@ describe('seccionDe', () => {
     expect(seccionDe({ estado: 'detectada', radar: null })).toBe('activas')
   })
 
-  it('lo detectado por pista secundaria va a SU cajon, no al Radar', () => {
-    // El cajon de menor confianza se separa por SEÑAL, no por estado: hasta
-    // hoy solo lo distinguia un chip ambar dentro de la misma lista.
+  it('lo detectado por pista secundaria va al RADAR NORMAL (26-dic-2026)', () => {
+    // Antes tenia cajon propio, separado por SEÑAL. Se quito: al comercial no
+    // le interesa COMO lo capto el radar, le interesa si lo puede trabajar, y
+    // la medicion de la primera semana (obra civil mal codificada, trabajo
+    // real de NEG) dice que ese cajon prometia menos valor del que tenia.
     const pista = {
       estado: 'detectada' as const,
       radar: {
@@ -94,12 +97,25 @@ describe('seccionDe', () => {
         fases_previas: [], portafolio: null, origen_fecha: 'publicacion' as const,
       },
     }
-    expect(seccionDe(pista)).toBe('pista_secundaria')
-    expect(SECCIONES_BANDEJA).toContain('pista_secundaria')
-    expect(SECCION_LABEL.pista_secundaria).toBe('Detectado por pista secundaria — revisar')
-    // Y NO dice «telecom»: la primera semana en produccion fue obra civil mal
-    // codificada, no telecom. La etiqueta no puede mentirle a quien la abre.
-    expect(SECCION_LABEL.pista_secundaria.toLowerCase()).not.toContain('telecom')
+    expect(seccionDe(pista)).toBe('radar')
+    // Mismo destino que cualquier otra señal del radar: ni cajon ni pestaña.
+    expect(SECCIONES_BANDEJA).not.toContain('pista_secundaria')
+    expect(Object.keys(SECCION_LABEL)).not.toContain('pista_secundaria')
+  })
+
+  it('LA SEÑAL NO SE BORRA: sigue en el dato para poder medir despues', () => {
+    // Punto 3 de la decision: se quita de la VISTA, no del documento. Sirve
+    // para medir cuantos de estos se trabajan y cuantos se descartan.
+    const pista = {
+      estado: 'detectada' as const,
+      radar: {
+        senal: 'codigo_en_secundarios' as const, terminos: ['adecuacion'],
+        vocabulario_version: 'v1.0', corrida: 'c1', fase: null,
+        fases_previas: [], portafolio: null, origen_fecha: 'publicacion' as const,
+      },
+    }
+    expect(pista.radar.senal).toBe('codigo_en_secundarios')
+    expect(seccionDe(pista)).toBe(seccionDe({ ...pista, radar: { ...pista.radar, senal: 'texto_coincide' } }))
   })
 
   it('un HISTÓRICO sin el campo `radar` NO se va al radar (llega undefined)', () => {
@@ -345,7 +361,7 @@ describe('coincideBusqueda / contarSecciones', () => {
     expect(coincideBusqueda(lic(), '   ')).toBe(true)
   })
 
-  it('los conteos cubren las SEIS secciones', () => {
+  it('los conteos cubren TODAS las secciones, incluida la que no se pinta', () => {
     const c = contarSecciones([
       lic({ estado: 'en_evaluacion' }),
       lic({
@@ -356,34 +372,49 @@ describe('coincideBusqueda / contarSecciones', () => {
       lic({ estado: 'descartada', motivo_descarte: 'SORTEO', activa: false }),
       lic({ estado: 'perdida', activa: false }),
       lic({ estado: 'adjudicada', activa: false }),
-      // Entró por pista secundaria: cuenta en SU cajón, no en el Radar.
+      // Entró por pista secundaria: cuenta en el RADAR, con los demás.
       lic({
         estado: 'detectada',
         radar: { senal: 'codigo_en_secundarios', terminos: ['adecuacion'], vocabulario_version: 'v1.0', corrida: 'c1', fase: null, fases_previas: [], portafolio: null, origen_fecha: 'publicacion' },
       }),
+      // Histórica DESCARTADA: antes contaba en Descartadas; ahora, fuera.
+      lic({ estado: 'descartada', motivo_descarte: 'SORTEO', activa: false, migrado: true }),
     ])
     expect(c).toEqual({
-      radar: 1, pista_secundaria: 1, activas: 1, registro_anterior: 1,
-      descartadas: 1, cerradas: 2,
+      radar: 2, activas: 1, descartadas: 1, cerradas: 2, fuera_de_bandeja: 2,
     })
+    // LA PROPIEDAD QUE IMPORTA: no se pierde ni un documento al sacar lo
+    // anterior al panel — la suma de las secciones es el total que entró.
+    expect(Object.values(c).reduce((a, b) => a + b, 0)).toBe(8)
   })
 })
 
-describe('las migradas salen de Activas (Acto 2-A)', () => {
-  it('una historica sin desenlace va a su propia seccion', () => {
+describe('lo anterior al panel sale de TODAS las pestañas (26-dic-2026)', () => {
+  it('una historica sin desenlace no sale en ninguna pestaña', () => {
     // Medido: Activas tenia 39 documentos y 38 eran del registro historico.
-    // Karen abria su cola de trabajo y 38 de 39 cosas no eran trabajo.
+    // Karen abria su cola de trabajo y 38 de 39 cosas no eran trabajo. Primero
+    // se apartaron en su propia pestaña; ahora salen de la bandeja entera.
     for (const e of ['manifestada', 'presentada', 'en_preparacion', 'detectada'] as const) {
-      expect(seccionDe({ estado: e, migrado: true }), e).toBe('registro_anterior')
+      expect(seccionDe({ estado: e, migrado: true }), e).toBe('fuera_de_bandeja')
     }
   })
 
-  it('pero una TERMINAL migrada sigue en cerradas, y una descartada en descartadas', () => {
-    // El orden de las guardas importa: el desenlace conocido gana sobre el
-    // origen. Una historica `perdida` SI tiene desenlace.
-    expect(seccionDe({ estado: 'perdida', migrado: true })).toBe('cerradas')
-    expect(seccionDe({ estado: 'adjudicada', migrado: true })).toBe('cerradas')
-    expect(seccionDe({ estado: 'descartada', migrado: true })).toBe('descartadas')
+  it('EL CAMBIO DE ORDEN: tampoco en Cerradas ni en Descartadas', () => {
+    // Esto es exactamente lo que se invirtio. Antes el desenlace conocido
+    // ganaba sobre el origen, asi que una historica `perdida` caia en Cerradas
+    // y una `descartada` en Descartadas. Ahora `migrado` se evalua PRIMERO.
+    // Consecuencia medida y aceptada: Cerradas arranca VACIA, porque lo
+    // cerrado que habia era justamente historico.
+    expect(seccionDe({ estado: 'perdida', migrado: true })).toBe('fuera_de_bandeja')
+    expect(seccionDe({ estado: 'adjudicada', migrado: true })).toBe('fuera_de_bandeja')
+    expect(seccionDe({ estado: 'descartada', migrado: true })).toBe('fuera_de_bandeja')
+  })
+
+  it('`fuera_de_bandeja` NO es una pestaña: no se pinta', () => {
+    // Existe como valor de `seccionDe` para que el conteo siga siendo total.
+    // Si alguien lo mete en SECCIONES_BANDEJA, vuelve a aparecer en pantalla.
+    expect(SECCIONES_BANDEJA).not.toContain('fuera_de_bandeja')
+    expect(SECCIONES_BANDEJA).toHaveLength(4)
   })
 
   it('CLAVE: el trabajo real de Karen NO se mueve', () => {
@@ -397,9 +428,13 @@ describe('las migradas salen de Activas (Acto 2-A)', () => {
     }
   })
 
-  it('una del RADAR migrada no existe, pero si existiera el radar gana', () => {
-    // Guarda de orden: `migrado` se evalua DESPUES del radar, asi que un
-    // documento del radar nunca se va a esta seccion por error.
+  it('una del RADAR migrada no existe en produccion, y si existiera queda fuera', () => {
+    // Guarda de orden, AL REVES que antes: `migrado` se evalua PRIMERO, asi
+    // que ni un documento del radar entra a la bandeja si viene del Excel.
+    // Verificado en produccion el 26-dic: los 372 migrados no son del radar
+    // (las 489 no migradas cubren radar, activas y descartadas completas), asi
+    // que este caso no mueve ningun documento real — es la guarda, no un
+    // cambio de comportamiento en vivo.
     const l = {
       estado: 'detectada' as const,
       migrado: true,
@@ -409,15 +444,91 @@ describe('las migradas salen de Activas (Acto 2-A)', () => {
         origen_fecha: 'publicacion' as const,
       },
     }
-    expect(seccionDe(l)).toBe('radar')
+    expect(seccionDe(l)).toBe('fuera_de_bandeja')
   })
 
-  it('la seccion tiene texto, y no dice «sin desenlace» como jerga', () => {
-    expect(SECCION_LABEL.registro_anterior).toBe('Del registro anterior')
-    expect(SECCIONES_BANDEJA).toContain('registro_anterior')
-    // Va DESPUES de activas: es historia, no cola de entrada.
-    expect(SECCIONES_BANDEJA.indexOf('registro_anterior'))
-      .toBeGreaterThan(SECCIONES_BANDEJA.indexOf('activas'))
+  it('la pestaña «Del registro anterior» ya no existe', () => {
+    expect(Object.keys(SECCION_LABEL)).not.toContain('registro_anterior')
+    expect(SECCIONES_BANDEJA).toEqual(['radar', 'activas', 'descartadas', 'cerradas'])
+  })
+
+  it('NADA SE BORRA: la marca sigue siendo lo unico que los aparta', () => {
+    // El dato no se toca. El mismo documento sin la marca es trabajo normal.
+    const h = { estado: 'manifestada' as const }
+    expect(seccionDe({ ...h, migrado: true })).toBe('fuera_de_bandeja')
+    expect(seccionDe({ ...h, migrado: false })).toBe('activas')
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LA ASIGNACIÓN ES PRIORIDAD, NO REPARTO (26-dic-2026)
+//
+// Pedro revisa procesos para ayudar a Karen; si admite uno, se lo pasa como
+// PRIORITARIO. Hoy todos los procesos son de Karen, asignados o no. Lo que
+// estas pruebas fijan es que priorizar no esconde nada: reordena.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('repartirPorPrioridad', () => {
+  const REG = { por: 'uid-pedro', por_nombre: 'Pedro', en: AHORA }
+  const mio = (id: string, cierre: number | null = null) => lic({
+    id, responsable_uid: 'uid-karen', asignacion_registro: REG,
+    cronograma: { publicacion: null, manifestacion: null, sorteo: null, adjudicacion: null,
+      cierre: cierre === null ? null : ts(cierre) },
+  })
+  const ajeno = (id: string) => lic({ id, responsable_uid: 'otro', asignacion_registro: REG })
+  const suelto = (id: string) => lic({ id, responsable_uid: 'uid-karen', asignacion_registro: null })
+
+  it('lo asignado a quien mira va ARRIBA, cierre mas proximo primero', () => {
+    const r = repartirPorPrioridad(
+      [suelto('a'), mio('tarde', 9_000_000), ajeno('b'), mio('pronto', 2_000_000)],
+      'uid-karen',
+    )
+    expect(r.prioritarios.map(l => l.id)).toEqual(['pronto', 'tarde'])
+  })
+
+  it('EL RESTO CONSERVA SU ORDEN: quien llama ya lo decidio', () => {
+    // Capacidad de la semana, los tres grupos del radar, el orden por cierre:
+    // todos son criterios que esto NO puede pisar. Solo saca los prioritarios.
+    const r = repartirPorPrioridad([suelto('a'), mio('p'), ajeno('b'), suelto('c')], 'uid-karen')
+    expect(r.resto.map(l => l.id)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('NO SE PIERDE NI SE DUPLICA NADA: prioritarios + resto = lo que entro', () => {
+    // La propiedad que separa un ORDEN de un filtro.
+    const entrada = [suelto('a'), mio('p'), ajeno('b'), mio('q'), suelto('c')]
+    const r = repartirPorPrioridad(entrada, 'uid-karen')
+    expect(r.prioritarios.length + r.resto.length).toBe(entrada.length)
+    expect([...r.prioritarios, ...r.resto].map(l => l.id).sort())
+      .toEqual(entrada.map(l => l.id).sort())
+  })
+
+  it('sin uid no hay nada que priorizar, y la lista queda intacta', () => {
+    const entrada = [mio('p'), suelto('a')]
+    for (const uid of [undefined, '']) {
+      const r = repartirPorPrioridad(entrada, uid)
+      expect(r.prioritarios).toEqual([])
+      expect(r.resto.map(l => l.id)).toEqual(['p', 'a'])
+    }
+  })
+
+  it('CLAVE: un historico NO es prioridad de nadie', () => {
+    // El `responsable_uid` de un migrado es el uid de quien corrio la
+    // importacion. Sin esta guarda, 372 procesos que nadie priorizo irian
+    // arriba — y el que Pedro si priorizo quedaria enterrado entre ellos.
+    const historico = lic({ id: 'h', responsable_uid: 'uid-karen', asignacion_registro: null, migrado: true })
+    expect(esPrioritarioPara(historico, 'uid-karen')).toBe(false)
+    expect(repartirPorPrioridad([historico], 'uid-karen').prioritarios).toEqual([])
+  })
+
+  it('esPrioritarioPara es RELATIVO a quien mira', () => {
+    const l = mio('p')
+    expect(esPrioritarioPara(l, 'uid-karen')).toBe(true)
+    // Para Pedro, que lo asigno, no es SU prioridad: es la de Karen.
+    expect(esPrioritarioPara(l, 'uid-pedro')).toBe(false)
+  })
+
+  it('la marca dice PRIORIDAD y de quien vino', () => {
+    expect(TEXTO_ASIGNACION.chip_prioritario).toBe('Prioritario')
+    expect(TEXTO_ASIGNACION.grupo_prioritarios.toLowerCase()).toContain('prioritario')
   })
 })
 

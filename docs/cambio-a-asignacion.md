@@ -115,9 +115,14 @@ rota.**
 
 ---
 
-## 6. La regla — PREPARADA, NO DESPLEGADA
+## 6. La regla — ✅ DESPLEGADA el 26-dic-2026
 
-Entra al turno de reglas de la sesión con el propietario, no con el merge
+> Desplegada por Giovanny junto con **#338** en el mismo acto (ruleset
+> `14248634-48ed-4dc7-8338-e1ac6eca13db`). El checklist del capítulo 9.3 **aún
+> no se ha corrido**: se corre después de este ajuste, con la versión corregida
+> de la tabla.
+
+Entró al turno de reglas de la sesión con el propietario, no con el merge
 (convención de la cola de revisión de gerencia).
 
 **El hueco que cierra:** `responsable_uid` existe desde antes y **hoy no lo
@@ -190,15 +195,55 @@ ve sola. Hizo falta: `'licitacion'` en `ContextoTarea['tipo']` y su rama en
 **Míos / Todos / Sin asignar**, con contador, filtrado en cliente junto a los que
 ya hay.
 
-**Con qué filtro ABRE** no depende solo del rol, y esto evita un defecto real: el
-día del despliegue **ningún proceso tiene asignación formal** —el reparto no ha
-ocurrido—, así que abrir en «Míos» por rol le mostraría a Karen una bandeja
-**vacía** con 861 procesos detrás. Una bandeja vacía no se lee como «no me
-asignaron nada»; se lee como «el panel se rompió». Por eso:
+### 8.1 CORRECCIÓN del 26-dic-2026: asignar es PRIORIDAD, no reparto
 
-- `operacion_comercial` abre en **Míos** solo si **ya tiene algo asignado**;
-- gerencia abre en **Todos** siempre: reparte, necesita ver lo que no repartió;
-- los históricos caen en **Sin asignar**, que es la verdad.
+Este capítulo decía que `operacion_comercial` abría en **Míos** si ya tenía algo
+asignado. **Eso se revirtió**, y la razón no es de interfaz: era una lectura
+equivocada de cómo trabaja el área.
+
+Lo que se creía: la asignación REPARTE trabajo entre varias personas, así que a
+cada quien le sirve ver lo suyo.
+
+Lo que pasa de verdad: **hoy todos los procesos son de Karen**, asignados o no.
+Pedro también los revisa, para ayudarle; cuando admite uno y se lo pasa, lo que
+está diciendo es **«éste va primero»**. Con la regla vieja, el día que Karen
+recibiera su primera prioridad la bandeja le habría abierto en «Míos» —es decir,
+tapándole el resto de su propio trabajo— justo cuando el objetivo era ordenarlo.
+
+Por eso ahora:
+
+- **La bandeja abre SIEMPRE en «Todos»**, para todo el mundo
+  (`FILTRO_ASIGNACION_INICIAL`, constante — ya no una función del rol).
+- «Míos» y «Sin asignar» **siguen existiendo como filtros**: la vista por
+  defecto cambió, no las herramientas.
+- **Lo asignado a quien mira va ARRIBA**, separado y marcado
+  **«⭐ Prioritario · asignado por [nombre]»**, con el de cierre más próximo de
+  primero (`repartirPorPrioridad`). El resto conserva su orden.
+- **El orden no cambia qué se ve ni la cuenta de capacidad**: se aplica dentro
+  de cada lista que ya se pintaba —en capacidad, fuera de capacidad, frenadas—,
+  nunca moviendo un proceso de bloque. El cupo de la semana es un dato, no una
+  preferencia.
+- Gerencia **sigue viendo de quién es cada proceso** (el chip 👤 de siempre).
+- Los históricos caen en **Sin asignar**, que es la verdad.
+
+### 8.2 Y los textos lo dicen
+
+«Sin asignar» a secas se lee como «nadie lo trabaja», y es falso. La bandeja
+ahora aclara, **una vez** junto a los filtros: *asignar es dar prioridad, no
+repartir: un proceso «sin asignar» también se trabaja — solo que nadie lo puso
+de primero* (`TEXTO_ASIGNACION`). En el detalle, la sección dejó de llamarse
+«Responsable» y se llama **«Prioridad»**; el aviso en Tareas dice **«Proceso
+prioritario»** y explica que los demás siguen siendo suyos.
+
+### 8.3 Admitir y asignar, en un solo paso
+
+Cuando gerencia admite un proceso del radar, el modal ofrece **ahí mismo** a
+quién dárselo como prioritario (opcional; al comercial no se le ofrece, porque
+no reparte). Antes había que admitir, salir, buscar el proceso en Activas,
+abrirlo y asignarlo: cuatro pasos para una sola intención. La asignación viaja
+**en la misma escritura** que la admisión — si fueran dos, un fallo en la
+segunda dejaría el proceso admitido y sin la prioridad que quien admitió quiso
+darle, sin que nada lo dijera.
 
 ---
 
@@ -209,10 +254,11 @@ asignaron nada»; se lee como «el panel se rompió». Por eso:
 
 **Entro como Pedro** (`gerencia_general`), **asigno un proceso a Karen** y queda
 con su nombre y su marca de asignación, con quién lo asignó y cuándo.
-**Entro como Karen** y veo el badge de Tareas en **+1**, la tarea «Pedro te
-asignó este proceso» que al hacer clic **abre ese proceso**, y la bandeja
-mostrándolo en **Míos**. **Entro como otro comercial** y ese proceso **no está**
-en sus Míos. **Y Karen no logra asignarse nada a sí misma** porque la regla se lo
+**Entro como Karen** y veo el badge de Tareas en **+1**, la tarea «Proceso
+prioritario» que al hacer clic **abre ese proceso**, y la bandeja —abierta en
+**Todos**, como siempre— mostrándolo **arriba, marcado como prioritario**.
+**Entro como otro comercial** y ese proceso **no le sale marcado** (ni está en
+sus Míos). **Y Karen no logra asignarse nada a sí misma** porque la regla se lo
 niega — **probado contra el emulador, no leyendo el código.**
 
 ### 9.1 Qué hay que probar, exactamente
@@ -221,7 +267,7 @@ niega — **probado contra el emulador, no leyendo el código.**
 |---|---|---|
 | 1 | Pedro asigna → el proceso muestra responsable, quién asignó y cuándo | pendiente de la prueba con usuarios |
 | 2 | Karen ve el badge en +1 y la tarea lleva a `/licitaciones/{id}` | pendiente |
-| 3 | La bandeja de Karen en «Míos» lo muestra; la de otro comercial, no | pendiente |
+| 3 | La bandeja de Karen lo muestra **arriba y marcado**; a otro comercial no le sale marcado | pendiente |
 | 4 | **Karen NO se asigna a sí misma** — 403 de la regla | ✅ **emulador, 84/84** |
 | 5 | **Karen tampoco se fabrica el registro** sobre un proceso donde ya figura | ✅ **emulador** |
 | 6 | **REGRESIÓN: Karen sigue avanzando estados y trabajando el proceso** | ✅ **emulador** |
@@ -335,28 +381,34 @@ regla no está viva y el punto 4 no probaría nada.
 (`operacion_comercial`). Si no hay dos navegadores, una en ventana de
 incógnito.
 
+> ⚠ **Checklist CORREGIDO el 26-dic-2026.** La prueba 5 decía «la bandeja abre
+> en Míos», que era el comportamiento viejo — hoy abre en **Todos** y lo
+> asignado va **arriba, marcado**. Correr la versión vieja daría un fallo falso.
+
 | # | Qué haces | Qué debe pasar | ✓ |
 |---|---|---|---|
-| **1** | Como **Giovanny**: Licitaciones → abres un proceso → sección **«Responsable»** → eliges a la comercial → **Asignar** | La sección pasa a mostrar su **nombre**, **quién asignó** y **cuándo**. Antes decía «Sin asignar». | ☐ |
-| **2** | Sigues como Giovanny: vuelves a la **bandeja** | El proceso muestra el chip **👤 con su nombre**. Las pills dicen **Asignación: Todos / Míos / Sin asignar**. | ☐ |
+| **1** | Como **Giovanny**: Licitaciones → abres un proceso → sección **«Prioridad»** → eliges a la comercial → **Asignar prioridad** | La sección pasa a decir **«Prioritario para [nombre]»**, con **quién lo priorizó** y **cuándo**. Antes decía «Sin prioridad asignada». | ☐ |
+| **2** | Sigues como Giovanny: vuelves a la **bandeja** | El proceso muestra el chip **👤 con su nombre**. Las pills dicen **Asignación: Todos / Míos / Sin asignar**, y debajo la aclaración de que asignar es dar prioridad. | ☐ |
 | **3** | Entras como **la comercial** (otra sesión) | En el sidebar, **Tareas con +1**. | ☐ |
-| **4** | Abres **Tareas** y haces clic en la tarea nueva | Dice que **Giovanny le asignó** ese proceso, y el clic **abre ese proceso**. | ☐ |
-| **5** | Vas a **Licitaciones** como ella | La bandeja abre en **«Míos»** y el proceso está ahí. | ☐ |
-| **6** | Clic en **«Sin asignar»** | Ese proceso **ya no sale**; sí salen los históricos del radar. | ☐ |
-| **7** | **EL QUE IMPORTA.** Como la comercial, abres otro proceso **sin asignar** | **NO existe el botón de asignar** — la sección «Responsable» no le ofrece el selector. | ☐ |
-| **8** | Como la comercial, en «su» proceso: **cambia un estado** (por ejemplo, avanzar a evaluación) | **Funciona normal.** Ella sigue trabajando el proceso: lo único que no puede es repartirlo. | ☐ |
-| **9** | Como Giovanny: en ese mismo proceso, **asígnaselo a otra persona** | El responsable cambia, con **registro nuevo**; a la comercial anterior el aviso **se le anula** (no le queda una tarea de algo que ya no es suyo) y al nuevo le llega el suyo. | ☐ |
-| **10** | **SST**: que alguien con rol `sst` o `residente_sst` abra el panel | **Nada cambió para él.** Y comprueba de paso que su `observacion_contratista` (de #338, que viaja en el mismo deploy) funciona. | ☐ |
+| **4** | Abres **Tareas** y haces clic en la tarea nueva | Dice **«Proceso prioritario»**, que Giovanny se lo pasó como prioritario y que **los demás siguen siendo suyos**; el clic **abre ese proceso**. | ☐ |
+| **5** | Vas a **Licitaciones** como ella | **La bandeja abre en «Todos»** (no en «Míos»), y el proceso aparece **de primero**, bajo **«Prioritarios para ti»**, con la marca **⭐ Prioritario · asignado por Giovanny**. Debajo sigue el resto de su trabajo — no desapareció nada. | ☐ |
+| **6** | Clic en **«Míos»** y luego en **«Sin asignar»** | «Míos» deja solo ese proceso; «Sin asignar» lo saca y muestra el resto. Los dos filtros siguen vivos. | ☐ |
+| **7** | **EL QUE IMPORTA.** Como la comercial, abres otro proceso **sin asignar** | **NO existe el botón de asignar** — la sección «Prioridad» no le ofrece el selector. | ☐ |
+| **8** | Como la comercial, en «su» proceso: **cambia un estado** (por ejemplo, avanzar a evaluación) | **Funciona normal.** Ella sigue trabajando el proceso: lo único que no puede es priorizarlo. | ☐ |
+| **9** | Como Giovanny: en ese mismo proceso, **asígnaselo a otra persona** | La prioridad cambia, con **registro nuevo**; a la comercial anterior el aviso **se le anula** (no le queda una tarea de algo que ya no es suyo) y al nuevo le llega el suyo. | ☐ |
+| **10** | **Admitir y asignar en un paso.** Como Giovanny: Radar → **Admitir** un proceso → en el modal, eliges a la comercial en **«¿Se lo das a alguien como prioritario?»** | El proceso queda **admitido Y prioritario** en un solo acto: aparece en Activas con la marca, y a ella le llega el aviso. Admitir **sin** elegir a nadie sigue funcionando igual que siempre. | ☐ |
+| **11** | Como la comercial: **Admitir** un proceso del radar | El modal **no le ofrece** el bloque de asignación: ella no reparte prioridades. | ☐ |
+| **12** | **SST**: que alguien con rol `sst` o `residente_sst` abra el panel | **Nada cambió para él.** Y comprueba de paso que su `observacion_contratista` (de #338, que viajó en el mismo deploy) funciona. | ☐ |
 
-**El 7 es el corazón.** Si la comercial logra asignarse algo, el reparto no
-reparte: registra quién llegó primero. En el emulador ya está probado que la
+**El 7 es el corazón.** Si la comercial logra asignarse algo, la prioridad no
+prioriza: registra quién llegó primero. En el emulador ya está probado que la
 **regla** se lo niega aunque alguien se salte la UI (84/84); el punto 7 es la
 mitad visible de esa misma garantía.
 
 **El 8 es el contrapeso.** La cláusula mal escrita habría dejado al módulo sin
 su operador. También está cubierto por el emulador.
 
-**El 10 no es decorativo**: es la única razón por la que este checklist mira
+**El 12 no es decorativo**: es la única razón por la que este checklist mira
 una superficie que no es la suya. El deploy toca reglas compartidas.
 
 ---
@@ -376,7 +428,35 @@ una superficie que no es la suya. El deploy toca reglas compartidas.
    formalmente asignado a quien lo registra?
 5. **Los 372 históricos** conservan el uid del importador. Con la lectura por
    registro no estorban; limpiarlos es un acto de datos opcional, posterior.
-6. **Comentario desactualizado en `radarCorrida.ts`**: su doc-comment afirma que
+6. **HUECO ENCONTRADO el 26-dic-2026 — `create` no protege la asignación.**
+   La regla de `allow update` quedó bien cerrada: la asignación solo la fija
+   gerencia, firmando con su uid. Pero `allow create` (líneas 2060-2066 de
+   `firestore.rules`) **no dice nada de `asignacion_registro` ni de
+   `responsable_uid`**. Exige creador real, `estado == 'detectada'`,
+   `activa == true`, consecutivo vacío, número de proceso y versión de
+   semáforo — y nada más.
+
+   Consecuencia: un comercial que registre un proceso a mano puede **nacerlo
+   con el registro de asignación ya puesto**, inventando el `por` y el
+   `por_nombre`. La traza diría «lo priorizó Pedro» sin que Pedro hiciera nada.
+   Es la misma garantía que el `update` protege, evadida por la otra puerta.
+
+   **No se construyó el arreglo** (la instrucción pide no tocar las reglas).
+   La forma propuesta, para cuando se decida: exigir en `create` que la
+   asignación nazca VACÍA salvo que quien crea sea gerencia —
+   `request.resource.data.get('asignacion_registro', null) == null
+   || (asignaLicitacion() && …get('asignacion_registro', {}).get('por','') ==
+   request.auth.uid)`. Nace sin prioridad y se prioriza en un segundo acto, que
+   es justamente lo que el `update` ya sabe vigilar. Alternativa más simple y
+   más dura: `asignacion_registro == null` en todo `create`, sin excepción —
+   nadie nace priorizado. **Esta decisión no es de Code: toca reglas
+   compartidas.**
+
+   Atenuantes, para dimensionar: hoy `LicitacionNueva` no escribe el registro
+   (ver punto 4 de esta lista), así que el hueco **no se está usando**; y
+   explotarlo exige saltarse la UI a propósito. No es una fuga de datos: es una
+   traza falsificable.
+7. **Comentario desactualizado en `radarCorrida.ts`**: su doc-comment afirma que
    `responsable_uid` es campo protegido, pero **el array `CAMPOS_PROTEGIDOS` no lo
    contiene**. En la práctica el refresco no lo pisa igual (solo recorre
    `CAMPOS_REFRESCABLES` y `CAMPOS_PROTEGIDOS`, y no está en ninguna), así que
@@ -386,4 +466,22 @@ una superficie que no es la suya. El deploy toca reglas compartidas.
 
 ---
 
-*Escrito por Code como parte de la Parte A. La Parte B no se construyó.*
+## 11. Parte B — el cambio de los avisos (ANOTADO, NO CONSTRUIDO)
+
+El 26-dic-2026 la Parte B cambió de forma, y queda escrito acá para que no se
+construya la versión vieja. **Reemplaza el punto 6 de la instrucción 62**, que
+decía acotar los avisos de cierre al asignado:
+
+- Proceso **asignado** → el aviso va al comercial asignado **y a gerencia**.
+- Proceso **sin asignar** → el aviso va a **todos los comerciales** y a
+  gerencia (no a nadie: sin asignar no significa que no sea trabajo de nadie).
+- El aviso de **T0** sigue siendo **solo de gerencia**.
+
+La razón es la misma de todo este ajuste: acotar el aviso «al asignado» daba
+por hecho que lo no asignado no tiene doliente, y lo tiene.
+
+---
+
+*Escrito por Code como parte de la Parte A, y corregido el 26-dic-2026 cuando
+se entendió que asignar es PRIORIZAR y no repartir. La Parte B sigue sin
+construirse.*

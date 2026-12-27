@@ -47,7 +47,8 @@ interface Props {
    */
   lexicoParticipo: boolean
   onCerrar: () => void
-  onConfirmar: (motivo: MotivoDescarte) => void
+  /** `nota` es la explicación en palabras; `''` si no escribieron nada. */
+  onConfirmar: (motivo: MotivoDescarte, nota: string) => void
 }
 
 export default function ModalDescartar(
@@ -55,8 +56,11 @@ export default function ModalDescartar(
 ) {
   const [eleccion, setEleccion] = useState('')
   const [respuesta, setRespuesta] = useState<MotivoDescarte | ''>('')
+  const [nota, setNota] = useState('')
 
-  useEffect(() => { if (abierto) { setEleccion(''); setRespuesta('') } }, [abierto])
+  useEffect(() => {
+    if (abierto) { setEleccion(''); setRespuesta(''); setNota('') }
+  }, [abierto])
 
   const opciones = lexicoParticipo
     // Hubo léxico: los dos motivos del léxico salen de la lista y entran por
@@ -88,7 +92,7 @@ export default function ModalDescartar(
         { label: 'Volver', onClick: onCerrar, variant: 'secondary' },
         {
           label: 'Descartar',
-          onClick: () => motivoFinal && onConfirmar(motivoFinal),
+          onClick: () => motivoFinal && onConfirmar(motivoFinal, nota),
           variant: 'danger',
           disabled: !motivoFinal,
         },
@@ -148,6 +152,31 @@ export default function ModalDescartar(
             </p>
           </div>
         )}
+
+        {/* ── ESPACIO PARA EXPLICAR (26-dic-2026) ──────────────────────────
+            El motivo es una etiqueta de lista cerrada —de ahí salen los
+            números— y «No es el trabajo de NEG» no dice POR QUÉ no lo es. A
+            los seis meses, cuando alguien abra el proceso y pregunte «¿y éste
+            por qué no?», la etiqueta sola no responde. Opcional: obligarla
+            solo lograría que se escriba «n/a» para poder pasar. */}
+        <label className="block">
+          <span className="block text-sm font-medium text-gray-700 mb-1">
+            ¿Por qué? <span className="font-normal text-gray-500">(opcional)</span>
+          </span>
+          <textarea
+            value={nota}
+            onChange={e => setNota(e.target.value)}
+            rows={2}
+            maxLength={500}
+            placeholder="Ej.: es mantenimiento de calderas — no es nuestra línea"
+            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm
+                       focus:outline-none focus:ring-2 focus:ring-brand-600/30 focus:border-brand-600"
+          />
+          <span className="block text-xs text-gray-500 mt-1">
+            Lo lee quien abra el proceso después. El motivo de arriba es el que
+            cuenta para las cifras; esto es la explicación.
+          </span>
+        </label>
 
         <p className="text-xs text-gray-500">
           Descartar es reversible: el proceso se puede reabrir en evaluación.

@@ -561,6 +561,20 @@ export interface Licitacion {
   estado: EstadoLicitacion
   motivo_descarte: MotivoDescarte | null
 
+  /**
+   * LO QUE LA ETIQUETA NO ALCANZA A DECIR (26-dic-2026). Opcional, libre.
+   *
+   * Los motivos son una lista cerrada porque de eso salen los números: cuántos
+   * se dejaron pasar y por qué. Pero «no es el trabajo de NEG» no explica
+   * POR QUÉ no lo es, y a los seis meses nadie se acuerda. Acá va esa frase.
+   *
+   * Nunca reemplaza al motivo —que sigue siendo obligatorio— ni se filtra por
+   * él: es para quien abre el proceso y pregunta «¿y éste por qué no?».
+   * Ausente en todo documento anterior a esta fecha, y eso está bien: vacío
+   * significa «nadie escribió nada», no «no había razón».
+   */
+  nota_descarte?: string | null
+
   // ── Resultado (se conoce tarde; null mientras no haya dato) ──
   oferta_neg: number | null
   oferta_ganador: number | null
@@ -1132,13 +1146,23 @@ export type DocParaDescartar = Pick<Licitacion, 'estado'> & {
  */
 export function patchDescartarLicitacion<TS>(
   l: DocParaDescartar, actor: ActorLicitacion, ahora: TS, motivo: MotivoDescarte,
+  /** La explicación en palabras, opcional. Se recorta y se normaliza acá para
+   *  que una cadena de espacios no quede guardada como si fuera una razón. */
+  nota?: string,
 ) {
   if (!puedeTransicionarLicitacion(l.estado, 'descartada')) return null
   if (!MOTIVOS_DESCARTE.includes(motivo)) return null
+  const notaLimpia = (nota ?? '').trim()
   return {
     estado: 'descartada' as EstadoLicitacion,
     activa: esLicitacionActiva('descartada'),        // false, invariante 2
     motivo_descarte: motivo,                         // invariante 1
+    // El motivo manda; la nota acompaña. SIN nota, la clave NO VIAJA: el acto
+    // masivo del radar descarta sin que nadie escriba nada, y escribirle un
+    // `null` a cada documento sería tocar cientos de docs para decir «nada».
+    // Ausente y null significan lo mismo acá (nadie escribió), y la reapertura
+    // sí la limpia explícitamente — ahí sí hay algo viejo que dejó de aplicar.
+    ...(notaLimpia !== '' ? { nota_descarte: notaLimpia } : {}),
 
     // DESCARTAR desde `detectada` tambien es triage. Desde otro estado no:
 
@@ -1162,6 +1186,10 @@ export function patchReabrirLicitacion(
     estado: 'en_evaluacion' as EstadoLicitacion,
     activa: esLicitacionActiva('en_evaluacion'),     // true, invariante 2
     motivo_descarte: null,                           // invariante 1
+    // Y la explicación también: describía un descarte que acaba de dejar de
+    // ser cierto. Dejarla sería que el proceso reabierto siguiera diciendo
+    // «no es el trabajo de NEG» mientras alguien lo trabaja.
+    nota_descarte: null,
     ...sello(actor, ahora),
   }
 }
