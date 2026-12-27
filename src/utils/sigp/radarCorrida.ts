@@ -282,9 +282,18 @@ void _TODOS_LOS_CAMPOS
  * la fecha de manifestación se la BORRABA — en silencio, y sin que nadie
  * pudiera notarlo hasta necesitarla.
  *
- * El límite de manifestación no existe en datos abiertos (medido: 85,8 % de
- * 10.421 procesos). O sea: si una persona lo escribe, es el ÚNICO lugar donde
- * existe. Pisarlo no es perder un refresco, es perder el dato.
+ * ── ACTUALIZACIÓN (27-dic-2026): el límite de manifestación SÍ existe ──────
+ * Decía acá que no existe en datos abiertos (medido: 85,8 % de 10.421 procesos
+ * sin él). Esa medición era sobre `p6dx-8zbt`, que efectivamente no lo trae;
+ * el dataset que lo trae es `f3ev-294c`, y ahí está lleno en los 1.661
+ * procesos de menor cuantía publicados del 1 al 22 de diciembre de 2026 (ver
+ * `cronogramaAbierto.ts`).
+ *
+ * La regla de abajo NO cambia, y ahora importa más: lo que escribe una persona
+ * es una lectura del portal —con sus adendas— y el dato abierto es una copia
+ * que puede ir atrasada. Quién puede escribir qué lo decide
+ * `decidirManifestacion`; acá solo se garantiza que el origen no VACÍE lo que
+ * alguien llenó.
  *
  * La regla es asimétrica a propósito, y es la misma de `completarSiFalta`:
  * el origen puede LLENAR un hueco, nunca VACIAR lo que alguien lleno.

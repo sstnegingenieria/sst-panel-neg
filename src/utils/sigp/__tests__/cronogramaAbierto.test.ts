@@ -11,6 +11,10 @@ import {
   mapearCronogramaAbierto,
   paramsCronograma,
   urlCronograma,
+  idsParaConsultar,
+  planearManifestaciones,
+  naceConManifestacionVencida,
+  type EntradaManifestacion,
 } from '../cronogramaAbierto'
 import { fechaSecopAIso } from '../secopMapeo'
 
@@ -187,5 +191,86 @@ describe('decidirManifestacion — lo que escribió una persona no se pisa', () 
     expect(decidirManifestacion({
       abierta: null, en_conflicto: false, tiene_fecha: false, fuente: null,
     }).razon).toBe('el_dato_abierto_no_la_trae')
+  })
+})
+
+describe('a quién se le pregunta y qué se escribe', () => {
+  const ent = (x: Partial<EntradaManifestacion>): EntradaManifestacion => ({
+    doc_id: 'd1', id_secop: 'CO1.REQ.1', modalidad: 'menor_cuantia',
+    estado: 'detectada', tiene_fecha: false, fuente: null, ...x,
+  })
+
+  it('solo menor cuantía y solo mientras falte manifestar', () => {
+    expect(idsParaConsultar([
+      ent({ id_secop: 'A' }),
+      ent({ id_secop: 'B', estado: 'en_evaluacion' }),
+      ent({ id_secop: 'C', estado: 'en_preparacion' }),
+      ent({ id_secop: 'D', estado: 'manifestada' }),
+      ent({ id_secop: 'E', estado: 'descartada' }),
+      ent({ id_secop: 'F', estado: 'presentada' }),
+      ent({ id_secop: 'G', modalidad: 'minima_cuantia' }),
+    ])).toEqual(['A', 'B', 'C'])
+  })
+
+  it('los que nacen en esta corrida entran siempre', () => {
+    expect(idsParaConsultar([ent({ id_secop: 'N', estado: null })])).toEqual(['N'])
+  })
+
+  it('no repite un id compartido entre fases, ni cuela vacíos', () => {
+    expect(idsParaConsultar([
+      ent({ doc_id: 'd1', id_secop: 'X' }),
+      ent({ doc_id: 'd2', id_secop: 'X' }),
+      ent({ doc_id: 'd3', id_secop: '   ' }),
+    ])).toEqual(['X'])
+  })
+
+  it('guarda el dato abierto aunque no escriba la fecha que gobierna', () => {
+    // La leyenda «Según dato abierto del …» y el mostrar las dos fechas
+    // dependen de que esto quede guardado igual.
+    const abierto = {
+      manifestacion: '2027-01-06T22:00:00.000Z', sorteo: null, en_conflicto: false,
+    }
+    const { escrituras, resumen } = planearManifestaciones(
+      [ent({ tiene_fecha: true, fuente: 'portal' })],
+      new Map([['CO1.REQ.1', abierto]]),
+    )
+    expect(escrituras).toHaveLength(1)
+    expect(escrituras[0]).toMatchObject({
+      manifestacion: null, razon: 'la_escribio_una_persona', abierto,
+    })
+    expect(resumen.respetadas_de_persona).toBe(1)
+  })
+
+  it('cuenta lo que pasó, incluido aquello por lo que preguntó y no vino', () => {
+    const { resumen } = planearManifestaciones(
+      [
+        ent({ doc_id: 'a', id_secop: 'A' }),
+        ent({ doc_id: 'b', id_secop: 'B', tiene_fecha: true, fuente: 'dato_abierto' }),
+        ent({ doc_id: 'c', id_secop: 'C' }),
+        ent({ doc_id: 'd', id_secop: 'D' }),
+        ent({ doc_id: 'z', id_secop: 'Z', estado: 'manifestada' }),
+      ],
+      new Map([
+        ['A', { manifestacion: '2027-01-06T22:00:00.000Z', sorteo: null, en_conflicto: false }],
+        ['B', { manifestacion: '2027-01-09T22:00:00.000Z', sorteo: null, en_conflicto: false }],
+        ['C', { manifestacion: null, sorteo: null, en_conflicto: true }],
+      ]),
+    )
+    expect(resumen).toEqual({
+      consultados: 4, sin_respuesta: 1, se_llenaron: 1, se_refrescaron: 1,
+      respetadas_de_persona: 0, en_conflicto: 1, sin_fecha_en_la_fuente: 0,
+    })
+  })
+})
+
+describe('naceConManifestacionVencida', () => {
+  it('el día del límite todavía es trabajable', () => {
+    expect(naceConManifestacionVencida('2026-12-27T22:00:00.000Z', '2026-12-27')).toBe(false)
+  })
+  it('el día siguiente ya no', () => {
+    expect(naceConManifestacionVencida('2026-12-23T22:00:00.000Z', '2026-12-27')).toBe(true)
+  })
+  it('sin fecha no excluye a nadie', () => {
+    expect(naceConManifestacionVencida(null, '2026-12-27')).toBe(false)
   })
 })

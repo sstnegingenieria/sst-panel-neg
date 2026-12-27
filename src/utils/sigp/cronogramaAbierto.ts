@@ -217,6 +217,141 @@ export function decidirManifestacion(entrada: {
   return { escribir: true, razon: tiene_fecha ? 'se_refresca' : 'se_llena' }
 }
 
+/**
+ * Estados en los que todavía falta manifestar interés. Pasado eso la fecha
+ * límite ya no decide nada: o se manifestó, o el proceso se cerró.
+ */
+export const ESTADOS_ANTES_DE_MANIFESTAR: readonly string[] = [
+  'detectada', 'en_evaluacion', 'en_preparacion',
+]
+
+/** La modalidad en la que la manifestación gobierna. */
+export const MODALIDAD_CON_MANIFESTACION = 'menor_cuantia'
+
+/** Lo que la corrida sabe de un documento antes de preguntar por su cronograma. */
+export interface EntradaManifestacion {
+  doc_id: string
+  /** `id_del_proceso` de SECOP: por este se pregunta. */
+  id_secop: string
+  modalidad: string
+  /** El estado actual, o `null` si el documento está naciendo en esta corrida. */
+  estado: string | null
+  /** Si ya tiene fecha en `cronograma.manifestacion`. */
+  tiene_fecha: boolean
+  fuente: FuenteManifestacion
+}
+
+/**
+ * A quién se le pregunta el cronograma.
+ *
+ * Menor cuantía, y que todavía falte manifestar. Los que nacen en esta corrida
+ * entran siempre (`estado: null`): justamente de ellos es de quien menos se
+ * sabe. Se devuelven sin repetir, porque dos documentos pueden compartir
+ * `id_secop` entre fases.
+ *
+ * Preguntar por los demás no está mal, está de más: son miles de ids por
+ * corrida y la respuesta no cambiaría ninguna decisión.
+ */
+export function idsParaConsultar(
+  entradas: readonly EntradaManifestacion[],
+): string[] {
+  const ids = new Set<string>()
+  for (const e of entradas) {
+    if (e.modalidad !== MODALIDAD_CON_MANIFESTACION) continue
+    if (e.estado !== null && !ESTADOS_ANTES_DE_MANIFESTAR.includes(e.estado)) continue
+    const id = e.id_secop.trim()
+    if (id !== '') ids.add(id)
+  }
+  return [...ids]
+}
+
+export interface EscrituraManifestacion {
+  doc_id: string
+  /** Lo que el dato abierto dijo. Se guarda SIEMPRE que haya respuesta. */
+  abierto: CronogramaAbierto
+  /**
+   * La fecha a escribir en `cronograma.manifestacion`, o `null` si no se
+   * escribe (ver `decidirManifestacion`).
+   */
+  manifestacion: string | null
+  razon: DecisionManifestacion['razon']
+}
+
+export interface ResumenManifestaciones {
+  consultados: number
+  /** Procesos por los que se preguntó y el dataset no conocía. */
+  sin_respuesta: number
+  se_llenaron: number
+  se_refrescaron: number
+  respetadas_de_persona: number
+  en_conflicto: number
+  sin_fecha_en_la_fuente: number
+}
+
+/**
+ * Qué se escribe en cada documento, dado lo que respondió el dataset.
+ *
+ * `cronograma_abierto` se guarda siempre que haya respuesta —aunque no se
+ * escriba la fecha que gobierna—, porque es lo que sostiene la leyenda «Según
+ * dato abierto del …» y lo que permite mostrar las dos fechas cuando no
+ * coinciden.
+ */
+export function planearManifestaciones(
+  entradas: readonly EntradaManifestacion[],
+  cronogramas: ReadonlyMap<string, CronogramaAbierto>,
+): { escrituras: EscrituraManifestacion[]; resumen: ResumenManifestaciones } {
+  const resumen: ResumenManifestaciones = {
+    consultados: 0, sin_respuesta: 0, se_llenaron: 0, se_refrescaron: 0,
+    respetadas_de_persona: 0, en_conflicto: 0, sin_fecha_en_la_fuente: 0,
+  }
+  const escrituras: EscrituraManifestacion[] = []
+  for (const e of entradas) {
+    if (e.modalidad !== MODALIDAD_CON_MANIFESTACION) continue
+    if (e.estado !== null && !ESTADOS_ANTES_DE_MANIFESTAR.includes(e.estado)) continue
+    resumen.consultados++
+    const abierto = cronogramas.get(e.id_secop.trim())
+    if (abierto === undefined) { resumen.sin_respuesta++; continue }
+    const d = decidirManifestacion({
+      abierta: abierto.manifestacion,
+      en_conflicto: abierto.en_conflicto,
+      tiene_fecha: e.tiene_fecha,
+      fuente: e.fuente,
+    })
+    if (d.razon === 'se_llena') resumen.se_llenaron++
+    if (d.razon === 'se_refresca') resumen.se_refrescaron++
+    if (d.razon === 'la_escribio_una_persona' || d.razon === 'procedencia_desconocida') {
+      resumen.respetadas_de_persona++
+    }
+    if (d.razon === 'el_dato_abierto_se_contradice') resumen.en_conflicto++
+    if (d.razon === 'el_dato_abierto_no_la_trae') resumen.sin_fecha_en_la_fuente++
+    escrituras.push({
+      doc_id: e.doc_id,
+      abierto,
+      manifestacion: d.escribir ? abierto.manifestacion : null,
+      razon: d.razon,
+    })
+  }
+  return { escrituras, resumen }
+}
+
+/**
+ * ¿Este proceso nace con la manifestación ya vencida?
+ *
+ * Regla de Giovanny del 5-dic: lo que llega sin nada que hacer NO se crea,
+ * pero se CUENTA. Un proceso cuya manifestación venció antes de que lo
+ * viéramos no es trabajable, y meterlo a la bandeja es ruido; no contarlo
+ * sería peor, porque entonces nadie sabría cuánto está llegando tarde.
+ *
+ * El día del límite todavía cuenta como vivo: se compara por día, igual que
+ * `naceVencido`.
+ */
+export function naceConManifestacionVencida(
+  manifestacionIso: string | null, hoyIso: string,
+): boolean {
+  if (manifestacionIso === null) return false
+  return manifestacionIso.slice(0, 10) < hoyIso.slice(0, 10)
+}
+
 /** Parte una lista de ids en lotes del tamaño que admite una consulta. */
 export function lotesDeIds(
   ids: readonly string[], tamano = IDS_POR_CONSULTA_CRONOGRAMA,
