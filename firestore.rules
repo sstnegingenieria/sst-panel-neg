@@ -267,6 +267,31 @@ service cloud.firestore {
       return isAuthed() && rolActual() in ['gerencia_general', 'admin'];
     }
 
+    // 12.2 ASIGNA EL RESPONSABLE DE UNA LICITACIÓN (Cambio A, 26-dic-2026).
+    //      PREPARADA, NO DESPLEGADA: entra al turno de reglas de la sesión
+    //      con el propietario, no con el merge.
+    //
+    //      EL HUECO QUE CIERRA: `responsable_uid` existe en el modelo desde
+    //      antes y HOY NO LO PROTEGE NINGUNA REGLA — cualquiera de los cinco
+    //      roles con `update` puede escribírselo a sí mismo. Mientras el campo
+    //      no lo leía ninguna pantalla eso no tenía consecuencia; desde que la
+    //      bandeja reparte trabajo por él, sí la tiene.
+    //
+    //      El subconjunto más angosto a propósito, mismo razonamiento que
+    //      12.1: repartir es un acto de quien responde por la carga del área,
+    //      no de quien la recibe. `operacion_comercial` —que es quien trabaja
+    //      los procesos— sigue pudiendo actualizar todo lo demás del proceso
+    //      (está en `gestionaLicitaciones()`), pero no se asigna a sí mismo ni
+    //      asigna en nombre de otro. Si asignar estuviera en
+    //      `gestionaLicitaciones()`, el reparto no repartiría nada: solo
+    //      registraría quién llegó primero.
+    //
+    //      Espejo en el cliente: ROLES_ASIGNA_LICITACION en
+    //      `types/sigp/permisos.ts`.
+    function asignaLicitacion() {
+      return isAuthed() && rolActual() in ['gerencia_general', 'admin'];
+    }
+
     // 13. ECONOMÍA de la licitación (subcolección): oferta de NEG, márgenes,
     //     análisis del precio. SIN `operacion_comercial` — quien arma la
     //     propuesta no ve el techo económico con el que se la evalúa. Mismo
@@ -2125,6 +2150,59 @@ service cloud.firestore {
                               .get('por', '')
                          || request.resource.data.get('manifestacion_registro', {})
                               .get('por', '') == request.auth.uid
+                       )
+
+                    // ── CAMBIO A · LA ASIGNACIÓN DEL RESPONSABLE (26-dic) ──
+                    // PREPARADA, NO DESPLEGADA. Hasta que se despliegue, la
+                    // condición vive SOLO en el patch builder
+                    // (`patchAsignarResponsable`), es decir en el cliente, que
+                    // es justamente lo que una regla sirve para dejar de
+                    // suponer.
+                    //
+                    // Se lee así: o NADA DE LA ASIGNACIÓN cambia, o quien la
+                    // cambia es gerencia Y FIRMA con su propio uid. Las dos
+                    // mitades hacen falta:
+                    //   · sin la primera rama, cualquier update de un proceso
+                    //     tendría que venir de gerencia — el comercial no
+                    //     podría ni avanzar un estado;
+                    //   · sin la firma, gerencia podría asignar dejando el
+                    //     registro a nombre de otro, y entonces el registro no
+                    //     registraría nada.
+                    //
+                    // ⚠ SE PROTEGEN LOS DOS CAMPOS, Y ESO NO ES REDUNDANTE.
+                    // La primera versión de esta regla solo miraba
+                    // `responsable_uid`, y la batería la tumbó en tres casos:
+                    // el comercial YA FIGURA en `responsable_uid` de todo
+                    // proceso que creó a mano (y de los históricos, donde
+                    // quedó el uid del importador). Sobre cualquiera de ésos
+                    // podía escribir `asignacion_registro` SIN cambiar el uid
+                    // —el campo no se movía, así que la regla lo dejaba pasar—
+                    // y fabricarse una asignación formal a su nombre. El
+                    // registro ES la afirmación de que alguien decidió; dejarlo
+                    // desprotegido era dejar desprotegido justo el dato que
+                    // este bloque viene a crear.
+                    //
+                    // Se compara el MAPA COMPLETO, no solo `por`: así quedan
+                    // cubiertos de una vez la fecha de la decisión (que si no,
+                    // se podría correr) y el nombre.
+                    //
+                    // A diferencia de 12.1, acá NO se exige que el valor
+                    // anterior fuera vacío: REASIGNAR es legítimo (alguien se
+                    // va, se reparte distinto). Lo que no es legítimo es
+                    // reasignar sin que quede escrito quién lo hizo, y eso lo
+                    // cubre la firma.
+                    && (
+                         (
+                           request.resource.data.get('responsable_uid', '')
+                             == resource.data.get('responsable_uid', '')
+                           && request.resource.data.get('asignacion_registro', {})
+                                == resource.data.get('asignacion_registro', {})
+                         )
+                         || (
+                              asignaLicitacion()
+                              && request.resource.data.get('asignacion_registro', {})
+                                   .get('por', '') == request.auth.uid
+                            )
                        );
 
       // Sin delete — soft-delete vía `activa` (restricción 5.1). Denegado

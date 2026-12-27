@@ -450,6 +450,37 @@ export const ROLES_CIERRA_REVISION_GERENCIA: Rol[] = [
 export const cierraRevisionGerenciaUI = (rol: string | undefined) =>
   en(rol, ROLES_CIERRA_REVISION_GERENCIA)
 
+// Quién ASIGNA el responsable de una licitación (Cambio A, 26-dic-2026).
+// Espejo de `asignaLicitacion()` en firestore.rules.
+//
+// ⚠ POR QUÉ NO ES `gestionaLicitacionesUI`: hoy `responsable_uid` no lo protege
+// ninguna regla, así que cualquiera de los cinco roles del módulo podría
+// escribírselo a sí mismo. Repartir el trabajo es un acto de quien responde por
+// la carga del área, no de quien la recibe — si el asignado se pudiera asignar,
+// la asignación no repartiría nada, solo registraría quién llegó primero.
+//
+// `gerencia_administrativa` y `director_proyectos` NO entran aunque sean
+// "gerencias" en otros módulos: el frente de licitaciones lo lleva gerencia
+// general con `operacion_comercial`, y meter roles que no miran la cola haría
+// más ancha la regla sin que nadie la use. `admin` es la escotilla de siempre.
+export const ROLES_ASIGNA_LICITACION: Rol[] = [
+  'gerencia_general', 'admin',
+]
+export const asignaLicitacionUI = (rol: string | undefined) =>
+  en(rol, ROLES_ASIGNA_LICITACION)
+
+// A QUIÉN se le puede asignar un proceso. No es lo mismo que quién asigna:
+// el universo de asignables son los roles que PUEDEN ABRIR el proceso.
+//
+// ⚠ Esto NO se puede resolver con `listarAsignables()` de Tareas: esa función
+// filtra por `ROLES_PANEL_WEB`, que incluye `sst`, `auxiliar_proyectos`,
+// `residente_sst`, `gestion_integral` y `cliente_final` — ninguno de los cinco
+// ve el módulo. Asignarle un proceso a cualquiera de ellos crearía una tarea
+// que al abrirla rebota contra `ProtectedRoute` y manda a `/sigp/panel`.
+// Un asignado que no puede abrir lo asignado es una asignación rota.
+export const esAsignableALicitacion = (rol: string | undefined) =>
+  en(rol, ROLES_VE_LICITACIONES)
+
 // ── Módulo Indicadores SG-SST (F1, 22-sep) ──
 // Colecciones `indicadores_sst`/`indicador_mediciones` — digitaliza el Plan
 // de Evaluación por Indicadores del SG-SST (SST-PLA-EI-24), NO relacionado

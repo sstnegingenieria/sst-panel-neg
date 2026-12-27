@@ -16,7 +16,7 @@ import type {
 } from '../../types/sigp/licitacion'
 import {
   ESTADOS_FUENTE_DETENIDOS, esDelRadar, esLicitacionTerminal,
-  ESTADOS_TRAS_PORTERO,
+  ESTADOS_TRAS_PORTERO, tieneAsignacionFormal,
 } from '../../types/sigp/licitacion'
 import { evaluarVentana, isoLocal } from './ventanaLicitacion'
 import { ETIQUETA_FUERA_DE_ZONA, esZonaPrincipal } from './semaforo'
@@ -1056,6 +1056,67 @@ export function coincideBusqueda(l: LicitacionConId, q: string): boolean {
     l.entidad.nombre ?? '', l.entidad.ciudad, l.id_secop ?? '',
   ]
   return campos.some(c => c.toLowerCase().includes(t))
+}
+
+// ── Filtro por asignación (Cambio A, 26-dic-2026) ──────────────────────────
+
+export type FiltroAsignacion = 'todos' | 'mios' | 'sin_asignar'
+
+export const FILTROS_ASIGNACION: FiltroAsignacion[] = ['todos', 'mios', 'sin_asignar']
+
+export const FILTRO_ASIGNACION_LABEL: Record<FiltroAsignacion, string> = {
+  todos: 'Todos',
+  mios: 'Míos',
+  sin_asignar: 'Sin asignar',
+}
+
+/**
+ * ¿Entra este proceso en el filtro de asignación elegido?
+ *
+ * ⚠ ALCANCE OPERATIVO, NO FRONTERA DE CONFIDENCIALIDAD. Esto filtra en el
+ * cliente sobre una colección que los cinco roles del módulo pueden LEER
+ * entera (`read: gestionaLicitaciones()`). Sirve para que cada quien trabaje
+ * sobre lo suyo, no para ocultarle nada a nadie. Angostar el `read` por
+ * documento rompería toda consulta de lista que no venga filtrada exactamente
+ * igual —la de gerencia incluida—, porque Firestore evalúa la regla documento
+ * a documento y niega la consulta completa; eso sería otro cambio, bastante
+ * más grande. La frontera dura que SÍ existe hoy es la económica: `economia`
+ * es subcolección aparte y `operacion_comercial` no entra.
+ *
+ * `mios` y `sin_asignar` se apoyan en `tieneAsignacionFormal`, no en
+ * `responsable_uid`: ver `RegistroAsignacion`. Consecuencia buscada — los
+ * históricos importados, que traen el uid de quien corrió la migración, caen
+ * en «Sin asignar», que es la verdad.
+ */
+export function coincideAsignacion(
+  l: LicitacionConId, filtro: FiltroAsignacion, uid: string | undefined,
+): boolean {
+  if (filtro === 'todos') return true
+  const formal = tieneAsignacionFormal(l)
+  if (filtro === 'sin_asignar') return !formal
+  return formal && uid != null && uid !== '' && l.responsable_uid === uid
+}
+
+/**
+ * Con qué filtro ABRE la bandeja.
+ *
+ * `operacion_comercial` abre en «Míos» —es quien trabaja los procesos y lo
+ * suyo es lo que le importa—, pero SOLO SI YA TIENE ALGO ASIGNADO.
+ *
+ * ── EL DEFECTO QUE ESTO EVITA ───────────────────────────────────────
+ * El día que esto se despliegue NINGÚN proceso tiene asignación formal
+ * todavía: el reparto no ha ocurrido. Abrir en «Míos» por rol le mostraría a
+ * Karen una bandeja VACÍA con 861 procesos detrás, y la lectura natural de una
+ * bandeja vacía no es "no me han asignado nada", es "el panel se rompió". El
+ * filtro por defecto no puede depender solo del rol: depende de si el reparto
+ * ya existe. Gerencia abre en «Todos` siempre — reparte, así que necesita ver
+ * lo que aún no repartió.
+ */
+export function filtroAsignacionInicial(
+  rol: string | undefined, tieneAlgunoAsignado: boolean,
+): FiltroAsignacion {
+  if (rol === 'operacion_comercial' && tieneAlgunoAsignado) return 'mios'
+  return 'todos'
 }
 
 /** Conteo por sección, para los pills con contador. */

@@ -33,7 +33,7 @@
  */
 import type { Timestamp } from 'firebase/firestore'
 import type { Rol } from './roles'
-import { ROLES_CIERRA_REVISION_GERENCIA } from './permisos'
+import { ROLES_CIERRA_REVISION_GERENCIA, ROLES_ASIGNA_LICITACION, esAsignableALicitacion } from './permisos'
 // Función PURA de la capa de utils. Precedente de la casa: `proyecto.ts` y
 // `preventivos.ts` importan `esCoordenadaValida` de `utils/geo`.
 import { puedePresentar } from '../../utils/sigp/cumplimiento'
@@ -215,6 +215,44 @@ export interface RegistroManifestacion {
   /** Cuándo se registró. NO es la fecha límite: esa va en el cronograma. */
   en: Timestamp
   fuente: 'portal'
+}
+
+/**
+ * EL REGISTRO DE LA ASIGNACIÓN (Cambio A, 26-dic-2026).
+ *
+ * `responsable_uid` dice QUIÉN responde; esto dice QUIÉN LO DECIDIÓ y cuándo.
+ * Hacen falta los dos, y el segundo por una razón que no es de trazabilidad
+ * sino de corrección: `responsable_uid` existe desde antes y **no siempre
+ * significa lo mismo**.
+ *
+ * ── LAS TRES POBLACIONES DEL CAMPO ──────────────────────────────────
+ *  · Radar: nace `''` a propósito — nadie responde por un proceso que nadie
+ *    miró todavía (`radarCorrida.ts`).
+ *  · Alta manual: queda el uid del creador (`LicitacionNueva.tsx`).
+ *  · HISTÓRICOS IMPORTADOS: quedó el uid de quien CORRIÓ LA IMPORTACIÓN
+ *    (`functions/scripts/importar-licitaciones.js`). No es un responsable: es
+ *    un rastro del acto de migrar.
+ *
+ * Por eso la UI no pregunta «¿tiene `responsable_uid`?» sino
+ * `tieneAsignacionFormal()` — es decir, ¿hay un registro de que ALGUIEN
+ * DECIDIÓ esto? Sin esa distinción, los históricos dirían que son de alguien
+ * que nunca los trabajó, y eso es peor que no decir nada: una asignación falsa
+ * se lee como un reparto hecho.
+ *
+ * Y por eso mismo entregar esto NO necesita tocar producción. El campo viejo
+ * se queda como está y el significado nuevo lo aporta el registro.
+ *
+ * Calca a `RegistroManifestacion` a propósito: el documento de licitación no
+ * tiene array `historial`, su trazabilidad vive en sub-objetos `*_registro`.
+ * Esto entra en ese idioma y no inventa uno nuevo.
+ */
+export interface RegistroAsignacion {
+  /** uid de quien ASIGNÓ (no del asignado — ése es `responsable_uid`). */
+  por: string
+  /** Nombre de quien asignó, foto para pintar sin releer `users`. */
+  por_nombre: string
+  /** Cuándo se decidió. */
+  en: Timestamp
 }
 
 /**
@@ -584,6 +622,21 @@ export interface Licitacion {
   revisado_en: Timestamp | null
 
   responsable_uid: string
+  /**
+   * Nombre del responsable — FOTO, igual que `asignada_a_nombre` en Tareas.
+   * Existe para pintar la bandeja (861 documentos) sin una lectura de `users`
+   * por fila. Si la persona cambia de nombre, queda viejo: mismo trato ya
+   * aceptado en Tareas, y la verdad sigue siendo `responsable_uid`.
+   *
+   * Opcional porque los documentos que ya están en producción no lo tienen.
+   */
+  responsable_nombre?: string
+  /**
+   * Procedencia de `responsable_uid`. `null` (o ausente) = SIN ASIGNACIÓN
+   * FORMAL, sin importar lo que diga `responsable_uid` — ver
+   * `RegistroAsignacion` y `tieneAsignacionFormal()`.
+   */
+  asignacion_registro?: RegistroAsignacion | null
   creado_por: string
   creado_en: Timestamp
   actualizado_por: string
@@ -1390,6 +1443,76 @@ export function patchMarcarRevisadaGerencia(
   if (r.revisada_por != null) return null
   return {
     revision_gerencia: { ...r, revisada_por: actor.uid, revisada_en: ahora },
+    ...sello(actor, ahora),
+  }
+}
+
+// ── La asignación del responsable (Cambio A, 26-dic-2026) ──────────────────
+
+/**
+ * ¿Hay una decisión de asignación registrada sobre este proceso?
+ *
+ * Esta es la pregunta que la UI debe hacer, NO `responsable_uid !== ''`.
+ * El motivo está completo en `RegistroAsignacion`: el campo viejo trae el uid
+ * de quien corrió la importación en los históricos, así que leerlo como
+ * "responsable" haría que cientos de procesos afirmen tener dueño cuando nadie
+ * los repartió. Sin registro no hay asignación, aunque el campo venga lleno.
+ */
+export const tieneAsignacionFormal = (
+  l: Pick<Licitacion, 'asignacion_registro'>,
+): boolean => l.asignacion_registro != null
+
+/**
+ * ASIGNAR el responsable de un proceso.
+ *
+ * Un acto, un `update`, cinco campos. Devuelve `null` —y la UI no escribe— en
+ * todos los casos en que la asignación no tendría sentido o la regla la
+ * rechazaría de todos modos; un patch que el servidor va a devolver con 403 es
+ * un botón muerto, y este builder existe para no tenerlo.
+ *
+ * ── LO QUE RECHAZA, Y POR QUÉ CADA UNO ──────────────────────────────
+ *  · actor sin uid → no hay con qué firmar el registro.
+ *  · actor sin rol de asignación → espejo exacto de `asignaLicitacion()` en
+ *    las reglas. Si esto no estuviera, un comercial se auto-asignaría desde la
+ *    consola del navegador y el reparto dejaría de repartir.
+ *  · asignado sin uid → "asignar a nadie" no es quitar el responsable; quitar
+ *    es otro acto y todavía no existe (ver abajo).
+ *  · asignado cuyo rol NO ve el módulo → una asignación rota: la tarea
+ *    llevaría a una ruta que `ProtectedRoute` le rebota.
+ *  · proceso TERMINAL → repartir una perdida o una adjudicada es ruido; ya no
+ *    hay trabajo que hacer. `descartada` SÍ se puede asignar a propósito:
+ *    no es terminal, se reabre, y alguien tiene que mirarla para reabrirla.
+ *  · RE-ASIGNAR A LA MISMA PERSONA que ya está formalmente asignada → `null`.
+ *    No es un error, es un no-op: evita un write y un registro nuevo que
+ *    movería la fecha de la decisión sin que nadie haya decidido nada.
+ *
+ * QUITAR el responsable no está implementado a propósito. Sería un acto con su
+ * propia pregunta sin responder —¿el registro se borra, dejando el proceso como
+ * si nunca se hubiera repartido, o se conserva diciendo quién lo soltó?— y
+ * contestarla a la ligera destruye justo la traza que este bloque viene a
+ * construir. Reasignar a otra persona cubre el caso real.
+ */
+export function patchAsignarResponsable(
+  l: Pick<Licitacion, 'estado' | 'responsable_uid' | 'asignacion_registro'>,
+  actor: ActorLicitacion & { rol: string; nombre: string },
+  asignado: { uid: string; nombre: string; rol: string },
+  ahora: Timestamp,
+) {
+  if (!actor.uid.trim()) return null
+  if (!ROLES_ASIGNA_LICITACION.includes(actor.rol as Rol)) return null
+  if (!asignado.uid.trim()) return null
+  if (!esAsignableALicitacion(asignado.rol)) return null
+  if (esLicitacionTerminal(l.estado)) return null
+  if (asignado.uid === l.responsable_uid && tieneAsignacionFormal(l)) return null
+  const registro: RegistroAsignacion = {
+    por: actor.uid,
+    por_nombre: actor.nombre,
+    en: ahora,
+  }
+  return {
+    responsable_uid: asignado.uid,
+    responsable_nombre: asignado.nombre,
+    asignacion_registro: registro,
     ...sello(actor, ahora),
   }
 }

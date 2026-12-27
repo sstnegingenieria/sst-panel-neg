@@ -2,6 +2,27 @@
 
 Una linea por deploy, escrita por scripts/deploy-reglas.ps1 (unico camino para desplegar reglas).
 
+> ## PENDIENTE DE DESPLEGAR: el proximo deploy lleva DOS cambios
+>
+> Al 27-dic-2026 hay dos commits de `firestore.rules` **mergeados en main y
+> NUNCA desplegados**. El proximo `deploy-reglas.ps1` publica LOS DOS en el
+> mismo acto — no solo el que uno tenga en la cabeza:
+>
+> | Commit | PR | Que cambia | Superficie |
+> |---|---|---|---|
+> | `95d57df` (26-dic) | #338 | `observacion_contratista` en `verificaciones_sst` | **SST** |
+> | (merge de la Parte A) | #348 | `asignaLicitacion()` + clausula de asignacion | Licitaciones |
+>
+> Por eso el PR que se declara al desplegar es **`338, 348`** (el script acepta
+> varios) y hay que **probar LAS DOS superficies** despues del deploy, no solo
+> la propia. La de SST es la que nadie estaria mirando.
+>
+> Esta nota se escribio a mano y puede quedar vieja: la verdad en vivo la da
+> `scripts/verificar-reglas-post-merge.ps1 -LlaveLectura <ruta>`, y el propio
+> `deploy-reglas.ps1` lista en su paso 4 los commits mergeados-sin-desplegar.
+> **Borrar este bloque cuando el deploy quede hecho** (su fila de abajo lo
+> prueba).
+
 | Fecha (UTC) | Commit | PR(s) | Ruleset nuevo | Ruleset anterior | Quien | Post-verificacion |
 |---|---|---|---|---|---|---|
 | 2026-10-31T21:34:54Z | 5759a0a | #192 #196 | aa5cf972-f54f-42f6-9bf5-0d80718090fa | 376b6fbb-ab7d-456a-ac01-a62d39553a49 | NEG Ingenieria | byte-identica |
