@@ -117,15 +117,18 @@ describe('cláusulas del filtro', () => {
     // entrar en todas las corridas por la vía del IS NULL (B.1b).
     expect(EXPR_FECHA_VENTANA).toBe('coalesce(fecha_de_publicacion_del, fecha_de_recepcion_de)')
     expect(clausulaFechas('2026-01-01', '2026-01-31')).toBe(
-      `(${EXPR_FECHA_VENTANA} >= '2026-01-01'`
-      + ` AND ${EXPR_FECHA_VENTANA} <= '2026-01-31'`
+      "((fecha_de_publicacion_del >= '2026-01-01'"
+      + " AND fecha_de_publicacion_del <= '2026-01-31')"
+      + " OR (fecha_de_publicacion_del IS NULL AND fecha_de_recepcion_de >= '2026-01-01')"
       + ` OR ${EXPR_FECHA_VENTANA} IS NULL)`,
     )
   })
 
   it('fechas: las 926 sin NINGUNA fecha entran por el IS NULL, y se puede excluirlas', () => {
-    expect(clausulaFechas('2026-01-01', null, false))
-      .toBe(`(${EXPR_FECHA_VENTANA} >= '2026-01-01')`)
+    expect(clausulaFechas('2026-01-01', null, false)).toBe(
+      "((fecha_de_publicacion_del >= '2026-01-01')"
+      + " OR (fecha_de_publicacion_del IS NULL AND fecha_de_recepcion_de >= '2026-01-01'))",
+    )
     expect(clausulaFechas(null, null, false)).toBe(`${EXPR_FECHA_VENTANA} IS NOT NULL`)
     expect(clausulaFechas(null, null, true)).toBeNull()
   })
@@ -144,12 +147,12 @@ describe('las DOS POBLACIONES: con fecha y sin fecha', () => {
   const rango = { desde: '2026-10-28', hasta: '2026-11-11' }
 
   it('por defecto SÍ las trae: un `IS NULL` aparte de la ventana', () => {
-    expect(whereIngesta(rango)).toContain('IS NULL')
+    expect(whereIngesta(rango)).toContain(`${EXPR_FECHA_VENTANA} IS NULL`)
   })
 
   it('con `incluir_sin_fecha: false` NO hay `IS NULL`: solo lo que la ventana eligió', () => {
     const w = whereIngesta({ ...rango, incluir_sin_fecha: false })
-    expect(w).not.toContain('IS NULL')
+    expect(w).not.toContain(`${EXPR_FECHA_VENTANA} IS NULL`)
     // Y la ventana sigue intacta: no se perdió el filtro de fechas de paso.
     expect(w).toContain("'2026-10-28'")
     expect(w).toContain("'2026-11-11'")
@@ -158,8 +161,51 @@ describe('las DOS POBLACIONES: con fecha y sin fecha', () => {
   it('el resto del filtro no cambia: territorio y modalidades siguen iguales', () => {
     const con = whereIngesta(rango)
     const sin = whereIngesta({ ...rango, incluir_sin_fecha: false })
-    const recorte = (w: string) => w.slice(0, w.indexOf('coalesce('))
+    const recorte = (w: string) => w.slice(0, w.indexOf('((fecha_de_publicacion_del'))
     expect(recorte(sin)).toBe(recorte(con))
+  })
+})
+
+describe('un proceso sin fecha de publicación no se queda por fuera', () => {
+  // La cláusula se EVALÚA contra filas: comprobar el texto no habría atrapado
+  // el defecto, que era de significado y no de forma.
+  const cumple = (
+    clausula: string,
+    fila: { fecha_de_publicacion_del: string | null; fecha_de_recepcion_de: string | null },
+  ): boolean => {
+    const js = clausula
+      .replace(/coalesce\((\w+), (\w+)\)/g, '($1 ?? $2)')
+      .replace(/(\([^()]*\?\?[^()]*\)|\w+) IS NULL/g, '($1 === null)')
+      .replace(/ AND /g, ' && ')
+      .replace(/ OR /g, ' || ')
+    return new Function('fecha_de_publicacion_del', 'fecha_de_recepcion_de', `return ${js}`)(
+      fila.fecha_de_publicacion_del, fila.fecha_de_recepcion_de,
+    ) as boolean
+  }
+  // La ventana de la corrida del 27-dic.
+  const ventana = clausulaFechas('2026-11-12', '2026-12-27', false)!
+  const sinPublicar = (cierre: string) => ({
+    fecha_de_publicacion_del: null, fecha_de_recepcion_de: cierre,
+  })
+
+  it('PN METUN SA MC 008 2026 (cierra 26-ene, sin publicación) entra', () => {
+    expect(cumple(ventana, sinPublicar('2027-01-26T12:00:00.000'))).toBe(true)
+  })
+
+  it('PN ESSUM SA MC 017 2027 (cierra 27-ene, sin publicación) entra', () => {
+    expect(cumple(ventana, sinPublicar('2027-01-27T17:00:00.000'))).toBe(true)
+  })
+
+  it('el que cerró antes de la ventana sigue fuera', () => {
+    expect(cumple(ventana, sinPublicar('2026-10-01T00:00:00.000'))).toBe(false)
+  })
+
+  it('con publicación, manda la publicación y no el cierre', () => {
+    const fila = (pub: string) => ({
+      fecha_de_publicacion_del: pub, fecha_de_recepcion_de: '2027-01-26T12:00:00.000',
+    })
+    expect(cumple(ventana, fila('2026-12-01T00:00:00.000'))).toBe(true)
+    expect(cumple(ventana, fila('2026-09-01T00:00:00.000'))).toBe(false)
   })
 })
 
@@ -199,10 +245,10 @@ describe('whereIngesta', () => {
     expect(w).toContain('modalidad_de_contratacion in(')
   })
 
-  it('la marca incremental entra como rango sobre la expresión de fecha', () => {
+  it('la marca incremental entra como rango sobre la fecha de publicación', () => {
     const w = whereIngesta({ desde: '2026-09-01', hasta: '2026-11-09' })
-    expect(w).toContain(`${EXPR_FECHA_VENTANA} >= '2026-09-01'`)
-    expect(w).toContain(`${EXPR_FECHA_VENTANA} <= '2026-11-09'`)
+    expect(w).toContain("fecha_de_publicacion_del >= '2026-09-01'")
+    expect(w).toContain("fecha_de_publicacion_del <= '2026-11-09'")
   })
 
   it('las cláusulas se unen con AND, nunca con OR suelto', () => {
@@ -317,8 +363,8 @@ describe('ventana incremental con solape', () => {
   it('la ventana se puede pasar directo al where', () => {
     const v = ventanaIngesta('2026-11-01', ahora)
     const w = whereIngesta({ desde: v.desde, hasta: v.hasta })
-    expect(w).toContain(`${EXPR_FECHA_VENTANA} >= '2026-09-17'`)
-    expect(w).toContain(`${EXPR_FECHA_VENTANA} <= '2026-11-09'`)
+    expect(w).toContain("fecha_de_publicacion_del >= '2026-09-17'")
+    expect(w).toContain("fecha_de_publicacion_del <= '2026-11-09'")
   })
 })
 

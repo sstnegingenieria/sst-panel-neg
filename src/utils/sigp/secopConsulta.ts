@@ -89,8 +89,9 @@
 export const DATASET_SECOP = 'p6dx-8zbt'
 export const ENDPOINT_SECOP = `https://www.datos.gov.co/resource/${DATASET_SECOP}.json`
 
-/** Familias UNSPC del RUP de NEG (ver `secopMapeo.ts`). */
-export const FAMILIAS_RUP_NEG = ['V1.7210', 'V1.7215', 'V1.8110'] as const
+/** Familias UNSPC del RUP de NEG: la lista vive en `secopMapeo.ts`. */
+export { FAMILIAS_RUP_NEG } from './secopMapeo'
+import { FAMILIAS_RUP_NEG } from './secopMapeo'
 
 /**
  * Territorio de NEG, con el texto EXACTO de SECOP (tildes incluidas).
@@ -260,16 +261,26 @@ export const EXPR_FECHA_VENTANA =
  * Ventana de fechas. Con `incluir_sin_fecha` la cláusula admite además las
  * filas que no tienen NINGUNA de las dos (926 medidas) — si no, se perderían
  * en todas las corridas, no en una.
+ *
+ * ── EL CIERRE NO SUSTITUYE A LA PUBLICACIÓN ─────────────────────────────────
+ * El tope `hasta` se aplica SOLO a la fecha de publicación. Una fila sin
+ * publicar (borrador, en aprobación) tiene el cierre en el FUTURO, así que
+ * comparar ese cierre contra «hoy» la sacaba de todas las corridas. Para ellas
+ * basta con que el cierre no sea anterior al inicio de la ventana.
  */
 export function clausulaFechas(
   desde?: string | null, hasta?: string | null, incluir_sin_fecha = true,
 ): string | null {
   const campo = EXPR_FECHA_VENTANA
-  const partes: string[] = []
-  if (desde) partes.push(`${campo} >= ${literalSoql(desde)}`)
-  if (hasta) partes.push(`${campo} <= ${literalSoql(hasta)}`)
-  if (partes.length === 0) return incluir_sin_fecha ? null : `${campo} IS NOT NULL`
-  const rango = partes.join(' AND ')
+  if (!desde && !hasta) return incluir_sin_fecha ? null : `${campo} IS NOT NULL`
+  const publicadas: string[] = []
+  if (desde) publicadas.push(`fecha_de_publicacion_del >= ${literalSoql(desde)}`)
+  if (hasta) publicadas.push(`fecha_de_publicacion_del <= ${literalSoql(hasta)}`)
+  const sinPublicar = 'fecha_de_publicacion_del IS NULL AND '
+    + (desde
+      ? `fecha_de_recepcion_de >= ${literalSoql(desde)}`
+      : 'fecha_de_recepcion_de IS NOT NULL')
+  const rango = `(${publicadas.join(' AND ')}) OR (${sinPublicar})`
   return incluir_sin_fecha ? `(${rango} OR ${campo} IS NULL)` : `(${rango})`
 }
 
