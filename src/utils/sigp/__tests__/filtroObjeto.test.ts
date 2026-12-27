@@ -290,3 +290,82 @@ describe('filtro por objeto · pureza y estabilidad', () => {
     }
   })
 })
+
+describe('filtro por objeto · lo que corrigió la medición contra el radar vivo', () => {
+  // Los tres objetos de abajo son REALES, de la cola del 27-dic-2026. Cada uno
+  // destapó un término mal puesto que ninguna prueba inventada habría hallado:
+  // las palabras que fallan son las que uno no sospecha.
+
+  it('un UPS NO es comida: «sistemas de ALIMENTACIÓN ININTERRUMPIDA»', () => {
+    // [CMC 028 MT 2026]. `ALIMENTACION` a secas lo sacaba como alimentos —
+    // siendo trabajo eléctrico, de lo más nuestro que hay.
+    const r = leerObjeto(
+      'PRESTACIÓN DE SERVICIOS DE MANTENIMIENTO PREVENTIVO Y CORRECTIVO CON '
+      + 'INCLUSIÓN DE REPUESTOS PARA LOS SISTEMAS DE ALIMENTACIÓN ININTERRUMPIDA',
+    )
+    expect(r.veredicto).toBe('adentro')
+    expect(r.familia).toBeNull()
+  })
+
+  it('«alimentación eléctrica» tampoco es comida', () => {
+    expect(leerObjeto('ADECUACION DE LA ALIMENTACION ELECTRICA DE LA SEDE').veredicto)
+      .toBe('adentro')
+  })
+
+  it('la obra del comedor escolar NO es comida: la segunda medición lo atrapó', () => {
+    // [PBR-26-SAMC-005]. Lo introdujo la PRIMERA corrección —agregué
+    // `RESTAURANTE ESCOLAR` a la familia— y la segunda medición lo sacó. Un
+    // restaurante escolar es un edificio tanto como un servicio de comida: la
+    // frase sola no distingue cuál, y aquí el verbo dice obra.
+    const r = leerObjeto(
+      'MEJORAMIENTO DEL RESTAURANTE ESCOLAR INSTITUCIÓN EDUCATIVA NORMAL '
+      + 'SUPERIOR DEL MUNICIPIO DE PUERTO BERRÍO',
+    )
+    expect(r.veredicto).toBe('adentro')
+    expect(r.familia).toBeNull()
+  })
+
+  it('la comida de verdad SIGUE saliendo', () => {
+    for (const o of [
+      'SUMINISTRO DE ALIMENTOS PARA EL INTERNADO',
+      'CONTRATAR LA ALIMENTACION ESCOLAR DEL MUNICIPIO',
+      'SUMINISTRO DE REFRIGERIOS PARA EL EVENTO',
+    ]) {
+      expect(leerObjeto(o).familia, o).toBe('alimentos')
+    }
+  })
+
+  it('un extintor portátil NO es un computador portátil', () => {
+    // [MC-019-2026]. `PORTATIL` a secas casaba aquí y atribuía el descarte a
+    // cómputo: el veredicto podía coincidir, el motivo impreso era falso.
+    const r = leerObjeto(
+      'REALIZAR LA REVISIÓN, MANTENIMIENTO, RECARGA Y ADQUISICIÓN DE EQUIPOS '
+      + 'PORTÁTILES PARA LA EXTINCIÓN DE INCENDIO',
+    )
+    expect(r.familia).not.toBe('computo')
+  })
+
+  it('el cómputo de verdad sigue saliendo, portátiles incluidos', () => {
+    expect(leerObjeto('SUMINISTRO DE COMPUTADORES PORTATILES PARA LA ENTIDAD').familia)
+      .toBe('computo')
+    expect(leerObjeto('MANTENIMIENTO DE EQUIPOS DE COMPUTO').familia).toBe('computo')
+  })
+
+  it('el data center entra: la climatización va al final de una lista nuestra', () => {
+    // [SAMC 2026-0800]. Salía excluido ENTERO por la última palabra de un
+    // objeto que empieza por infraestructura física y eléctrica.
+    const r = leerObjeto(
+      'MEJORAMIENTO Y ADECUACIÓN DE LA INFRAESTRUCTURA FÍSICA, ELÉCTRICA, '
+      + 'FIBRA ÓPTICA Y CLIMATIZACIÓN DEL DATA CENTER',
+    )
+    expect(r.veredicto).toBe('adentro')
+    // Se deja constancia de que la familia se vio y se dejó pasar.
+    expect(r.familia).toBe('aire_acondicionado')
+  })
+
+  it('el aire acondicionado como SUJETO sigue saliendo', () => {
+    expect(leerObjeto(
+      'MANTENIMIENTO PREVENTIVO Y CORRECTIVO DE LOS SISTEMAS DE AIRES ACONDICIONADOS',
+    ).veredicto).toBe('fuera_por_objeto')
+  })
+})

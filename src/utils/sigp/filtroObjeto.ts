@@ -126,7 +126,11 @@ export const FAMILIAS_AJENAS: readonly FamiliaAjena[] = [
     nombre: 'cómputo e impresoras',
     terminos: [
       'COMPUTO', 'COMPUTADOR', 'COMPUTADORES', 'COMPUTADORA', 'COMPUTADORAS',
-      'PORTATIL', 'PORTATILES', 'IMPRESORA', 'IMPRESORAS', 'FOTOCOPIADORA',
+      // `PORTATIL` a secas estuvo aquí y la medición lo sacó: casaba en
+      // «equipos PORTÁTILES para la extinción de incendio». Un portátil de
+      // cómputo se nombra con su sustantivo al lado.
+      'COMPUTADOR PORTATIL', 'COMPUTADORES PORTATILES',
+      'IMPRESORA', 'IMPRESORAS', 'FOTOCOPIADORA',
       'FOTOCOPIADORAS', 'TONER', 'TONERES',
     ],
   },
@@ -152,9 +156,19 @@ export const FAMILIAS_AJENAS: readonly FamiliaAjena[] = [
   {
     clave: 'alimentos',
     nombre: 'alimentos',
+    // `ALIMENTACION` a secas estuvo en esta lista y la medición contra el
+    // radar vivo la sacó: «SISTEMAS DE ALIMENTACIÓN ININTERRUMPIDA» es un UPS
+    // —trabajo eléctrico de NEG, de lo más nuestro que hay— y salía como
+    // comida. También la mataría «alimentación eléctrica». La palabra que
+    // nombra el gremio es ALIMENTOS; la otra nombra la corriente.
     terminos: [
-      'ALIMENTOS', 'ALIMENTACION', 'REFRIGERIOS', 'RACIONES', 'VIVERES',
-      'COMPLEMENTO ALIMENTARIO',
+      // `RESTAURANTE ESCOLAR` lo agregué yo en la primera corrección y la
+      // segunda medición lo sacó en el acto: «MEJORAMIENTO DEL RESTAURANTE
+      // ESCOLAR DE LA INSTITUCIÓN EDUCATIVA» es OBRA CIVIL en un colegio —
+      // trabajo de NEG. El restaurante escolar es un edificio tanto como un
+      // servicio de comida, y el objeto no distingue cuál por la frase sola.
+      'ALIMENTOS', 'ALIMENTACION ESCOLAR', 'REFRIGERIOS', 'RACIONES',
+      'VIVERES', 'COMPLEMENTO ALIMENTARIO',
     ],
   },
   {
@@ -205,6 +219,12 @@ export const FAMILIAS_AJENAS: readonly FamiliaAjena[] = [
 export const ANCLAS_NEG: readonly string[] = [
   'SEDE', 'SEDES', 'EDIFICIO', 'EDIFICIOS', 'EDIFICACION', 'EDIFICACIONES',
   'INSTALACION', 'INSTALACIONES', 'LOCATIVA', 'LOCATIVAS', 'PLANTA FISICA',
+  // Pedidas por la medición contra el radar vivo: «MEJORAMIENTO Y ADECUACIÓN
+  // DE LA INFRAESTRUCTURA FÍSICA, ELÉCTRICA, FIBRA ÓPTICA Y CLIMATIZACIÓN DEL
+  // DATA CENTER» salía excluido ENTERO por la última palabra de una lista que
+  // empieza por lo más nuestro que hay.
+  'INFRAESTRUCTURA FISICA', 'INFRAESTRUCTURA ELECTRICA', 'RED ELECTRICA',
+  'REDES ELECTRICAS', 'FIBRA OPTICA', 'UPS', 'PLANTA ELECTRICA',
   'CUBIERTA', 'CUBIERTAS', 'FACHADA', 'FACHADAS',
   'ANDEN', 'ANDENES', 'SARDINEL', 'SARDINELES', 'BORDILLO', 'BORDILLOS',
   'TORRE', 'TORRES', 'SUBESTACION', 'SUBESTACIONES',
