@@ -285,6 +285,15 @@ export type SenalClasificacion =
    */
   | 'codigo_en_clase_sin_texto'
   /**
+   * El código cae en una clase que NEG decidió dejar FUERA DE SU ALCANCE
+   * (calderas, instrumentación). Señal propia y no `codigo_fuera_de_familia`
+   * porque son cosas distintas: aquélla es «el código no es nuestro», ésta es
+   * «el código ES de una familia nuestra y aun así no lo queremos». Mezclarlas
+   * haría imposible medir el costo de la decisión, y además imprimiría un motivo
+   * falso sobre un proceso que sí estaba en familia.
+   */
+  | 'codigo_en_clase_excluida'
+  /**
    * El objeto coincidía con el léxico, pero nombra algo que NEG no hace
    * —software, dotación— y un término de BLOQUEO lo vetó. Lleva señal aparte
    * de `sin_codigo_ni_texto` porque no es lo mismo: ahí el texto no dijo
@@ -644,6 +653,7 @@ export const SENAL_LABEL: Record<SenalClasificacion, string> = {
   texto_coincide: 'El objeto coincide con el léxico',
   codigo_en_secundarios: 'Código en categoría secundaria',
   codigo_fuera_de_familia: 'Código fuera de la familia',
+  codigo_en_clase_excluida: 'Clase fuera del alcance de NEG',
   texto_vetado: 'El objeto habla de algo que NEG no hace',
   sin_codigo_ni_texto: 'Ni código ni texto',
   fuera_de_territorio: 'Fuera del territorio',

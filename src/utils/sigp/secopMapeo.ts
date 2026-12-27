@@ -617,6 +617,74 @@ export const CLASES_CON_ADJUDICACION_NEG = [
  */
 export const CODIGOS_ACEPTADOS_NEG = ['43222903'] as const
 
+/**
+ * CLASES que quedan FUERA DEL ALCANCE de NEG, con el motivo EXACTO.
+ *
+ * La puerta de arriba reconoce; ésta descarta. Son clases que caen DENTRO de
+ * una familia del RUP —así que sin esta lista entrarían como `si` por la vía
+ * más fuerte— pero cuyo objeto no es trabajo que NEG tome.
+ *
+ * EL MOTIVO ES PARTE DEL DATO, no un comentario. Un descarte que dice
+ * «código fuera de las familias del radar» sobre un código que SÍ está en una
+ * familia es un motivo FALSO: quien audite la corrida en tres meses leería una
+ * explicación que no corresponde a lo que pasó. Por eso cada clase trae la suya.
+ *
+ * Medido clase por clase en `docs/limpieza-puerta-clases.md` §3 sobre el
+ * territorio completo (lo que ENTRA hoy, no una muestra):
+ *
+ *  · `721510` — Calderas y hornos. **24 entran**, 1 con una palabra del léxico,
+ *    y **0 adjudicados / 0 presentados / 0 leídos-y-no**: nadie en NEG miró uno
+ *    nunca.
+ *  · `721542` — Instalación de instrumentación. **25 entran**, 1 con léxico,
+ *    **0 / 0 / 0**.
+ *
+ * ⚠️ AMBAS ESTÁN EN EL RUP DE NEG (columna RUP de esa tabla = `sí`). Es decir:
+ * esto NO es limpieza de ruido ajeno, es una decisión de ALCANCE — NEG está
+ * inscrita para esas clases y aun así resuelve no perseguirlas. Giovanny la tomó
+ * el 26-dic-2026. Se anota acá porque el día que alguien quiera revertirla, el
+ * argumento en contra es ese y no «era basura».
+ *
+ * Lo que NO está en esta lista, y por qué:
+ *  · **Extintores** — no tiene clase propia. Los 115 se reconocen por el OBJETO;
+ *    por código entran 113 por familia y se reparten entre `72101516` (72, de
+ *    los cuales 67 son extintor) y `72101509` (76, solo 29), y el resto por el
+ *    genérico `72101500`. Vetar `72101516` alcanzaría el 58 % y **se llevaría 3
+ *    contratos reales de NEG ($601 M: redes contra incendios y bombeo con
+ *    planta eléctrica)**. No hay corte limpio → queda pendiente de decisión,
+ *    igual que el AC (`docs/limpieza-ruido-radar.md` §2.3).
+ *  · **`721512` (aire acondicionado)** — Giovanny lo quiere fuera, pero exige
+ *    LISTA BLANCA: excluirlo en seco se lleva 35 procesos mixtos AC+UPS/planta/
+ *    datacenter y 3 trabajos AC reales. No entra hasta que ese diseño se apruebe.
+ *  · **`721545` (equipo pesado)** — estaba en el PR #333 (77 entran, 0/0/0, y
+ *    NO está en el RUP) y la instrucción del 26-dic no lo nombra. No lo agrego
+ *    por mi cuenta: sumar una clase es una línea, y quitarla después de haber
+ *    descartado 77 procesos no se deshace.
+ *
+ * El veredicto lleva señal propia (`codigo_en_clase_excluida`), así que el costo
+ * de esta decisión se mide corrida por corrida en vez de diluirse en los «no».
+ */
+export const CLASES_FUERA_DE_ALCANCE_NEG: Readonly<Record<string, string>> = {
+  '721510': 'clase fuera del alcance de NEG: calderas y hornos',
+  '721542': 'clase fuera del alcance de NEG: instrumentación',
+}
+
+/**
+ * ¿Los dígitos caen en una clase fuera del alcance? Devuelve el MOTIVO EXACTO.
+ *
+ * Sobre DÍGITOS y por PREFIJO, igual que `origenCodigoPorDigitos`: la fuente
+ * escribe `V1.721510…` en la columna principal y `V1721510…` —sin punto— dentro
+ * de `categorias_adicionales`, y comparar el literal haría que la misma clase
+ * se excluyera por una columna y no por la otra. `digitosCategoria` ya borra
+ * ambos prefijos, así que acá no hay nada que normalizar aparte.
+ */
+export function claseFueraDeAlcance(digitos: string): string | null {
+  if (digitos === '') return null
+  for (const [clase, motivo] of Object.entries(CLASES_FUERA_DE_ALCANCE_NEG)) {
+    if (digitos.startsWith(clase)) return motivo
+  }
+  return null
+}
+
 /** `V1.43222903`, `V143222903` y `43222903` -> `43222903`. */
 export function digitosCategoria(categoria: string | null | undefined): string {
   if (categoria === null || categoria === undefined) return ''
@@ -718,6 +786,11 @@ export function origenEnSecundarios(
   if (secundarios === undefined) return null
   for (const s of secundarios) {
     const d = digitosCategoria(s)
+    // Una clase fuera del alcance NO rescata por la puerta de atrás. Se salta
+    // ESTE secundario y se siguen mirando los demás, en vez de descartar el
+    // proceso entero: un contrato puede listar `721510` de paso y además traer
+    // un código nuestro de verdad, y ése sí merece el rescate.
+    if (claseFueraDeAlcance(d) !== null) continue
     const o = origenCodigoPorDigitos(d)
     if (o !== null) return { codigo: d, origen: o }
   }
@@ -816,6 +889,14 @@ export interface Clasificacion {
    */
   descartado_con_texto_coincidente: boolean
   /**
+   * El motivo EXACTO cuando el proceso salió por una clase fuera del alcance.
+   * `null` en todos los demás veredictos — no es «sin motivo», es que el motivo
+   * de los demás ya lo dice su señal. Existe porque una señal sola no distingue
+   * «salió por calderas» de «salió por instrumentación», y el reporte de la
+   * corrida necesita decir cuál para que la decisión se pueda auditar.
+   */
+  motivo_exclusion: string | null
+  /**
    * El término de BLOQUEO que vetó el objeto, o `null`. No es decorativo: es
    * la única forma de distinguir «el texto no dijo nada» de «el texto dijo
    * algo y lo vetamos», y de auditar después si el veto estuvo bien puesto.
@@ -875,11 +956,34 @@ export function clasificarProceso(
 
   const base = {
     familia, origen_codigo, habria_calificado: false,
-    bloqueado_por, negativo_ignorado,
+    bloqueado_por, negativo_ignorado, motivo_exclusion: null,
   }
   let v: Clasificacion
 
-  if (familia === 'familia_neg') {
+  // ── LA PUERTA DE SALIDA, ANTES QUE TODO LO DEMÁS ──
+  //
+  // Va PRIMERO porque estas clases están DENTRO de una familia del RUP: si se
+  // evaluara después, la rama de familia ya habría dicho `si` y no habría nada
+  // que excluir. Es el único punto del orden donde el código principal puede
+  // perder contra una decisión de alcance, y es deliberado.
+  //
+  // El texto no la levanta. Que el objeto hable nuestro idioma no cambia que la
+  // clase esté fuera del alcance — si lo cambiara, la exclusión no serviría de
+  // nada justo en los casos que la motivaron. Lo que SÍ se conserva es
+  // `descartado_con_texto_coincidente`, para poder medir cuántos de estos
+  // descartes traían palabras del léxico: ese número es el costo de la decisión,
+  // y se mide, no se supone.
+  const motivoExclusion = claseFueraDeAlcance(digitosCategoria(categoria))
+  if (motivoExclusion !== null) {
+    v = {
+      ...base,
+      veredicto: 'no',
+      senal: 'codigo_en_clase_excluida',
+      motivo_exclusion: motivoExclusion,
+      terminos: hallados,
+      descartado_con_texto_coincidente: coincide,
+    }
+  } else if (familia === 'familia_neg') {
     v = {
       ...base,
       veredicto: 'si',
@@ -1750,6 +1854,31 @@ export interface DescartesIngesta {
     objeto: string
     terminos: string[]
   }[]
+  /**
+   * Cuántos salieron por una CLASE FUERA DEL ALCANCE (calderas, instrumentación).
+   *
+   * Contador aparte y no una resta sobre `codigo_fuera_de_familia`: son dos
+   * decisiones distintas y la de alcance es la única reversible por una persona.
+   */
+  clase_excluida: number
+  /**
+   * De ésos, cuántos traían palabras del léxico. **Éste es el costo de la
+   * decisión de alcance**, y es el número que hay que mirar para saber si se
+   * pasó de ancha.
+   *
+   * No se puede leer de `con_texto_coincidente`, que suma los dos tipos de
+   * descarte por código: ahí el aporte de la exclusión quedaría diluido justo
+   * en la cifra que la justifica o la condena.
+   */
+  clase_excluida_con_texto_coincidente: number
+  /** Muestra acotada CON el motivo exacto, para auditar la lista a mano. */
+  ejemplos_clase_excluida: {
+    id_secop: string
+    categoria: string | null
+    objeto: string
+    motivo: string
+    terminos: string[]
+  }[]
 }
 
 /**
@@ -1889,6 +2018,7 @@ export function ingerirSecop(
     codigo_en_clase_sin_texto: 0,
     codigo_en_secundarios: 0,
     codigo_fuera_de_familia: 0,
+    codigo_en_clase_excluida: 0,
     texto_coincide: 0,
     texto_vetado: 0,
     sin_codigo_ni_texto: 0,
@@ -1906,6 +2036,9 @@ export function ingerirSecop(
     negativos_ignorados: 0,
     con_texto_coincidente: 0,
     ejemplos_con_texto_coincidente: [],
+    clase_excluida: 0,
+    clase_excluida_con_texto_coincidente: 0,
+    ejemplos_clase_excluida: [],
   }
   const observados: ObservadosIngesta = { total: 0, habrian_calificado: 0, ejemplos: [] }
   const evidencia_sin_texto: EvidenciaSinTexto = { total: 0, ejemplos: [] }
@@ -1948,6 +2081,22 @@ export function ingerirSecop(
     // de la corrida tiene que seguir significando lo mismo.
     registros_solo_refresco.push(r)
     if (c.senal === 'codigo_fuera_de_familia') descartes.codigo_fuera_de_familia++
+    if (c.senal === 'codigo_en_clase_excluida') {
+      descartes.clase_excluida++
+      if (c.descartado_con_texto_coincidente) descartes.clase_excluida_con_texto_coincidente++
+      if (descartes.ejemplos_clase_excluida.length < MAX_EJEMPLOS_DESCARTE) {
+        descartes.ejemplos_clase_excluida.push({
+          id_secop: r.doc.id_secop,
+          categoria: r.doc.categoria_unspsc,
+          objeto: r.doc.objeto.slice(0, 200),
+          // El `??` no debería dispararse nunca —la señal y el motivo nacen
+          // juntos— pero el tipo lo permite y mentir un motivo sería peor que
+          // decir que falta.
+          motivo: c.motivo_exclusion ?? '(sin motivo registrado)',
+          terminos: c.terminos,
+        })
+      }
+    }
     if (c.senal === 'sin_codigo_ni_texto') descartes.sin_codigo_ni_texto++
     if (c.senal === 'texto_vetado') descartes.texto_vetado++
     if (c.senal === 'fuera_de_territorio') {

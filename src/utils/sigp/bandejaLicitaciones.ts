@@ -1092,6 +1092,8 @@ export const SENAL_CHIP: Record<SenalClasificacion, string> = {
   // verde de los que entraron por código principal.
   codigo_en_secundarios: 'bg-amber-100 text-amber-800',
   codigo_fuera_de_familia: 'bg-gray-100 text-gray-600',
+  // Gris como los demás descartes: no es una alerta, es una decisión tomada.
+  codigo_en_clase_excluida: 'bg-gray-100 text-gray-600',
   texto_vetado: 'bg-gray-100 text-gray-600',
   sin_codigo_ni_texto: 'bg-gray-100 text-gray-600',
   fuera_de_territorio: 'bg-gray-100 text-gray-600',
