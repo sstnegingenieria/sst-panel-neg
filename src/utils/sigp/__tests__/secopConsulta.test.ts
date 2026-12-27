@@ -36,8 +36,13 @@ describe('endpoint y vocabularios', () => {
   })
 
   it('los departamentos llevan el texto EXACTO de SECOP, con tilde', () => {
-    // La lista creció a 31 el 27-dic-2026 (Caribe + resto del país, sin Valle
-    // ni Santander). No se enumera entera acá: `zonasRadar.test.ts` ya la
+    // La lista creció a 31 el 27-dic-2026 (Caribe + resto del país) y a 33 el
+    // mismo día con A0, que trajo a Valle del Cauca y Santander: ya no están
+    // excluidos, entran por encima del umbral como el resto del país. Son los
+    // 33 literales de la fuente — la frontera geográfica quedó completa y la
+    // selección la hacen ahora el umbral y el piso por zona, no el mapa.
+    //
+    // No se enumera entera acá: `zonasRadar.test.ts` ya la
     // compara contra los 33 literales medidos en la fuente, y duplicar la
     // lista sería tener dos sitios que decir lo mismo — justo lo que la nota
     // de «una sola fuente de verdad» de `secopConsulta.ts` vino a evitar.
@@ -45,7 +50,7 @@ describe('endpoint y vocabularios', () => {
     // Lo que SÍ se fija acá es lo que esta consulta necesita: que los nombres
     // lleguen con la tilde puesta, porque viajan tal cual dentro de un
     // `in(...)` y uno mal escrito desaparece del radar sin un solo error.
-    expect(DEPARTAMENTOS_INGESTA).toHaveLength(31)
+    expect(DEPARTAMENTOS_INGESTA).toHaveLength(33)
     expect(DEPARTAMENTOS_INGESTA.slice(0, 4)).toEqual([
       'Distrito Capital de Bogotá', 'Cundinamarca', 'Boyacá', 'Antioquia',
     ])
@@ -54,11 +59,13 @@ describe('endpoint y vocabularios', () => {
       'San Andrés, Providencia y Santa Catalina']) {
       expect(DEPARTAMENTOS_INGESTA, d).toContain(d)
     }
-    // Y que los excluidos NO viajen en la consulta: si se pidieran, llegarían
-    // y el clasificador los tiraría — gasto de cuota y de tiempo por nada.
-    expect(DEPARTAMENTOS_INGESTA).not.toContain('Valle del Cauca')
-    expect(DEPARTAMENTOS_INGESTA).not.toContain('Santander')
+    // Valle y Santander SÍ viajan desde A0 (antes eran los dos excluidos).
+    expect(DEPARTAMENTOS_INGESTA).toContain('Valle del Cauca')
+    expect(DEPARTAMENTOS_INGESTA).toContain('Santander')
+    // Lo que NO viaja es el centinela: pedirlo traería 390 filas por ventana
+    // que el clasificador tira igual — cuota y tiempo gastados en nada.
     expect(DEPARTAMENTOS_INGESTA).not.toContain('No Definido')
+    expect(DEPARTAMENTOS_INGESTA).not.toContain('')
   })
 
   it('la consulta y el clasificador usan LA MISMA lista, no una copia', () => {

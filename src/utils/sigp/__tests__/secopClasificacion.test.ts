@@ -574,21 +574,22 @@ describe('la frontera de territorio, con Boyacá y Antioquia dentro (4-dic-2026)
 
   it('el territorio se aplica DESPUÉS de clasificar: por eso hay qué contar', () => {
     // Al revés no habría nada que medir — y lo que se mide es exactamente
-    // "qué estamos dejando pasar". El departamento de la prueba terminó en
-    // Valle del Cauca tras la 3ª mudanza (ver la nota más abajo): es el único
-    // que no se mueve cuando la frontera geográfica crece.
+    // "qué estamos dejando pasar". El departamento de la prueba es INVENTADO
+    // desde A0 (27-dic-2026): los tres reales que ocuparon este lugar en tres
+    // semanas se fueron mudando de lista y rompieron el test cada vez sin que
+    // nada estuviera mal. Un lugar que no existe no lo puede activar nadie.
     const c = clasificarProceso('V1.72101500', 'MANTENIMIENTO DE CUBIERTAS', TERMINOS_NEG,
-      { departamento: 'Valle del Cauca' })
+      { departamento: 'Departamento del Sol' })
     expect(c.veredicto).toBe('no')
     expect(c.senal).toBe('fuera_de_territorio')
     expect(c.habria_calificado).toBe(true)
     expect(c.origen_codigo).toBe('familia')   // la señal previa se conserva
-    expect(c.motivo_admision).toBe('no_por_ahora')   // el porqué, separado de la señal
+    expect(c.motivo_admision).toBe('fuera_del_territorio')   // el porqué, aparte
   })
 
   it('lo que NO habría calificado igual no cuenta como pérdida', () => {
     const c = clasificarProceso('V1.90101600', 'SUMINISTRO DE REFRIGERIOS', TERMINOS_NEG,
-      { departamento: 'Valle del Cauca' })
+      { departamento: 'Departamento del Sol' })
     expect(c.senal).toBe('fuera_de_territorio')
     expect(c.habria_calificado).toBe(false)
   })
@@ -836,17 +837,16 @@ describe('agregado de la corrida', () => {
     // como descarte, y refrescar NUNCA crea. Quien no tenga documento no
     // aparece: eso lo garantiza el paso 4 de `functions-radar/src/index.ts`,
     // que solo refresca lo que encuentra en el índice de identidad.
-    // 3ª mudanza del departamento de la prueba (Antioquia → Atlántico →
-    // Valle del Cauca). Es el síntoma de que la frontera crece: cada vez que
-    // se amplía, el "de afuera" de ayer queda adentro y el test deja de
-    // probar lo que dice. Valle del Cauca es la elección ESTABLE: no está
-    // fuera por geografía sino por DECISIÓN de negocio
-    // (`DEPARTAMENTOS_NO_POR_AHORA`), así que ninguna ampliación geográfica
-    // lo mueve — y si algún día se activa, este test falla y avisa, que es
-    // exactamente lo que debe pasar.
+    // 4ª y ÚLTIMA mudanza del departamento de la prueba (Antioquia →
+    // Atlántico → Valle del Cauca → un nombre inventado). Cada ampliación de
+    // la frontera dejaba adentro al "de afuera" de ayer y el test pasaba a
+    // probar otra cosa; con A0 (27-dic-2026) la frontera llegó a los 33
+    // departamentos reales, así que YA NO EXISTE un departamento de verdad
+    // que pueda hacer este papel. Un lugar que no existe no lo puede activar
+    // ninguna decisión de negocio ni ninguna ampliación geográfica.
     const fuera: FilaSecop = {
       ...una('minima_limpia'),
-      departamento_entidad: 'Valle del Cauca',
+      departamento_entidad: 'Departamento del Sol',
     }
     const rep = ingerirSecop([fuera], hash)
     expect(rep.descartes.fuera_de_territorio).toBe(1)   // la cifra no se movió
@@ -859,7 +859,7 @@ describe('agregado de la corrida', () => {
     // leer: `refrescados` y `creados` nunca cuentan el mismo proceso.
     const rep = ingerirSecop([
       una('minima_limpia'),
-      { ...una('minima_limpia'), id_del_proceso: 'CO1.REQ.VETO1', departamento_entidad: 'Valle del Cauca' },
+      { ...una('minima_limpia'), id_del_proceso: 'CO1.REQ.VETO1', departamento_entidad: 'Departamento del Sol' },
       { ...una('minima_limpia'), id_del_proceso: 'CO1.REQ.VETO2', codigo_principal_de_categoria: 'V1.81112200' },
     ], hash)
     const nacen = new Set(rep.registros.map(r => r.meta.doc_id))
@@ -871,15 +871,15 @@ describe('agregado de la corrida', () => {
   })
 
   it('la muestra del contador territorial también está acotada', () => {
-    // Valle del Cauca: Atlántico entró al radar el 27-dic-2026 con el resto
-    // del Caribe y ya no deja nada afuera que contar (ver la nota de la 3ª
-    // mudanza, arriba).
+    // Mismo departamento inventado que arriba, y por la misma razón: ningún
+    // departamento real queda fuera de la frontera desde A0 (ver la nota de
+    // la 4ª mudanza).
     const base: FilaSecop = {
       ...una('minima_limpia'),
-      departamento_entidad: 'Valle del Cauca',
+      departamento_entidad: 'Departamento del Sol',
     }
     const muchas: FilaSecop[] = []
-    for (let i = 0; i < 25; i++) muchas.push({ ...base, id_del_proceso: `CO1.REQ.VAL${i}` })
+    for (let i = 0; i < 25; i++) muchas.push({ ...base, id_del_proceso: `CO1.REQ.SOL${i}` })
     const rep = ingerirSecop(muchas, hash)
     expect(rep.observados.total).toBe(25)
     expect(rep.observados.habrian_calificado).toBe(25)
@@ -887,41 +887,47 @@ describe('agregado de la corrida', () => {
     expect(rep.procesos).toBe(0)
   })
 
-  it('DESGLOSA el «fuera de territorio» por motivo, con un caso de cada uno', () => {
+  it('DESGLOSA la admisión por motivo, con un caso de cada uno de los SIETE', () => {
     // El docblock de `DescartesIngesta` lo exige: todo cubo nuevo va con un
     // fixture que lo ejercite. Acá no hay cubo nuevo sino la PARTICIÓN del que
-    // ya había — y por eso lo que se fija es que los cinco sumen exactamente
-    // el total, para que la cifra histórica siga siendo legible.
+    // ya había — y por eso lo que se fija es que los siete sumen exactamente
+    // los procesos evaluados, para que la cifra histórica siga siendo legible.
     //
     // Cada fila es un motivo distinto, y es el punto: desde la ampliación
     // «fuera de territorio» dejó de significar una sola cosa.
+    //
+    // ⚠ A0 (27-dic-2026) agregó claves que SIEMPRE valen cero acá, porque son
+    // motivos de procesos que ENTRAN y el contador solo cuenta descartes.
+    // `bajo_el_piso_de_zona` es la que engaña: el piso es de nacimiento, así
+    // que esos procesos entran al reporte y el que no los crea es la corrida.
     const UMBRAL = 511_708_497
     const filas: FilaSecop[] = [
-      // decisión de negocio: no por ahora
-      { ...una('minima_limpia'), id_del_proceso: 'CO1.REQ.VLL',
-        departamento_entidad: 'Valle del Cauca' },
       // resto del país, por debajo del umbral — el caso MASIVO
       { ...una('minima_limpia'), id_del_proceso: 'CO1.REQ.MET',
         departamento_entidad: 'Meta', precio_base: '80000000' },
       // resto del país, presupuesto que no se puede leer: no entra, SE CUENTA
       { ...una('minima_limpia'), id_del_proceso: 'CO1.REQ.TOL',
         departamento_entidad: 'Tolima', precio_base: '0' },
+      // un nombre que no es un departamento: fuera del territorio.
+      // Reemplaza al departamento que hacía este papel antes de A0: ese se
+      // movió de lista tres veces en tres semanas y rompió el test cada vez
+      // sin que nada estuviera mal. Un nombre inventado no se muda.
+      { ...una('minima_limpia'), id_del_proceso: 'CO1.REQ.XXX',
+        departamento_entidad: 'Departamento del Sol' },
     ]
     const rep = ingerirSecop(filas, hash)
     const porMotivo = rep.descartes.fuera_de_territorio_por_motivo
 
-    // `fuera_del_territorio` queda en cero y NO es un olvido: el centinela
-    // 'No Definido' de la fuente llega como '' y la guarda lo deja pasar desde
-    // antes (ver el test «un departamento vacío o ausente NO se trata como
-    // fuera de territorio»). El cubo existe para el día que esa decisión
-    // cambie, y para la importación manual.
-    expect(porMotivo.fuera_del_territorio).toBe(0)
-    expect(porMotivo.no_por_ahora).toBe(1)
+    // Uno de cada uno de los que DESCARTAN, y ni uno de más.
     expect(porMotivo.bajo_el_umbral).toBe(1)
     expect(porMotivo.sin_presupuesto_legible).toBe(1)
-    // Los admitidos no se cuentan como descarte: su motivo queda en cero.
-    expect(porMotivo.zona_desde_el_piso).toBe(0)
+    expect(porMotivo.fuera_del_territorio).toBe(1)
+    // Los motivos de los ADMITIDOS quedan en cero: un proceso que entró no es
+    // un descarte. `bajo_el_piso_de_zona` también — ver el aviso de arriba.
+    expect(porMotivo.zona_sobre_el_piso).toBe(0)
     expect(porMotivo.sobre_el_umbral).toBe(0)
+    expect(porMotivo.valor_por_confirmar).toBe(0)
+    expect(porMotivo.bajo_el_piso_de_zona).toBe(0)
 
     // LA INVARIANTE: la partición suma el total, ni uno de más ni de menos.
     const suma = Object.values(porMotivo).reduce((a, b) => a + b, 0)
@@ -940,6 +946,10 @@ describe('agregado de la corrida', () => {
   it('los MISMOS procesos, con Antioquia, ahora SÍ entran', () => {
     // El contraste que vale la pena fijar: lo único que cambió es el
     // departamento. Antes los 25 se contaban y se tiraban; ahora nacen.
+    //
+    // Nacen aunque estén bajo el piso de $80M de A0: el piso es de
+    // NACIMIENTO y se aplica en la corrida, no en la ingesta — acá siguen
+    // siendo procesos admitidos (ver `admisionPorZona`).
     const base: FilaSecop = {
       ...una('minima_limpia'),
       departamento_entidad: 'Antioquia',
@@ -1255,7 +1265,7 @@ describe('codigo_en_secundarios — el cajon de menor confianza', () => {
 
   it('el territorio se sigue aplicando DESPUES, y deja huella', () => {
     const c = clasificarProceso('V1.72141100', OBJ_NEG, TERMINOS_NEG,
-      { departamento: 'Valle del Cauca', secundarios: ['72103300'] })
+      { departamento: 'Departamento del Sol', secundarios: ['72103300'] })
     expect(c.veredicto).toBe('no')
     expect(c.senal).toBe('fuera_de_territorio')
     expect(c.senal_previa).toBe('codigo_en_secundarios')

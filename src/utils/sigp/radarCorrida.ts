@@ -32,9 +32,11 @@
  *     resultado de la escritura: creados, refrescados, sin cambio.
  */
 import {
-  PISO_PRESUPUESTO_COP, bajoElPiso,
   type LicitacionDetectada, type ReporteIngestaSecop, type ResumenCorridaRadar,
 } from './secopMapeo'
+// El piso vive junto a las listas de zonas, no en el mapeo: el piso y la zona
+// son la misma decisión (ver el bloque mudado en `secopMapeo.ts`).
+import { bajoElPisoDeZona, valorPorConfirmar, zonaDe, pisoDeZona } from './semaforo'
 import { fmtMoney } from './formato'
 import { SENAL_LABEL } from '../../types/sigp/licitacion'
 import type {
@@ -647,9 +649,22 @@ export function senalesEnCero(): Record<SenalClasificacion, number> {
  * mientras siga dentro de la ventana — sumarlos inflaría el número.
  */
 export interface ExclusionPorPiso {
-  piso_cop: number
   procesos: number
   valor_total: number
+  /**
+   * Desglose por zona, con el piso que le aplicó a cada una. Desde A0 no hay
+   * UN piso: decir «bajo el piso de $20M: 7» cuando cuatro de esos siete eran
+   * de Antioquia a $80M sería un número que miente sin equivocarse en la
+   * suma. La clave es el nombre de la zona tal como la devuelve `zonaDe`.
+   */
+  por_zona: Record<string, { piso_cop: number; procesos: number; valor_total: number }>
+  /**
+   * Los que NO se descartaron porque su valor no se pudo leer (A0, punto 4).
+   * **Estos SÍ nacieron**: viven acá, y no en `procesos`, porque son la otra
+   * cara de la misma decisión y hay que poder verlos juntos. Quien sume
+   * `procesos` para saber cuántos se perdieron NO debe incluirlos.
+   */
+  valor_por_confirmar: number
 }
 
 /**
@@ -904,7 +919,7 @@ export function planearEscritura(
 ): PlanEscritura {
   const plan: PlanEscritura = {
     crear: [], refrescar: [], sin_cambio: 0, cambios_materiales: [],
-    excluidos_por_piso: { piso_cop: PISO_PRESUPUESTO_COP, procesos: 0, valor_total: 0 },
+    excluidos_por_piso: { procesos: 0, valor_total: 0, por_zona: {}, valor_por_confirmar: 0 },
     nacieron_vencidas: { procesos: 0, valor_total: 0, dia_corrida: hoyIso },
     refresco_fuera_de_filtro: {
       refrescados: 0, sin_cambio: 0, no_creados: 0, por_senal: senalesEnCero(),
@@ -915,6 +930,7 @@ export function planearEscritura(
     const doc_id = r.meta.doc_id
     resueltos.add(doc_id)
     const actual = existentes.get(doc_id)
+    const depto = r.doc.entidad.departamento
     if (!actual) {
       // ORDEN DELIBERADO: primero el cierre, después el piso. Cada excluido
       // se cuenta UNA sola vez — `crear + piso + vencidas` tiene que sumar
@@ -928,9 +944,21 @@ export function planearEscritura(
         plan.nacieron_vencidas.valor_total += r.doc.presupuesto_oficial
         continue
       }
-      if (bajoElPiso(r.doc.presupuesto_oficial)) {
-        plan.excluidos_por_piso.procesos++
-        plan.excluidos_por_piso.valor_total += r.doc.presupuesto_oficial
+      // A0: el valor que no se puede leer NO descarta en una zona con piso —
+      // se cuenta y el proceso nace. Va ANTES del descarte por piso a
+      // propósito: el mapeo guarda 0 ante cualquier problema, y preguntar
+      // primero «¿es poco?» lo trataría como si valiera cero pesos.
+      if (valorPorConfirmar(depto, r.doc.presupuesto_oficial)) {
+        plan.excluidos_por_piso.valor_por_confirmar++
+      } else if (bajoElPisoDeZona(depto, r.doc.presupuesto_oficial)) {
+        const piso = plan.excluidos_por_piso
+        piso.procesos++
+        piso.valor_total += r.doc.presupuesto_oficial
+        const z = zonaDe(depto)
+        const celda = piso.por_zona[z]
+          ?? (piso.por_zona[z] = { piso_cop: pisoDeZona(depto), procesos: 0, valor_total: 0 })
+        celda.procesos++
+        celda.valor_total += r.doc.presupuesto_oficial
         continue
       }
       plan.crear.push({ doc_id, doc: r.doc })
@@ -1051,8 +1079,16 @@ export function resumenLegible(r: RegistroCorridaRadar): string {
   ]
   const piso = r.excluidos_por_piso
   if (piso.procesos > 0) {
-    partes.push(`bajo el piso de ${fmtMoney(piso.piso_cop)}: `
-      + `${piso.procesos} (${fmtMoney(piso.valor_total)})`)
+    // Por zona, porque desde A0 los pisos son dos: un total sin desglose
+    // haría creer que todos salieron por el mismo número.
+    const detalle = Object.entries(piso.por_zona)
+      .map(([z, c]) => `${z} (piso ${fmtMoney(c.piso_cop)}) ${c.procesos}`)
+      .join(' · ')
+    partes.push(`bajo el piso: ${piso.procesos} (${fmtMoney(piso.valor_total)})`
+      + (detalle === '' ? '' : ` — ${detalle}`))
+  }
+  if (piso.valor_por_confirmar > 0) {
+    partes.push(`valor por confirmar (nacieron igual): ${piso.valor_por_confirmar}`)
   }
   const nv = r.nacieron_vencidas
   if (nv && nv.procesos > 0) {
@@ -1208,7 +1244,7 @@ export function cuantosCrearia(
   let n = 0
   for (const r of reporte.registros) {
     if (existentes.has(r.meta.doc_id)) continue
-    if (bajoElPiso(r.doc.presupuesto_oficial)) continue
+    if (bajoElPisoDeZona(r.doc.entidad.departamento, r.doc.presupuesto_oficial)) continue
     // Las MISMAS exclusiones que `planearEscritura`, y en el mismo orden: si
     // las dos cuentas se separan, la guarda de volumen decide con un número
     // que no es el que se va a escribir. Hay una prueba que las compara.

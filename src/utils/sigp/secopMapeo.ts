@@ -440,30 +440,30 @@ export function problemaPresupuesto(n: number | null): ProblemaPresupuesto {
 }
 
 /**
- * PISO DE PRESUPUESTO DEL RADAR.
+ * ── EL PISO DE PRESUPUESTO SE MUDÓ A `semaforo.ts` (A0, 27-dic-2026) ──────
  *
- * Decisión de Giovanny del 3-dic-2026: un proceso con presupuesto CONOCIDO
- * menor a este valor no crea documento. Razón: los procesos pequeños consumen
- * tanto tiempo como los grandes y no compensan.
+ * Hasta el 27-dic-2026 acá vivía `PISO_PRESUPUESTO_COP = 20_000_000`, un
+ * número único para todo el país, y `bajoElPiso(presupuesto)`, que no sabía
+ * de departamentos.
  *
- * Es un piso de NACIMIENTO, no de ingesta: se aplica al plan de escritura
- * (`planearEscritura`). Lo que ya está en la bandeja se sigue refrescando, y
- * el reporte de ingesta —y su guard de presupuestos inservibles— sigue
- * viendo todo lo que SECOP trajo.
+ * Dejaron de alcanzar: desde la decisión de Giovanny el piso DEPENDE DE LA
+ * ZONA ($20M en Bogotá/Cundinamarca/Boyacá, $80M en Antioquia y el Caribe).
+ * Un piso que no sabe dónde está el proceso ya no puede contestar la
+ * pregunta, y dejarlo acá «por compatibilidad» sería dejar a mano la
+ * respuesta equivocada.
+ *
+ * Ahora son `PISO_POR_ZONA_COP`, `pisoDeZona` y `bajoElPisoDeZona`, y viven
+ * **al lado de las listas de zonas**, que es de donde sale el criterio. Se
+ * re-exportan desde acá para que los módulos que ya importaban el piso de
+ * este archivo lo sigan encontrando, sin dos fuentes de verdad.
+ *
+ * Sigue siendo un piso de NACIMIENTO, no de ingesta: se aplica al plan de
+ * escritura (`planearEscritura`). Lo que ya está en la bandeja se sigue
+ * refrescando, y el reporte de ingesta sigue viendo todo lo que SECOP trajo.
  */
-export const PISO_PRESUPUESTO_COP = 20_000_000
-
-/**
- * ¿Queda bajo el piso? SOLO si el presupuesto se conoce (> 0) y es menor.
- * Nulo, cero, ilegible, negativo o absurdo NO quedan bajo el piso: no se sabe
- * cuánto valen, así que ENTRAN (en el documento mapeado todos ellos son 0,
- * salvo la ilegibilidad, que también acaba en 0). Escrito en positivo a
- * propósito: negar un `>= PISO` los excluiría sin avisar.
- */
-export function bajoElPiso(presupuesto: number | null | undefined): boolean {
-  return typeof presupuesto === 'number'
-    && presupuesto > 0 && presupuesto < PISO_PRESUPUESTO_COP
-}
+export {
+  PISO_POR_ZONA_COP, pisoDeZona, bajoElPisoDeZona, valorPorConfirmar,
+} from './semaforo'
 
 /** Desfase horario de Colombia: sin horario de verano desde 1993 (trampa 7). */
 export const OFFSET_COLOMBIA_HORAS = -5
@@ -1929,7 +1929,21 @@ export interface DescartesIngesta {
    * INSTRUCCIÓN MANDÓ CONTAR: «si el presupuesto es cero o ilegible, no
    * entra, pero se cuenta».
    *
-   * La suma de los cinco es exactamente `fuera_de_territorio`, y hay un test
+   * ⚠ DESDE EL 27-dic-2026 (A0) las CLAVES son siete, pero solo se incrementa
+   * la del proceso que **NO entró** (el contador vive dentro del `if` de la
+   * señal `fuera_de_territorio`). Las claves de los admitidos existen para
+   * que el `Record` sea exhaustivo —el compilador obliga a nombrarlas— y se
+   * quedan en CERO para siempre. No son un dato que falte: son la prueba de
+   * que un admitido no se cuenta como descarte.
+   *
+   * Consecuencia que hay que tener presente: **`bajo_el_piso_de_zona` queda
+   * en cero acá**, porque el piso es de NACIMIENTO y esos procesos SÍ entran
+   * al reporte (ver el comentario en `admisionPorZona`). Cuántos se quedaron
+   * bajo el piso —y cuánta plata— se lee en `excluidos_por_piso` de la
+   * corrida, con su desglose por zona. Buscarlo acá da cero y parecería que
+   * el piso no descartó a nadie.
+   *
+   * La suma de los siete es exactamente `fuera_de_territorio`, y hay un test
    * que lo fija.
    */
   fuera_de_territorio_por_motivo: Record<MotivoAdmision, number>
@@ -2133,11 +2147,12 @@ export function ingerirSecop(
     sin_codigo_ni_texto: 0,
     fuera_de_territorio: 0,
     fuera_de_territorio_por_motivo: {
-      zona_desde_el_piso: 0,
+      zona_sobre_el_piso: 0,
+      bajo_el_piso_de_zona: 0,
+      valor_por_confirmar: 0,
       sobre_el_umbral: 0,
       bajo_el_umbral: 0,
       sin_presupuesto_legible: 0,
-      no_por_ahora: 0,
       fuera_del_territorio: 0,
     },
     texto_vetado: 0,

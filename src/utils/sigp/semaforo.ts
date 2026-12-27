@@ -73,21 +73,27 @@ export const SEMAFORO_VERSION = 'v1.2'
 /**
  * ── AMPLIACIÓN DEL 27-dic-2026 (decisión de Giovanny) ────────────────────
  *
- * La frontera dejó de ser una lista y pasó a ser TRES, porque el criterio
- * dejó de ser el mismo en todo el país:
+ * La frontera dejó de ser una lista y pasó a ser CUATRO, porque el criterio
+ * dejó de ser el mismo en todo el país. Cada zona se distingue por UNA cosa:
+ * desde cuánto vale la pena.
  *
  *  · `ZONA_PRINCIPAL`  — Bogotá y Cundinamarca. Donde NEG es la MiPyme local.
- *  · `ZONA_AMPLIADA`   — Boyacá, Antioquia y los SIETE del Caribe. Entran
- *                        desde el piso de $20M, igual que la zona principal.
+ *                        Entran desde $20 millones.
+ *  · `ZONA_AMPLIADA`   — Boyacá. También desde $20 millones: hay cuadrilla
+ *                        permanente en Tunja, así que no hay que viajar.
+ *  · `ZONA_CON_VIAJE`  — Antioquia y los SIETE del Caribe. Entran desde
+ *                        **$80 millones** (27-dic-2026): asumir el proyecto
+ *                        y las reuniones exige viajar desde Bogotá, y ese
+ *                        costo no escala con el tamaño del contrato.
  *  · `RESTO_DEL_PAIS`  — entran SOLO por encima del umbral de limitación a
  *                        MiPymes, porque por debajo de él la entidad puede
  *                        limitar la convocatoria a MiPymes del territorio y
  *                        NEG, domiciliada en Bogotá, no cuenta como local.
+ *                        Valle del Cauca y Santander están acá.
  *
- * Y una lista que NO es frontera sino su negación explícita:
- * `DEPARTAMENTOS_NO_POR_AHORA`.
+ * El piso de cada zona vive en `PISO_POR_ZONA_COP`, al lado de las listas.
  *
- * ⚠ Las tres son listas POSITIVAS, nunca un «todos menos». No es manía: la
+ * ⚠ Las cuatro son listas POSITIVAS, nunca un «todos menos». No es manía: la
  * fuente trae `No Definido` como si fuera un departamento (390 filas en la
  * ventana del 12-nov al 27-dic-2026), y un `NOT IN` lo dejaría entrar como
  * «resto del país». Un valor que no es un departamento no es territorio de
@@ -107,12 +113,37 @@ export const ZONA_PRINCIPAL = [
  * Zona AMPLIADA: mismo trato que la principal para entrar (piso de $20M),
  * distinto trato para la limitación MiPyme (ver `esZonaPrincipal`).
  *
- * Boyacá y Antioquia venían del 4-dic-2026: NEG tiene cuadrilla permanente
- * en Tunja y en Medellín y ya ganó en los dos. Los siete del Caribe entran el
- * 27-dic-2026 por decisión de Giovanny, con las mismas reglas.
+ * Boyacá venía del 4-dic-2026: NEG tiene cuadrilla permanente en Tunja y ya
+ * ganó allá, y el viaje desde Bogotá es de una mañana.
+ *
+ * ⚠ ANTIOQUIA SALIÓ DE ACÁ el 27-dic-2026 y se fue a `ZONA_CON_VIAJE`, junto
+ * con el Caribe. No es que deje de interesar: es que su piso ahora es otro.
  */
 export const ZONA_AMPLIADA = [
   'Boyacá',
+] as const
+
+/**
+ * Zona CON VIAJE: entra igual que la ampliada, pero desde un piso MÁS ALTO.
+ *
+ * ── POR QUÉ EXISTE ESTA TERCERA ZONA (decisión de Giovanny, 27-dic-2026) ──
+ *
+ * Asumir el proyecto y asistir a las reuniones exige viajar desde Bogotá:
+ * tiquetes, noches, días de alguien que no está en otra obra. Ese costo no
+ * escala con el tamaño del contrato — es el mismo para uno de $30 millones
+ * que para uno de $300 —, así que por debajo de cierto valor el proceso no
+ * es negocio aunque se gane.
+ *
+ * El piso por zona vive en `PISO_POR_ZONA_COP`, abajo, junto a las listas,
+ * y no repartido por el código. Hoy: $80 millones para esta zona, $20 para
+ * Bogotá/Cundinamarca/Boyacá.
+ *
+ * ⚠ ESTO NO ES UNA ZONA «LEJANA» NI «CARA»: es la zona donde hay que viajar.
+ * Boyacá está más lejos de Bogotá que algunos municipios de Cundinamarca y
+ * sin embargo tiene el piso bajo, porque hay cuadrilla permanente en Tunja.
+ * Lo que decide no es el mapa, es dónde hay gente nuestra.
+ */
+export const ZONA_CON_VIAJE = [
   'Antioquia',
   // Caribe completo (27-dic-2026)
   'Atlántico',
@@ -127,14 +158,19 @@ export const ZONA_AMPLIADA = [
 /**
  * Resto del país: entra solo por encima del umbral (ver `admisionPorZona`).
  *
- * NO ESTÁN, y es a propósito: **Valle del Cauca y Santander**, en
- * `DEPARTAMENTOS_NO_POR_AHORA`. Tampoco `No Definido`, que no es un
- * departamento.
+ * **VALLE DEL CAUCA Y SANTANDER ESTÁN ACÁ desde el 27-dic-2026**, por
+ * aclaración de Giovanny: no es que no entren, es que entran solo por encima
+ * del umbral, como el resto del país. Reemplaza el «cero de Valle y
+ * Santander» de la decisión anterior, que los dejaba fuera del todo.
  *
- * Norte de Santander SÍ entra: es otro departamento, y la decisión del
+ * El único que NO está es `No Definido`, que no es un departamento.
+ *
+ * Norte de Santander también entra: es otro departamento, y la decisión del
  * 27-dic-2026 lo dice con todas las letras.
  */
 export const RESTO_DEL_PAIS = [
+  'Valle del Cauca',
+  'Santander',
   'Norte de Santander',
   'Meta',
   'Tolima',
@@ -158,22 +194,18 @@ export const RESTO_DEL_PAIS = [
 ] as const
 
 /**
- * Los que NO entran por ahora, por decisión de Giovanny del 27-dic-2026:
- * ni siquiera por encima del umbral.
+ * ── LA LISTA «NO POR AHORA» SE QUITÓ (27-dic-2026) ───────────────────────
  *
- * Esta lista existe para que la decisión sea VISIBLE y se pueda deshacer en
- * una línea: para activar uno, se mueve su nombre de acá a `RESTO_DEL_PAIS`
- * (o a `ZONA_AMPLIADA`, si entrara desde el piso de $20M). Hay un test que
- * verifica que ninguno de estos aparezca en las otras tres listas, para que
- * un «muévelo» a medias no deje el departamento entrando por dos puertas.
+ * Existió unas horas, con Valle del Cauca y Santander adentro. La aclaración
+ * de Giovanny del mismo día los pasó a `RESTO_DEL_PAIS` —entran sobre el
+ * umbral— y la lista quedó VACÍA. Una lista vacía que nadie usa es peor que
+ * no tenerla: invita a creer que hay una cuarta categoría cuando no la hay.
  *
- * Volumen que se está dejando fuera, medido el 27-dic-2026 sobre la ventana
- * de 45 días: Valle del Cauca 914 filas y Santander 744.
+ * Si algún día hay que excluir un departamento por decisión de negocio, se
+ * vuelve a crear con su nombre adentro, su razón escrita y el test de
+ * exclusividad que tenía. Mientras tanto, las tres zonas y la frontera
+ * cubren todo lo que existe.
  */
-export const DEPARTAMENTOS_NO_POR_AHORA = [
-  'Valle del Cauca',
-  'Santander',
-] as const
 
 /**
  * La FRONTERA DE INGESTA completa: todo lo que el radar llega a mirar.
@@ -190,6 +222,7 @@ export const DEPARTAMENTOS_NO_POR_AHORA = [
 export const DEPARTAMENTOS_NEG = [
   ...ZONA_PRINCIPAL,
   ...ZONA_AMPLIADA,
+  ...ZONA_CON_VIAJE,
   ...RESTO_DEL_PAIS,
 ] as const
 
@@ -259,28 +292,125 @@ export function umbralMipyme(anio: number): UmbralMipyme {
 }
 
 /** En qué zona cae un departamento. `fuera` incluye lo que no es departamento. */
-export type ZonaRadar = 'principal' | 'ampliada' | 'resto' | 'no_por_ahora' | 'fuera'
+export type ZonaRadar = 'principal' | 'ampliada' | 'viaje' | 'resto' | 'fuera'
 
 export function zonaDe(departamento: string): ZonaRadar {
   const n = normalizarDepartamento(departamento)
   if (ZONA_PRINCIPAL_NORM.includes(n)) return 'principal'
   if (ZONA_AMPLIADA_NORM.includes(n)) return 'ampliada'
+  if (ZONA_CON_VIAJE_NORM.includes(n)) return 'viaje'
   if (RESTO_DEL_PAIS_NORM.includes(n)) return 'resto'
-  if (NO_POR_AHORA_NORM.includes(n)) return 'no_por_ahora'
   return 'fuera'
 }
 
+/**
+ * ── EL PISO DE PRESUPUESTO, POR ZONA ─────────────────────────────────────
+ *
+ * UN SOLO LUGAR, y a propósito al lado de las listas de zonas: el piso y la
+ * zona son la misma decisión mirada desde dos lados. Repartido por el
+ * código, un piso nuevo se agrega en un sitio y se olvida en otro, y el
+ * radar y la puerta del botón empiezan a admitir cosas distintas sin que
+ * nadie lo note — porque los dos siguen funcionando.
+ *
+ * Lo consumen: la consulta (para saber qué pedirle a SECOP), el clasificador,
+ * el nacimiento de documentos y la puerta del botón del buscador.
+ *
+ * Los valores, con su razón:
+ *
+ *  · **principal y ampliada — $20.000.000.** Bogotá, Cundinamarca y Boyacá:
+ *    hay gente nuestra cerca, el desplazamiento es de horas y un proceso
+ *    pequeño todavía puede ser negocio. Decisión del 3-dic-2026: por debajo
+ *    de eso el proceso consume tanto tiempo como uno grande.
+ *
+ *  · **viaje — $80.000.000.** Antioquia y el Caribe. Decisión de Giovanny
+ *    del 27-dic-2026: asumir el proyecto y asistir a las reuniones exige
+ *    viajar desde Bogotá, y ese costo es el mismo sea el contrato de $30
+ *    millones o de $300. Por debajo de $80 millones no es negocio aunque se
+ *    gane. **Es inclusive: $80.000.000 exactos SÍ entra.**
+ *
+ *  · **resto — sin piso propio (0).** No es que entre cualquier cosa: ahí
+ *    manda el UMBRAL de MiPymes, que es mucho más alto que cualquiera de
+ *    estos pisos ($511.708.497 en 2026). Poner un piso además del umbral
+ *    sería una segunda compuerta que nunca llega a cerrarse, y un número
+ *    muerto en el código invita a creer que hace algo.
+ *
+ *  · **fuera — 0.** No es territorio de nadie; ni se pregunta por su piso.
+ */
+export const PISO_POR_ZONA_COP: Readonly<Record<ZonaRadar, number>> = {
+  principal: 20_000_000,
+  ampliada: 20_000_000,
+  viaje: 80_000_000,
+  resto: 0,
+  fuera: 0,
+}
+
+/** El piso que le aplica a un departamento. 0 = esta zona no decide por piso. */
+export function pisoDeZona(departamento: string): number {
+  return PISO_POR_ZONA_COP[zonaDe(departamento)]
+}
+
+/**
+ * ¿Queda bajo el piso DE SU ZONA? SOLO si el presupuesto se conoce (> 0) y
+ * es estrictamente menor.
+ *
+ * Nulo, cero, ilegible, negativo o absurdo NO quedan bajo el piso: no se sabe
+ * cuánto valen, así que no se descartan por valor (A0, punto 4 — esos quedan
+ * «valor por confirmar» y se cuentan aparte). Escrito en positivo a
+ * propósito: negar un `>= piso` los excluiría a todos sin avisar, que es
+ * justo el error que esta función existe para no cometer.
+ */
+export function bajoElPisoDeZona(
+  departamento: string,
+  presupuesto: number | null | undefined,
+): boolean {
+  const piso = pisoDeZona(departamento)
+  if (piso <= 0) return false
+  return typeof presupuesto === 'number'
+    && Number.isFinite(presupuesto)
+    && presupuesto > 0 && presupuesto < piso
+}
+
+/**
+ * ¿Es un «valor por confirmar»? Zona con piso, pero el presupuesto no se
+ * puede leer.
+ *
+ * No se descarta y no se da por bueno: se cuenta aparte, porque la pregunta
+ * que el piso hace —cuánto vale— es justamente la que el dato no contesta.
+ * En el resto del país el caso equivalente ya existe y se llama
+ * `sin_presupuesto_legible`, pero allá SÍ impide entrar: el umbral es una
+ * barrera legal, no una preferencia de negocio.
+ */
+export function valorPorConfirmar(
+  departamento: string,
+  presupuesto: number | null | undefined,
+): boolean {
+  if (pisoDeZona(departamento) <= 0) return false
+  return typeof presupuesto !== 'number'
+    || !Number.isFinite(presupuesto)
+    || presupuesto <= 0
+}
+
 export type MotivoAdmision =
-  /** Zona principal o ampliada: entra desde el piso de $20M. */
-  | 'zona_desde_el_piso'
+  /** Zona con piso y el presupuesto lo alcanza (o lo iguala: el piso es inclusive). */
+  | 'zona_sobre_el_piso'
+  /** Zona con piso y el presupuesto CONOCIDO queda por debajo: no es negocio. */
+  | 'bajo_el_piso_de_zona'
+  /**
+   * Zona con piso, pero el presupuesto no se puede leer. **ENTRA** y se cuenta
+   * aparte: la pregunta del piso es cuánto vale, y el dato no la contesta.
+   * Descartarlo sería decidir con un número que no existe (A0, punto 4).
+   */
+  | 'valor_por_confirmar'
   /** Resto del país y supera el umbral. */
   | 'sobre_el_umbral'
   /** Resto del país y NO supera el umbral: puede quedar limitado a MiPymes. */
   | 'bajo_el_umbral'
-  /** Resto del país y el presupuesto no se puede leer o es cero: NO entra, pero se CUENTA. */
+  /**
+   * Resto del país y el presupuesto no se puede leer o es cero: NO entra, pero
+   * se CUENTA. Acá sí impide entrar, a diferencia de `valor_por_confirmar`:
+   * el umbral es una barrera legal, no una preferencia de negocio.
+   */
   | 'sin_presupuesto_legible'
-  /** Valle del Cauca o Santander: decisión de negocio, no una regla. */
-  | 'no_por_ahora'
   /** Ni departamento del país, ni `No Definido`, ni nada reconocible. */
   | 'fuera_del_territorio'
 
@@ -296,22 +426,27 @@ export interface Admision {
  * ÚNICO LUGAR donde se decide si un proceso entra por su territorio y su
  * presupuesto. Lo comparten la consulta (para saber a qué departamentos
  * preguntarle), el clasificador (señal `fuera_de_territorio`) y el
- * nacimiento (el piso de $20M sigue viviendo en `radarCorrida`).
+ * nacimiento (que aplica el piso al plan de escritura).
  *
- * Dos cosas que parecen detalle y no lo son:
+ * Tres cosas que parecen detalle y no lo son:
  *
  *  1. **«Supera el umbral» es ESTRICTAMENTE mayor.** Un proceso que vale
  *     exactamente el umbral todavía puede limitarse a MiPymes, porque la
  *     norma dice «menor a USD 125.000» y el umbral ES ese valor.
  *
- *  2. **Presupuesto cero o ilegible NO entra, pero se cuenta.** El mapeo
- *     guarda 0 ante cualquier problema (`problemaPresupuesto`), así que un 0
- *     no significa «gratis» sino «no sé». En la zona principal y la ampliada
- *     da igual —entran desde el piso— pero en el resto del país el umbral es
- *     justamente la pregunta que no se puede contestar, y entre dejar entrar
- *     a ciegas y no entrar, no entra. Por eso el motivo es propio y no se
- *     confunde con `bajo_el_umbral`: son dos cosas distintas y el conteo las
- *     separa.
+ *  2. **El PISO, en cambio, es INCLUSIVE**: $80.000.000 exactos SÍ entra. No
+ *     es inconsistencia con lo anterior — son dos cosas distintas. El umbral
+ *     lo define una norma que dice «menor a»; el piso lo define una decisión
+ *     de negocio que dice «desde», y Giovanny lo dijo con esa palabra.
+ *
+ *  3. **Presupuesto cero o ilegible: depende de la zona, y no es capricho.**
+ *     El mapeo guarda 0 ante cualquier problema (`problemaPresupuesto`), así
+ *     que un 0 no significa «gratis» sino «no sé». En una zona con piso
+ *     ENTRA y se cuenta aparte (`valor_por_confirmar`): el piso es nuestra
+ *     preferencia y no vamos a perder un proceso por un dato que falta. En
+ *     el resto del país NO entra (`sin_presupuesto_legible`): allá la
+ *     pregunta la hace la ley, y entre dejar entrar a ciegas y no entrar, no
+ *     entra. Los dos motivos son propios y el conteo los separa.
  */
 export function admisionPorZona(entrada: {
   departamento: string
@@ -324,11 +459,28 @@ export function admisionPorZona(entrada: {
   if (zona === 'fuera') {
     return { entra: false, motivo: 'fuera_del_territorio', zona, umbral: null }
   }
-  if (zona === 'no_por_ahora') {
-    return { entra: false, motivo: 'no_por_ahora', zona, umbral: null }
-  }
-  if (zona === 'principal' || zona === 'ampliada') {
-    return { entra: true, motivo: 'zona_desde_el_piso', zona, umbral: null }
+  if (zona === 'principal' || zona === 'ampliada' || zona === 'viaje') {
+    // El orden importa: primero «no se sabe», después «es poco». Al revés, un
+    // presupuesto ilegible (que el mapeo guarda como 0) caería como «bajo el
+    // piso» y se descartaría en silencio por un dato que nunca existió.
+    if (valorPorConfirmar(entrada.departamento, entrada.presupuesto)) {
+      return { entra: true, motivo: 'valor_por_confirmar', zona, umbral: null }
+    }
+    if (bajoElPisoDeZona(entrada.departamento, entrada.presupuesto)) {
+      // ⚠ `entra: true` NO es un descuido. El piso es de NACIMIENTO, no de
+      // ingesta — decisión del 3-dic-2026 que A0 no revocó. Acá se ETIQUETA y
+      // se cuenta; quien no crea el documento es `planearEscritura` (y la
+      // puerta del botón), que consultan ESTE MISMO `bajoElPisoDeZona`.
+      //
+      // Por qué no vetar acá también: serían dos porteros para una sola
+      // puerta. El segundo nunca vería a nadie, su contador quedaría clavado
+      // en cero y el desglose por zona con el dinero dejado afuera —que es
+      // donde se ve cuánto cuesta el piso— mediría la nada. Peor: el reporte
+      // de ingesta dejaría de ver estos procesos, y con ellos se iría la
+      // única foto de lo que SECOP trajo de verdad.
+      return { entra: true, motivo: 'bajo_el_piso_de_zona', zona, umbral: null }
+    }
+    return { entra: true, motivo: 'zona_sobre_el_piso', zona, umbral: null }
   }
   const umbral = umbralMipyme(entrada.anio)
   if (!Number.isFinite(entrada.presupuesto) || entrada.presupuesto <= 0) {
@@ -364,12 +516,15 @@ export function avisarLimitacionMipyme(entrada: {
   anio: number
 }): boolean {
   const zona = zonaDe(entrada.departamento)
-  // `no_por_ahora` SÍ avisa, aunque hoy no se traigan procesos de allá. El
-  // aviso describe EL PROCESO —lo que la norma le habilita a la entidad—, no
-  // nuestra decisión de mirarlo o no. Un documento de Valle o Santander que
-  // llegue por importación manual, o el día que se activen, tiene que
-  // mostrarlo igual; callarlo porque la lista de negocio dice otra cosa sería
-  // hacer que un dato del pliego dependa de una decisión nuestra.
+  // Avisa en TODAS las zonas menos la principal, incluida la zona con viaje y
+  // incluido un proceso que nuestro piso descartaría. El aviso describe EL
+  // PROCESO —lo que la norma le habilita a la entidad—, no nuestra decisión
+  // de perseguirlo: hacer que un dato del pliego dependa de una preferencia
+  // nuestra sería mezclar dos cosas que no se parecen.
+  //
+  // (Hasta el 27-dic-2026 este comentario hablaba de la zona `no_por_ahora`,
+  // con Valle y Santander adentro. Esa zona ya no existe: los dos entraron al
+  // resto del país, que avisa igual, así que el comportamiento no cambió.)
   if (zona === 'principal' || zona === 'fuera') return false
   if (!Number.isFinite(entrada.presupuesto) || entrada.presupuesto <= 0) return false
   return entrada.presupuesto <= umbralMipyme(entrada.anio).valor
@@ -442,10 +597,10 @@ const ZONA_PRINCIPAL_NORM: readonly string[] =
   ZONA_PRINCIPAL.map(normalizarDepartamento)
 const ZONA_AMPLIADA_NORM: readonly string[] =
   ZONA_AMPLIADA.map(normalizarDepartamento)
+const ZONA_CON_VIAJE_NORM: readonly string[] =
+  ZONA_CON_VIAJE.map(normalizarDepartamento)
 const RESTO_DEL_PAIS_NORM: readonly string[] =
   RESTO_DEL_PAIS.map(normalizarDepartamento)
-const NO_POR_AHORA_NORM: readonly string[] =
-  DEPARTAMENTOS_NO_POR_AHORA.map(normalizarDepartamento)
 
 /**
  * ¿El departamento está dentro de la frontera del RADAR? (los cuatro de
