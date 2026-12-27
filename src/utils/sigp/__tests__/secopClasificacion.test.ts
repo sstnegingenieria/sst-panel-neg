@@ -17,7 +17,17 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { createHash } from 'node:crypto'
 import { CLAVES_FAMILIAS_AJENAS } from '../filtroObjeto'
 import FIXTURES from './fixtures/secop.p6dx-8zbt.json'
-import VOCABULARIO_JSON from '../../../../functions/scripts/vocabulario-neg-v1.1.json'
+import VOCABULARIO_JSON from '../../../../functions/scripts/vocabulario-neg-v1.2.json'
+
+/**
+ * Los 9 términos que NO salieron de la derivación (andenes, 27-dic-2026).
+ * Se listan acá, y no se leen del JSON, a propósito: así el test compara dos
+ * fuentes en vez de confirmarse a sí mismo.
+ */
+const TERMINOS_MANUALES = [
+  'ANDEN', 'ANDENES', 'SARDINEL', 'SARDINELES', 'BORDILLO', 'BORDILLOS',
+  'SENDERO PEATONAL', 'SENDEROS PEATONALES', 'PEATONALIZACION',
+]
 import {
   TERMINOS_NEG, VOCABULARIO_NEG_VERSION, FRECUENCIAS_NEG, CAMPOS_JSON_VOCABULARIO,
   PALABRAS_FUNCIONALES, LARGO_MINIMO_PALABRA,
@@ -61,26 +71,48 @@ afterAll(() => { globalThis.fetch = fetchOriginal })
 // ── El léxico ────────────────────────────────────────────────────────────────
 
 describe('léxico de NEG — el documento versionado', () => {
-  it('trae los 43 términos derivados, únicos y normalizados', () => {
-    expect(TERMINOS_NEG).toHaveLength(43)
-    expect(new Set(TERMINOS_NEG).size).toBe(43)
+  it('trae los 52 términos (43 derivados + 9 manuales), únicos y normalizados', () => {
+    expect(TERMINOS_NEG).toHaveLength(52)
+    expect(new Set(TERMINOS_NEG).size).toBe(52)
     for (const t of TERMINOS_NEG) {
       expect(t, t).toBe(normalizarObjeto(t))
       expect(t.length, t).toBeGreaterThanOrEqual(LARGO_MINIMO_PALABRA)
     }
-    expect(VOCABULARIO_NEG_VERSION).toBe('v1.1')
+    expect(VOCABULARIO_NEG_VERSION).toBe('v1.2')
   })
 
-  it('cada término trae su frecuencia medida, y ninguna es inventada', () => {
+  it('cada término DERIVADO trae su frecuencia medida, y ninguna es inventada', () => {
     // Siguen siendo 48: el respaldo de la derivación no se poda cuando un
     // término sale del léxico (ver `semillaVocabulario.test.ts`).
     expect(Object.keys(FRECUENCIAS_NEG)).toHaveLength(48)
     for (const t of TERMINOS_NEG) {
+      if (TERMINOS_MANUALES.includes(t)) continue   // ver el test siguiente
       const f = FRECUENCIAS_NEG[t]
       expect(f, t).toBeDefined()
       expect(f.pos, t).toBeGreaterThanOrEqual(8)   // el corte de la derivación
       expect(f.lift, t).toBeGreaterThanOrEqual(10)
       expect(f.fondo, t).toBeGreaterThanOrEqual(0)
+    }
+  })
+
+  it('los términos MANUALES no fingen estar medidos, y dicen quién los puso', () => {
+    // La honestidad del registro: el recall del 83 % fuera de muestra se midió
+    // sobre el léxico DERIVADO. Si los agregados a mano viajaran mezclados con
+    // una frecuencia inventada, esa cifra pasaría a decir algo que nadie
+    // comprobó. Por eso van en campo aparte, SIN frecuencia, con su propia
+    // medición y con el nombre de quien lo decidió.
+    const manual = VOCABULARIO_JSON.agregados_manuales?.v1_2
+    expect(manual).toBeDefined()
+    expect(manual.terminos).toEqual([...TERMINOS_MANUALES])
+    expect(manual.decidido_por).toBeTruthy()
+    expect(manual.motivo).toBeTruthy()
+    expect(manual.medicion).toBeTruthy()
+    // Lo medido y DESCARTADO también queda: es la parte que se olvida.
+    expect(manual.descartado).toMatch(/ESPACIO PUBLICO/)
+    for (const t of TERMINOS_MANUALES) {
+      expect(FRECUENCIAS_NEG[t], t).toBeUndefined()
+      expect(TERMINOS_NEG, t).toContain(t)
+      expect(t, t).toBe(normalizarObjeto(t))
     }
   })
 
@@ -124,7 +156,7 @@ describe('semilla de configuracion/vocabulario_neg', () => {
   it('copia el JSON campo por campo, sin reescribir nada', () => {
     const s = construirSemillaVocabularioNeg('uid-giovanny', ahora)
     const v = s.versiones[VOCABULARIO_NEG_VERSION]
-    expect(s.version_actual).toBe('v1.1')
+    expect(s.version_actual).toBe('v1.2')
     expect(v.definicion).toBe(VOCABULARIO_JSON.definicion)
     expect(v.derivacion).toBe(VOCABULARIO_JSON.derivacion)
     expect(v.limitaciones).toBe(VOCABULARIO_JSON.limitaciones)
@@ -154,20 +186,20 @@ describe('semilla de configuracion/vocabulario_neg', () => {
     // Un radar que se apaga porque falta un doc de configuración es un radar
     // apagado; pero el reporte no puede mentir sobre con qué criterio midió.
     expect(terminosVigentes(null)).toEqual(TERMINOS_NEG)
-    expect(versionVocabularioVigente(null)).toBe('v1.1 (empaquetada)')
+    expect(versionVocabularioVigente(null)).toBe('v1.2 (empaquetada)')
     expect(versionVocabularioVigente({ versiones: {}, version_actual: 'v9' }))
-      .toBe('v1.1 (empaquetada)')
+      .toBe('v1.2 (empaquetada)')
   })
 
   it('un documento con la versión vacía también degrada', () => {
     const reg = {
       versiones: {
-        'v1.1': {
+        'v1.2': {
           vigente_desde: ahora, vigente_hasta: null, definicion: '', derivacion: '',
           metricas: {}, excluidos: {}, limitaciones: '', autor_uid: '', terminos: [],
         },
       },
-      version_actual: 'v1.1',
+      version_actual: 'v1.2',
     } as RegistroVocabularioNeg
     expect(terminosVigentes(reg)).toEqual(TERMINOS_NEG)
   })
@@ -456,7 +488,7 @@ describe('los que entran por evidencia sin que el texto lo diga', () => {
     const doc = rep.registros[0].doc
     expect(doc.radar.senal).toBe('codigo_en_clase_sin_texto')
     expect(doc.radar.terminos).toEqual([])
-    expect(doc.radar.vocabulario_version).toBe('v1.1')
+    expect(doc.radar.vocabulario_version).toBe('v1.2')
     expect(doc.radar.corrida, 'lo sella el escritor, no el mapeo').toBeNull()
   })
 
@@ -547,19 +579,22 @@ describe('la frontera de territorio, con Boyacá y Antioquia dentro (4-dic-2026)
 
   it('el territorio se aplica DESPUÉS de clasificar: por eso hay qué contar', () => {
     // Al revés no habría nada que medir — y lo que se mide es exactamente
-    // "qué estamos dejando pasar". El departamento de la prueba se movió a
-    // Atlántico: Antioquia ya está dentro y no deja nada afuera.
+    // "qué estamos dejando pasar". El departamento de la prueba es INVENTADO
+    // desde A0 (27-dic-2026): los tres reales que ocuparon este lugar en tres
+    // semanas se fueron mudando de lista y rompieron el test cada vez sin que
+    // nada estuviera mal. Un lugar que no existe no lo puede activar nadie.
     const c = clasificarProceso('V1.72101500', 'MANTENIMIENTO DE CUBIERTAS', TERMINOS_NEG,
-      { departamento: 'Atlántico' })
+      { departamento: 'Departamento del Sol' })
     expect(c.veredicto).toBe('no')
     expect(c.senal).toBe('fuera_de_territorio')
     expect(c.habria_calificado).toBe(true)
     expect(c.origen_codigo).toBe('familia')   // la señal previa se conserva
+    expect(c.motivo_admision).toBe('fuera_del_territorio')   // el porqué, aparte
   })
 
   it('lo que NO habría calificado igual no cuenta como pérdida', () => {
     const c = clasificarProceso('V1.90101600', 'SUMINISTRO DE REFRIGERIOS', TERMINOS_NEG,
-      { departamento: 'Valle del Cauca' })
+      { departamento: 'Departamento del Sol' })
     expect(c.senal).toBe('fuera_de_territorio')
     expect(c.habria_calificado).toBe(false)
   })
@@ -754,7 +789,7 @@ describe('agregado de la corrida', () => {
 
   it('reporta con qué versión del léxico clasificó', () => {
     const rep = ingerirSecop(caso('minima_limpia'), hash)
-    expect(rep.vocabulario_version).toBe('v1.1')
+    expect(rep.vocabulario_version).toBe('v1.2')
     const rep2 = ingerirSecop(caso('minima_limpia'), hash, {
       terminos: ['OTRA COSA'], vocabulario_version: 'v2.0 (documento)',
     })
@@ -781,7 +816,7 @@ describe('agregado de la corrida', () => {
     expect(resumen.descartes).toEqual(rep.descartes)
     expect(resumen.ventana.solape_dias).toBe(45)
     expect(resumen.modo).toBe('radar')
-    expect(resumen.vocabulario_version).toBe('v1.1')
+    expect(resumen.vocabulario_version).toBe('v1.2')
     // Es serializable tal cual: va a un documento.
     expect(() => JSON.stringify(resumen)).not.toThrow()
   })
@@ -835,9 +870,16 @@ describe('agregado de la corrida', () => {
     // como descarte, y refrescar NUNCA crea. Quien no tenga documento no
     // aparece: eso lo garantiza el paso 4 de `functions-radar/src/index.ts`,
     // que solo refresca lo que encuentra en el índice de identidad.
+    // 4ª y ÚLTIMA mudanza del departamento de la prueba (Antioquia →
+    // Atlántico → Valle del Cauca → un nombre inventado). Cada ampliación de
+    // la frontera dejaba adentro al "de afuera" de ayer y el test pasaba a
+    // probar otra cosa; con A0 (27-dic-2026) la frontera llegó a los 33
+    // departamentos reales, así que YA NO EXISTE un departamento de verdad
+    // que pueda hacer este papel. Un lugar que no existe no lo puede activar
+    // ninguna decisión de negocio ni ninguna ampliación geográfica.
     const fuera: FilaSecop = {
       ...una('minima_limpia'),
-      departamento_entidad: 'Amazonas',
+      departamento_entidad: 'Departamento del Sol',
     }
     const rep = ingerirSecop([fuera], hash)
     expect(rep.descartes.fuera_de_territorio).toBe(1)   // la cifra no se movió
@@ -850,7 +892,7 @@ describe('agregado de la corrida', () => {
     // leer: `refrescados` y `creados` nunca cuentan el mismo proceso.
     const rep = ingerirSecop([
       una('minima_limpia'),
-      { ...una('minima_limpia'), id_del_proceso: 'CO1.REQ.VETO1', departamento_entidad: 'Amazonas' },
+      { ...una('minima_limpia'), id_del_proceso: 'CO1.REQ.VETO1', departamento_entidad: 'Departamento del Sol' },
       { ...una('minima_limpia'), id_del_proceso: 'CO1.REQ.VETO2', codigo_principal_de_categoria: 'V1.81112200' },
     ], hash)
     const nacen = new Set(rep.registros.map(r => r.meta.doc_id))
@@ -862,14 +904,15 @@ describe('agregado de la corrida', () => {
   })
 
   it('la muestra del contador territorial también está acotada', () => {
-    // Atlántico en vez de Antioquia: desde el 4-dic-2026 Antioquia está DENTRO
-    // del radar y no deja nada afuera que contar.
+    // Mismo departamento inventado que arriba, y por la misma razón: ningún
+    // departamento real queda fuera de la frontera desde A0 (ver la nota de
+    // la 4ª mudanza).
     const base: FilaSecop = {
       ...una('minima_limpia'),
-      departamento_entidad: 'Atlántico',
+      departamento_entidad: 'Departamento del Sol',
     }
     const muchas: FilaSecop[] = []
-    for (let i = 0; i < 25; i++) muchas.push({ ...base, id_del_proceso: `CO1.REQ.ATL${i}` })
+    for (let i = 0; i < 25; i++) muchas.push({ ...base, id_del_proceso: `CO1.REQ.SOL${i}` })
     const rep = ingerirSecop(muchas, hash)
     expect(rep.observados.total).toBe(25)
     expect(rep.observados.habrian_calificado).toBe(25)
@@ -877,9 +920,69 @@ describe('agregado de la corrida', () => {
     expect(rep.procesos).toBe(0)
   })
 
+  it('DESGLOSA la admisión por motivo, con un caso de cada uno de los SIETE', () => {
+    // El docblock de `DescartesIngesta` lo exige: todo cubo nuevo va con un
+    // fixture que lo ejercite. Acá no hay cubo nuevo sino la PARTICIÓN del que
+    // ya había — y por eso lo que se fija es que los siete sumen exactamente
+    // los procesos evaluados, para que la cifra histórica siga siendo legible.
+    //
+    // Cada fila es un motivo distinto, y es el punto: desde la ampliación
+    // «fuera de territorio» dejó de significar una sola cosa.
+    //
+    // ⚠ A0 (27-dic-2026) agregó claves que SIEMPRE valen cero acá, porque son
+    // motivos de procesos que ENTRAN y el contador solo cuenta descartes.
+    // `bajo_el_piso_de_zona` es la que engaña: el piso es de nacimiento, así
+    // que esos procesos entran al reporte y el que no los crea es la corrida.
+    const UMBRAL = 511_708_497
+    const filas: FilaSecop[] = [
+      // resto del país, por debajo del umbral — el caso MASIVO
+      { ...una('minima_limpia'), id_del_proceso: 'CO1.REQ.MET',
+        departamento_entidad: 'Meta', precio_base: '80000000' },
+      // resto del país, presupuesto que no se puede leer: no entra, SE CUENTA
+      { ...una('minima_limpia'), id_del_proceso: 'CO1.REQ.TOL',
+        departamento_entidad: 'Tolima', precio_base: '0' },
+      // un nombre que no es un departamento: fuera del territorio.
+      // Reemplaza al departamento que hacía este papel antes de A0: ese se
+      // movió de lista tres veces en tres semanas y rompió el test cada vez
+      // sin que nada estuviera mal. Un nombre inventado no se muda.
+      { ...una('minima_limpia'), id_del_proceso: 'CO1.REQ.XXX',
+        departamento_entidad: 'Departamento del Sol' },
+    ]
+    const rep = ingerirSecop(filas, hash)
+    const porMotivo = rep.descartes.fuera_de_territorio_por_motivo
+
+    // Uno de cada uno de los que DESCARTAN, y ni uno de más.
+    expect(porMotivo.bajo_el_umbral).toBe(1)
+    expect(porMotivo.sin_presupuesto_legible).toBe(1)
+    expect(porMotivo.fuera_del_territorio).toBe(1)
+    // Los motivos de los ADMITIDOS quedan en cero: un proceso que entró no es
+    // un descarte. `bajo_el_piso_de_zona` también — ver el aviso de arriba.
+    expect(porMotivo.zona_sobre_el_piso).toBe(0)
+    expect(porMotivo.sobre_el_umbral).toBe(0)
+    expect(porMotivo.valor_por_confirmar).toBe(0)
+    expect(porMotivo.bajo_el_piso_de_zona).toBe(0)
+
+    // LA INVARIANTE: la partición suma el total, ni uno de más ni de menos.
+    const suma = Object.values(porMotivo).reduce((a, b) => a + b, 0)
+    expect(suma).toBe(rep.descartes.fuera_de_territorio)
+    expect(rep.descartes.fuera_de_territorio).toBe(3)
+    expect(rep.procesos).toBe(0)
+
+    // Y el mismo proceso del Meta, por encima del umbral, SÍ entra: lo único
+    // que cambia es la plata.
+    const arriba = ingerirSecop([{ ...una('minima_limpia'), id_del_proceso: 'CO1.REQ.MET2',
+      departamento_entidad: 'Meta', precio_base: String(UMBRAL + 1) }], hash)
+    expect(arriba.procesos).toBe(1)
+    expect(arriba.descartes.fuera_de_territorio).toBe(0)
+  })
+
   it('los MISMOS procesos, con Antioquia, ahora SÍ entran', () => {
     // El contraste que vale la pena fijar: lo único que cambió es el
     // departamento. Antes los 25 se contaban y se tiraban; ahora nacen.
+    //
+    // Nacen aunque estén bajo el piso de $80M de A0: el piso es de
+    // NACIMIENTO y se aplica en la corrida, no en la ingesta — acá siguen
+    // siendo procesos admitidos (ver `admisionPorZona`).
     const base: FilaSecop = {
       ...una('minima_limpia'),
       departamento_entidad: 'Antioquia',
@@ -1209,7 +1312,7 @@ describe('codigo_en_secundarios — el cajon de menor confianza', () => {
 
   it('el territorio se sigue aplicando DESPUES, y deja huella', () => {
     const c = clasificarProceso('V1.72141100', OBJ_NEG, TERMINOS_NEG,
-      { departamento: 'Valle del Cauca', secundarios: ['72103300'] })
+      { departamento: 'Departamento del Sol', secundarios: ['72103300'] })
     expect(c.veredicto).toBe('no')
     expect(c.senal).toBe('fuera_de_territorio')
     expect(c.senal_previa).toBe('codigo_en_secundarios')

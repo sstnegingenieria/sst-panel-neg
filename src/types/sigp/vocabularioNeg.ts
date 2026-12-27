@@ -40,12 +40,17 @@
  * módulo que clasifica: un tokenizador distinto es un léxico distinto.
  */
 import type { Timestamp } from 'firebase/firestore'
-import VOCABULARIO_JSON from '../../../functions/scripts/vocabulario-neg-v1.1.json'
+import VOCABULARIO_JSON from '../../../functions/scripts/vocabulario-neg-v1.2.json'
 
 /** Versión del léxico empaquetado. Subirla es cambiar de criterio. */
 export const VOCABULARIO_NEG_VERSION: string = VOCABULARIO_JSON.version
 
-/** Los términos del léxico v1.0, tal como salieron de la derivación. */
+/**
+ * Los términos del léxico. Los primeros 43 salieron de la derivación; los 9
+ * últimos los agregó a mano la decisión de andenes del 27-dic-2026, y están
+ * declarados aparte en `agregados_manuales` del JSON con su propia medición
+ * — las métricas de recall de la derivación NO los cubren.
+ */
 export const TERMINOS_NEG: readonly string[] = VOCABULARIO_JSON.terminos
 
 /**
@@ -363,6 +368,16 @@ export interface VersionVocabularioNeg {
   metricas: Record<string, unknown>
   /** Lo que se excluyó a mano, con el motivo de cada grupo. */
   excluidos: Record<string, unknown>
+  /**
+   * Términos que NO salieron de la derivación sino de una decisión de
+   * negocio, con su propia medición. Opcional: v1.0 y v1.1 no los tenían.
+   *
+   * Van en campo aparte y no mezclados con los derivados porque las métricas
+   * de recall y falsos positivos del corpus NO los cubren: decir que el
+   * léxico tiene 83 % de recall fuera de muestra sería falso si adentro
+   * viajaran términos que ningún corpus midió.
+   */
+  agregados_manuales?: Record<string, unknown>
   /** Qué NO puede hacer este léxico. El campo más importante del registro. */
   limitaciones: string
   /** Quién lo adoptó. */
@@ -442,6 +457,7 @@ export function construirSemillaVocabularioNeg(
         derivacion: VOCABULARIO_JSON.derivacion,
         metricas: VOCABULARIO_JSON.metricas,
         excluidos: VOCABULARIO_JSON.excluidos,
+        agregados_manuales: VOCABULARIO_JSON.agregados_manuales,
         limitaciones: VOCABULARIO_JSON.limitaciones,
         autor_uid: autorUid,
         terminos: [...TERMINOS_NEG],
@@ -460,5 +476,6 @@ export function construirSemillaVocabularioNeg(
  */
 export const CAMPOS_JSON_VOCABULARIO: readonly string[] = [
   'version', 'definicion', 'derivacion', 'metricas', 'excluidos',
+  'agregados_manuales',
   'limitaciones', 'terminos', 'frecuencias', 'negativos',
 ]

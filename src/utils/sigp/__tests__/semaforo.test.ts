@@ -165,11 +165,29 @@ describe('esTerritorioNeg — tolerante a cómo escriba SECOP', () => {
     expect(esTerritorioNeg('BOYACA')).toBe(true)
   })
 
-  it('no confunde los departamentos que siguen afuera', () => {
-    expect(esTerritorioNeg('Atlántico')).toBe(false)
-    expect(esTerritorioNeg('Valle del Cauca')).toBe(false)
-    expect(esTerritorioNeg('Santander')).toBe(false)
+  it('lo único afuera es lo que no es un departamento', () => {
+    // Tres mudanzas en tres semanas: Atlántico salió de acá el 27-dic-2026
+    // con el Caribe completo, y Valle del Cauca y Santander el mismo día con
+    // A0 (pasaron al resto del país). **Ya no queda ningún departamento REAL
+    // fuera de la frontera**: los 33 de la fuente están en alguna zona, y lo
+    // que decide es el umbral y el piso, no el mapa.
+    //
+    // Por eso este test ya no nombra departamentos: cualquiera que nombrara
+    // volvería a mudarse. Lo que fija es lo que no se puede mudar — un
+    // centinela y un nombre que no existe.
+    expect(esTerritorioNeg('Valle del Cauca'), 'entró con A0').toBe(true)
+    expect(esTerritorioNeg('Santander'), 'entró con A0').toBe(true)
     expect(esTerritorioNeg('')).toBe(false)
+    expect(esTerritorioNeg('No Definido')).toBe(false)   // no es un departamento
+    expect(esTerritorioNeg('Departamento del Sol')).toBe(false)
+  })
+
+  it('los del Caribe y el resto del país SÍ están en la frontera', () => {
+    // El contraste de la ampliación: lo único que cambió es la lista.
+    for (const d of ['Atlántico', 'Bolívar', 'Magdalena', 'Cesar', 'La Guajira',
+      'Córdoba', 'Sucre', 'Norte de Santander', 'Meta', 'Vaupés']) {
+      expect(esTerritorioNeg(d), d).toBe(true)
+    }
   })
 })
 

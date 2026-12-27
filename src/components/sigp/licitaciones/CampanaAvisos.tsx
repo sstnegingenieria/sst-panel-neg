@@ -27,6 +27,11 @@ const CHIP_NIVEL: Record<NivelAviso, { texto: string; clase: string }> = {
   T3: { texto: '3 días hábiles', clase: 'bg-amber-50 text-amber-700 border-amber-200' },
   T1: { texto: 'último día hábil', clase: 'bg-red-50 text-red-700 border-red-200' },
   T0: { texto: 'cerró sin movimiento', clase: 'bg-gray-100 text-gray-700 border-gray-300' },
+  // Manifestación (27-dic-2026): mismo código de urgencia que el cierre —
+  // ámbar con tiempo, rojo el último día—, con el texto que dice de QUÉ plazo
+  // se trata. Sin un M0: una manifestación vencida no manda aviso.
+  M3: { texto: 'manifestar · 3 días hábiles', clase: 'bg-amber-50 text-amber-700 border-amber-200' },
+  M1: { texto: 'manifestar · último día', clase: 'bg-red-50 text-red-700 border-red-200' },
 }
 
 /** "hace 3 h" / "hace 2 d" — el cuándo importa más que la hora exacta. */
