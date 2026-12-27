@@ -63,7 +63,12 @@ constante). En producción, con el flag encendido.
 ### 5 · Cambio A
 
 **Cómo se verifica:** según su propia definición, que vive en el documento del
-cambio. Pendiente de enlazar acá cuando esté escrito.
+cambio: **`cambio-a-asignacion.md`, capítulo 9** (escrito el 26-dic-2026; hasta
+entonces la única mención de «Cambio A» en el repositorio era este criterio).
+
+> Esta línea solo LLENA el enlace que el propio criterio dejó pendiente — no
+> agrega, quita ni reinterpreta ningún punto. La definición del cambio vive en
+> su documento, como este criterio manda; acá únicamente se dice dónde está.
 
 ### 6 · Obligación en `manifestada`
 

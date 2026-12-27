@@ -90,7 +90,7 @@ export const esFaseTarea = (v: unknown): v is FaseTarea =>
  *  consecutivo (AC/AP/MEJ-AAAA-NNN). Se navega a /acciones-mejora/:id, que
  *  solo abren GI y admin (rutaContexto aplica ese gate). */
 export interface ContextoTarea {
-  tipo: 'solicitud' | 'cotizacion' | 'proyecto' | 'cliente' | 'obra' | 'orden_compra' | 'ac_ap' | 'otro'
+  tipo: 'solicitud' | 'cotizacion' | 'proyecto' | 'cliente' | 'obra' | 'orden_compra' | 'ac_ap' | 'licitacion' | 'otro'
   id: string
   ruta_id?: string
   label: string            // p. ej. "COT-2026-021 · Plaza San Nicolás"
@@ -231,6 +231,75 @@ export function construirTareaSenal(
     fecha_creacion: ahora,
     historial: [evento(ahora, creador, 'pendiente', 'pendiente',
       'Creada automáticamente por la cola de señales de alcance (proyecto facturado)')],
+  }
+}
+
+/** Tarea de ASIGNACIÓN DE UNA LICITACIÓN (Cambio A, 26-dic-2026).
+ *
+ *  El aviso NO hay que construirlo: el badge del sidebar ya se alimenta de
+ *  `tareas` filtradas por `asignada_a == uid` y `activa == true`
+ *  (`useTareasPendientes`). Si el doc se escribe bien, la persona lo ve sola.
+ *
+ *  IDEMPOTENCIA POR ID, y el id lleva AL ASIGNADO dentro
+ *  (`asig_{licitacionId}_{uid}`), no solo el proceso. Con un id por proceso,
+ *  reasignar exigiría SOBRESCRIBIR el doc de la persona anterior, y sobrescribir
+ *  un doc que existe es un `update` para las reglas —no un `create`—, que la
+ *  regla de tareas acota a campos muy concretos: el reparto se rompería contra
+ *  un 403 justo en el caso que más importa. Con el uid dentro, cada par
+ *  (proceso, persona) tiene su doc: volver a asignar a la misma persona no
+ *  duplica nada, y asignar a otra crea el suyo mientras el caller ANULA el
+ *  anterior (que sí es una transición legal para el asignador).
+ */
+export const ID_TAREA_ASIGNACION = (licitacionId: string, asignadoUid: string) =>
+  `asig_${licitacionId}_${asignadoUid}`
+
+export function construirTareaAsignacionLicitacion(
+  datos: {
+    licitacionId: string
+    /** Lo que identifica el proceso para quien lo recibe: consecutivo si ya
+     *  tiene, si no el número del portal — un proceso del radar NO tiene
+     *  consecutivo todavía (nace vacío, invariante 7) y "asignado el proceso
+     *  ''" no le dice nada a nadie. */
+    referencia: string
+    objeto: string
+    asignado: { uid: string; nombre: string }
+  },
+  creador: { uid: string; nombre: string },
+  ahora: Timestamp,
+): Tarea | null {
+  if (!datos.licitacionId.trim()) return null
+  if (!datos.asignado.uid.trim()) return null
+  if (!creador.uid.trim()) return null
+  const objetoCorto = datos.objeto.trim().length > 120
+    ? `${datos.objeto.trim().slice(0, 117)}…`
+    : datos.objeto.trim()
+  return {
+    titulo: `Proceso de licitación asignado — ${datos.referencia}`,
+    descripcion: `${creador.nombre} te asignó este proceso.` +
+      (objetoCorto ? ` Objeto: ${objetoCorto}` : ''),
+    asignada_a: datos.asignado.uid,
+    asignada_a_nombre: datos.asignado.nombre,
+    asignada_por: creador.uid,
+    asignada_por_nombre: creador.nombre,
+    creada_por: creador.uid,
+    estado: 'pendiente',
+    activa: true,
+    // Media, no alta: la urgencia de una licitación la fija su CIERRE, y de
+    // eso ya se ocupa la obligación de cierre (punto 6) con su propio aviso.
+    // Nacer en alta pondría toda la cola en rojo y apagaría la señal que sí
+    // distingue lo urgente.
+    prioridad: 'media',
+    // SIN `fecha_limite`: el plazo de un proceso es la fecha de cierre del
+    // portal, que vive en el cronograma y se mueve. Copiarla acá crearía una
+    // segunda verdad que envejece — y una tarea "vencida" por una fecha vieja
+    // es ruido, no aviso.
+    contexto: {
+      tipo: 'licitacion', id: datos.licitacionId,
+      label: `${datos.referencia} · licitación asignada`,
+    },
+    fecha_creacion: ahora,
+    historial: [evento(ahora, creador, 'pendiente', 'pendiente',
+      'Creada automáticamente al asignar el proceso de licitación')],
   }
 }
 

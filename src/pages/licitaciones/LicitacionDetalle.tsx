@@ -14,13 +14,20 @@
 //     NO EXISTE — ni deshabilitada, ni con un cartel de "sin acceso".
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Timestamp, doc, getDoc, updateDoc } from 'firebase/firestore'
+import { Timestamp, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore'
 import { db } from '../../firebase/config'
 import { useAuth } from '../../contexts/AuthContext'
 import { toast } from '../../components/shared/Toast'
 import {
   gestionaLicitacionesUI, veEconomiaLicitacionUI, cierraRevisionGerenciaUI,
+  asignaLicitacionUI, esAsignableALicitacion,
 } from '../../types/sigp/permisos'
+import { listarAsignables } from '../../utils/sigp/tareas'
+import type { PersonaAsignable } from '../../utils/sigp/tareas'
+import {
+  ID_TAREA_ASIGNACION, construirTareaAsignacionLicitacion, patchAnularTarea,
+} from '../../types/sigp/tarea'
+import type { Tarea } from '../../types/sigp/tarea'
 import {
   ESTADO_LICITACION_LABEL, MODALIDAD_LICITACION_LABEL,
   MOTIVO_DESCARTE_LABEL, MOTIVO_SEMAFORO_LABEL,
@@ -31,6 +38,7 @@ import {
   exigeConsecutivo, pctNeg, pctGanador,
   patchRegistrarManifestacion, patchJustificarRevisionGerencia,
   patchMarcarRevisadaGerencia,
+  patchAsignarResponsable, tieneAsignacionFormal, esLicitacionTerminal,
 } from '../../types/sigp/licitacion'
 import type { DatosCumplimiento, EstadoLicitacion, Licitacion } from '../../types/sigp/licitacion'
 import { probabilidadSorteo } from '../../utils/sigp/semaforo'
@@ -75,6 +83,7 @@ export default function LicitacionDetalle() {
 
   const puedeGestionar = gestionaLicitacionesUI(user?.rol)
   const veEconomia = veEconomiaLicitacionUI(user?.rol)
+  const puedeAsignar = asignaLicitacionUI(user?.rol)
 
   const [lic, setLic] = useState<LicDoc | null>(null)
   const [cargando, setCargando] = useState(true)
@@ -102,6 +111,18 @@ export default function LicitacionDetalle() {
   // v1.2 · El dato que solo está en el portal, y la justificación de la cola.
   const [fechaManif, setFechaManif] = useState('')
   const [justificacion, setJustificacion] = useState('')
+  // Cambio A · el reparto del trabajo.
+  const [personas, setPersonas] = useState<PersonaAsignable[]>([])
+  const [asignadoUid, setAsignadoUid] = useState('')
+
+  // Solo quien puede asignar carga la lista: para los demás es una lectura de
+  // `users` que no alimenta nada en pantalla.
+  useEffect(() => {
+    if (!puedeAsignar) { setPersonas([]); return }
+    listarAsignables()
+      .then(ps => setPersonas(ps.filter(p => esAsignableALicitacion(p.rol))))
+      .catch(() => setPersonas([]))
+  }, [puedeAsignar])
 
   const hoy = useMemo(() => isoLocal(new Date()), [])
 
@@ -213,6 +234,72 @@ export default function LicitacionDetalle() {
     const patch = patchMarcarRevisadaGerencia(
       lic, { uid: user.uid, rol: user.rol }, Timestamp.now())
     await persistir(patch, 'Revisión de gerencia cerrada')
+  }
+
+  /**
+   * ASIGNA el proceso, y avisa por Tareas.
+   *
+   * Dos escrituras SIN transacción, a propósito y con la mitigación del
+   * precedente (`FacturacionPagos`): la asignación es el acto y el aviso es su
+   * consecuencia. Si el aviso falla, el proceso queda asignado y se ve en la
+   * bandeja —que es lo que importa—; volver a asignar reintenta el aviso sin
+   * duplicarlo, porque el id es determinístico. Al revés sería peor: un aviso
+   * de algo que no se asignó.
+   */
+  const asignar = async () => {
+    if (!user?.uid || !user.rol) return
+    const p = personas.find(x => x.uid === asignadoUid)
+    if (!p) { toast('Elige a quién asignar', 'error'); return }
+    const ahora = Timestamp.now()
+    const actor = { uid: user.uid, rol: user.rol, nombre: user.nombre ?? '' }
+    const patch = patchAsignarResponsable(
+      lic, actor, { uid: p.uid, nombre: p.nombre, rol: p.rol }, ahora)
+    if (!patch) {
+      toast(
+        esLicitacionTerminal(lic.estado)
+          ? 'Un proceso cerrado ya no se reparte'
+          : 'Ese proceso ya está asignado a esa persona',
+        'error',
+      )
+      return
+    }
+    const anterior = tieneAsignacionFormal(lic) ? lic.responsable_uid : null
+    if (!(await persistir(patch, `Asignado a ${p.nombre}`))) return
+    setAsignadoUid('')
+
+    // ── El aviso, best-effort ──
+    try {
+      // 1) El de la persona ANTERIOR deja de ser cierto: se anula, que es una
+      //    transición que la regla permite a quien asignó. No se borra —
+      //    cero borrado físico (restricción 5.1) — y queda el motivo.
+      if (anterior != null && anterior !== '' && anterior !== p.uid) {
+        const refVieja = doc(db, 'tareas', ID_TAREA_ASIGNACION(lic.id, anterior))
+        const snapVieja = await getDoc(refVieja)
+        if (snapVieja.exists()) {
+          const vieja = snapVieja.data() as Tarea
+          const anular = patchAnularTarea(
+            vieja, { uid: user.uid, nombre: user.nombre ?? '' }, ahora,
+            `El proceso se reasignó a ${p.nombre}`)
+          if (anular) await updateDoc(refVieja, anular)
+        }
+      }
+      // 2) El de la persona NUEVA. Si ya existe no se toca: o sigue vivo (es
+      //    el mismo aviso) o ella ya lo cerró en una asignación anterior, y
+      //    reabrir una tarea cerrada es decisión del módulo de Tareas, no de
+      //    éste.
+      const refNueva = doc(db, 'tareas', ID_TAREA_ASIGNACION(lic.id, p.uid))
+      if (!(await getDoc(refNueva)).exists()) {
+        const tarea = construirTareaAsignacionLicitacion({
+          licitacionId: lic.id,
+          referencia: lic.consecutivo !== '' ? lic.consecutivo : lic.numero_proceso,
+          objeto: lic.objeto,
+          asignado: { uid: p.uid, nombre: p.nombre },
+        }, { uid: user.uid, nombre: user.nombre ?? '' }, ahora)
+        if (tarea) await setDoc(refNueva, tarea)
+      }
+    } catch {
+      toast('Quedó asignado, pero el aviso de Tareas no se pudo crear', 'error')
+    }
   }
 
   return (
@@ -484,6 +571,71 @@ export default function LicitacionDetalle() {
               <p className="text-xs text-gray-500">
                 Es una advertencia, no un bloqueo: el sistema no sabe cómo está tu semana.
               </p>
+            )}
+          </section>
+
+          {/* ── Responsable (Cambio A) ──
+              Se muestra SIEMPRE, también cuando no hay nadie: "sin asignar" es
+              justo el estado que hay que ver para poder repartir. Y se lee de
+              `tieneAsignacionFormal`, no de `responsable_uid`: en los
+              históricos importados ese campo trae el uid de quien corrió la
+              migración, y pintarlo como responsable sería afirmar un reparto
+              que nunca ocurrió. */}
+          <section className="bg-white border border-gray-300 rounded-lg p-4">
+            <h2 className="text-sm font-semibold text-gray-800 mb-3">Responsable</h2>
+            {tieneAsignacionFormal(lic) ? (
+              <p className="text-sm text-gray-800">
+                <span className="font-medium">
+                  {lic.responsable_nombre?.trim() || lic.responsable_uid}
+                </span>
+                <span className="block text-xs text-gray-500 mt-0.5">
+                  Asignado por {lic.asignacion_registro?.por_nombre?.trim() || '—'}
+                  {' · '}{fFecha(lic.asignacion_registro?.en)}
+                </span>
+              </p>
+            ) : (
+              <p className="text-sm text-gray-500">
+                Sin asignar.
+                {lic.responsable_uid !== '' && (
+                  <span className="block text-xs text-gray-400 mt-0.5">
+                    El proceso trae un uid anterior a esta función (alta manual o
+                    importación de históricos), que no es un responsable asignado.
+                  </span>
+                )}
+              </p>
+            )}
+
+            {puedeAsignar && !esLicitacionTerminal(lic.estado) && (
+              <div className="mt-3 flex flex-wrap items-end gap-2">
+                <label className="text-xs text-gray-600">
+                  <span className="block mb-1">Asignar a</span>
+                  <select
+                    value={asignadoUid}
+                    onChange={e => setAsignadoUid(e.target.value)}
+                    disabled={aplicando || personas.length === 0}
+                    className="px-3 py-1.5 border border-gray-300 rounded-lg text-sm
+                               focus:outline-none focus:ring-2 focus:ring-brand-600/30
+                               focus:border-brand-600 disabled:bg-gray-100"
+                  >
+                    <option value="">
+                      {personas.length === 0 ? 'Cargando personas…' : 'Selecciona una persona'}
+                    </option>
+                    {personas.map(p => (
+                      <option key={p.uid} value={p.uid}>
+                        {p.uid === user?.uid ? `${p.nombre} (yo)` : `${p.nombre} (${p.email})`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  disabled={aplicando || asignadoUid === ''}
+                  onClick={() => void asignar()}
+                  className="px-3 py-1.5 rounded-lg text-sm font-medium bg-brand-600 text-white
+                             hover:bg-brand-700 disabled:opacity-50"
+                >
+                  {tieneAsignacionFormal(lic) ? 'Reasignar' : 'Asignar'}
+                </button>
+              </div>
             )}
           </section>
 

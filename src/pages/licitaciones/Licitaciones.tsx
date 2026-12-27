@@ -9,7 +9,7 @@
 //
 // Todo lo que decide se calcula con los helpers PUROS de
 // `utils/sigp/bandejaLicitaciones.ts` y `utils/sigp/ventanaLicitacion.ts`.
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Timestamp, doc, writeBatch } from 'firebase/firestore'
 import { db } from '../../firebase/config'
@@ -26,7 +26,7 @@ import {
   MOTIVO_DESCARTE_LABEL, MOTIVOS_DESCARTE,
   ORIGEN_FECHA_LABEL, SENAL_LABEL,
   lexicoParticipo, patchAvanzarLicitacion, patchDescartarLicitacion,
-  patchCronogramaManual,
+  patchCronogramaManual, tieneAsignacionFormal,
 } from '../../types/sigp/licitacion'
 import { probabilidadSorteo } from '../../utils/sigp/semaforo'
 import type { MotivoDescarte, ProcedenciaRadar } from '../../types/sigp/licitacion'
@@ -42,9 +42,11 @@ import {
   repartirPorCapacidad, coincideBusqueda,
   fueraDeZonaPrincipal, ETIQUETA_FUERA_DE_ZONA, lecturaDeLaFuente,
   contarSecciones, planIntercambioCupo, patchLiberarCupo,
+  coincideAsignacion, filtroAsignacionInicial,
+  FILTROS_ASIGNACION, FILTRO_ASIGNACION_LABEL,
 } from '../../utils/sigp/bandejaLicitaciones'
 import type {
-  LicitacionConId, SeccionBandeja, NoAlcanza,
+  LicitacionConId, SeccionBandeja, NoAlcanza, FiltroAsignacion,
 } from '../../utils/sigp/bandejaLicitaciones'
 import { evaluarVentana, isoLocal, frasesSorteo } from '../../utils/sigp/ventanaLicitacion'
 import { fmtMoney } from '../../utils/sigp/formato'
@@ -81,6 +83,22 @@ export default function Licitaciones() {
   const [busqueda, setBusqueda] = useState('')
   const [filtroMotivo, setFiltroMotivo] = useState('')
 
+  // ── Cambio A · «Míos / Todos / Sin asignar» ──
+  // Arranca en 'todos' y se AJUSTA una sola vez, cuando los datos ya cargaron:
+  // el filtro por defecto de comercial depende de si el reparto ya existe, y
+  // eso no se sabe en el primer render (ver `filtroAsignacionInicial`). El ref
+  // evita que un `recargar()` posterior le pise la elección al usuario.
+  const [filtroAsignacion, setFiltroAsignacion] = useState<FiltroAsignacion>('todos')
+  const inicialAplicada = useRef(false)
+  useEffect(() => {
+    if (inicialAplicada.current || licitaciones.length === 0) return
+    inicialAplicada.current = true
+    setFiltroAsignacion(filtroAsignacionInicial(
+      user?.rol,
+      licitaciones.some(l => tieneAsignacionFormal(l) && l.responsable_uid === user?.uid),
+    ))
+  }, [licitaciones, user?.rol, user?.uid])
+
   const hoy = useMemo(() => isoLocal(new Date()), [])
   // Se calcula sobre TODAS las licitaciones, no sobre las filtradas: lo que la
   // cola alcanza a ver no cambia porque alguien escriba en el buscador.
@@ -88,8 +106,11 @@ export default function Licitaciones() {
   const conteos = useMemo(() => contarSecciones(licitaciones), [licitaciones])
 
   const filtradas = useMemo(
-    () => licitaciones.filter(l => seccionDe(l) === seccion && coincideBusqueda(l, busqueda)),
-    [licitaciones, seccion, busqueda],
+    () => licitaciones.filter(l =>
+      seccionDe(l) === seccion
+      && coincideBusqueda(l, busqueda)
+      && coincideAsignacion(l, filtroAsignacion, user?.uid)),
+    [licitaciones, seccion, busqueda, filtroAsignacion, user?.uid],
   )
 
   const reparto = useMemo(
@@ -296,6 +317,32 @@ export default function Licitaciones() {
           className="ml-auto w-full sm:w-72 px-3 py-1.5 border border-gray-300 rounded-lg text-sm
                      focus:outline-none focus:ring-2 focus:ring-brand-600/30 focus:border-brand-600"
         />
+      </div>
+
+      {/* ── Cambio A · filtro por asignación ──
+          Alcance OPERATIVO, no frontera de confidencialidad: los cinco roles
+          del módulo siguen pudiendo LEER todo (`coincideAsignacion` lo
+          explica). Sirve para trabajar sobre lo propio, no para ocultar. */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm text-gray-600">Asignación:</span>
+        {FILTROS_ASIGNACION.map(f => {
+          const n = licitaciones.filter(
+            l => seccionDe(l) === seccion && coincideAsignacion(l, f, user?.uid),
+          ).length
+          return (
+            <button
+              key={f}
+              onClick={() => setFiltroAsignacion(f)}
+              className={`px-2.5 py-1 rounded-full text-xs border ${
+                filtroAsignacion === f
+                  ? 'bg-gray-800 border-gray-800 text-white'
+                  : 'bg-white border-gray-300 text-gray-600'
+              }`}
+            >
+              {FILTRO_ASIGNACION_LABEL[f]} <span className="opacity-60">{n}</span>
+            </button>
+          )
+        })}
       </div>
 
       {error && (
@@ -796,6 +843,15 @@ function Fila({
           <span className="px-2 py-0.5 rounded text-[11px] bg-orange-100 text-orange-800"
             title={`${l.override_manual.motivo}`}>
             trabajada con override
+          </span>
+        )}
+        {/* Cambio A · quién responde. Solo con asignación FORMAL: el
+            `responsable_uid` de un histórico es el uid de quien corrió la
+            importación, y pintarlo acá diría que el proceso tiene dueño. */}
+        {tieneAsignacionFormal(l) && (
+          <span className="px-2 py-0.5 rounded text-[11px] bg-brand-50 text-brand-700"
+            title={`Asignado por ${l.asignacion_registro?.por_nombre ?? '—'}`}>
+            👤 {l.responsable_nombre?.trim() || l.responsable_uid}
           </span>
         )}
         <div className="ml-auto flex items-center gap-2">

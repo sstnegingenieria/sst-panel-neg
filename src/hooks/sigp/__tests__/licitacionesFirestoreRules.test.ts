@@ -701,3 +701,109 @@ describe('licitaciones/{id} — procedencia de la fecha de manifestación (v1.2)
     }))
   }, TIMEOUT)
 })
+
+// ───────── Cambio A · la asignación del responsable (regla PREPARADA) ──────
+//
+// Igual que la cola de revisión: esta regla TODAVÍA NO ESTÁ DESPLEGADA, y
+// correrla acá es lo que hace que su despliegue no sea un acto de fe — el
+// archivo que el emulador carga es el mismo que se va a desplegar.
+//
+// Lo que cierra: `responsable_uid` existe en el modelo desde antes y HOY no lo
+// protege ninguna regla. Mientras ninguna pantalla lo leía eso no tenía
+// consecuencia; desde que la bandeja reparte trabajo por él, sí la tiene.
+
+describe('licitaciones/{id} — asignación del responsable (Cambio A)', () => {
+  /** El acto completo, tal como lo arma `patchAsignarResponsable`. */
+  const asignacion = (actor: string, aQuien: string, firma = actor) => ({
+    responsable_uid: aQuien,
+    responsable_nombre: aQuien,
+    asignacion_registro: { por: firma, por_nombre: firma, en: null },
+    actualizado_por: actor,
+  })
+
+  /** Siembra un proceso YA asignado formalmente, para probar la reasignación. */
+  const yaAsignada = async (aQuien = 'karen') => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), LIC), licValida('karen', {
+        responsable_uid: aQuien,
+        responsable_nombre: aQuien,
+        asignacion_registro: { por: 'giovanny', por_nombre: 'giovanny', en: null },
+      }))
+    })
+  }
+
+  it('47. gerencia_general asigna, firmando con su propio uid', async () => {
+    await assertSucceeds(updateDoc(doc(db('giovanny'), LIC), asignacion('giovanny', 'karen')))
+  }, TIMEOUT)
+
+  it('48. CLAVE: operacion_comercial NO se auto-asigna', async () => {
+    // Karen tiene `update` sobre la licitación y es quien trabaja los
+    // procesos. Esa es exactamente la razón por la que no puede repartirse el
+    // trabajo: si pudiera, la asignación no repartiría nada — registraría
+    // quién llegó primero.
+    //
+    // ⚠ Y ESTE CASO ES MÁS FINO DE LO QUE PARECE, por el fixture: el doc nace
+    // con `responsable_uid: 'karen'` (es su creadora), igual que todo proceso
+    // de alta manual y que los históricos con el uid del importador. Así que
+    // acá el uid NO CAMBIA — lo único que Karen escribe es el REGISTRO. La
+    // primera versión de la regla pasaba este caso por eso mismo: miraba el
+    // uid y no la afirmación. Si este test vuelve a ponerse verde con la
+    // regla mirando un solo campo, el hueco volvió.
+    await assertFails(updateDoc(doc(db('karen'), LIC), asignacion('karen', 'karen')))
+  }, TIMEOUT)
+
+  it('49. ni asigna a un tercero', async () => {
+    await assertFails(updateDoc(doc(db('karen'), LIC), asignacion('karen', 'diego')))
+  }, TIMEOUT)
+
+  it('50. RECHAZO: gerencia asignando con el registro a nombre de otro', async () => {
+    // Sin la firma, gerencia podría repartir dejando la decisión escrita a
+    // nombre de alguien más, y entonces el registro no registraría nada.
+    await assertFails(updateDoc(doc(db('giovanny'), LIC), asignacion('giovanny', 'karen', 'marcela')))
+  }, TIMEOUT)
+
+  it('51. admin asigna: es la escotilla de siempre', async () => {
+    await assertSucceeds(updateDoc(doc(db('root'), LIC), asignacion('root', 'karen')))
+  }, TIMEOUT)
+
+  it('52. los demás roles del módulo tampoco reparten', async () => {
+    for (const actor of ['marcela', 'diego'] as const) {
+      await assertFails(updateDoc(doc(db(actor), LIC), asignacion(actor, 'karen')))
+    }
+  }, TIMEOUT)
+
+  it('53. REASIGNAR a otra persona es legítimo, con firma nueva', async () => {
+    await yaAsignada('karen')
+    await assertSucceeds(updateDoc(doc(db('giovanny'), LIC), asignacion('giovanny', 'diego')))
+  }, TIMEOUT)
+
+  it('54. pero el comercial no reasigna ni lo que ya es suyo', async () => {
+    await yaAsignada('karen')
+    await assertFails(updateDoc(doc(db('karen'), LIC), asignacion('karen', 'diego')))
+  }, TIMEOUT)
+
+  it('55. tampoco puede VACIAR el responsable para dejarlo libre', async () => {
+    await yaAsignada('karen')
+    await assertFails(updateDoc(doc(db('karen'), LIC), {
+      responsable_uid: '', actualizado_por: 'karen',
+    }))
+  }, TIMEOUT)
+
+  it('56. REGRESIÓN CLAVE: el comercial sigue trabajando el proceso', async () => {
+    // Si la cláusula estuviera mal escrita —sin la rama de "no cambia"— el
+    // comercial no podría ni avanzar un estado, y el módulo entero se
+    // quedaría sin su operador. Es el riesgo real de este cambio.
+    await assertSucceeds(updateDoc(doc(db('karen'), LIC), {
+      estado: 'en_evaluacion', activa: true, motivo_descarte: null,
+      actualizado_por: 'karen',
+    }))
+  }, TIMEOUT)
+
+  it('57. y tampoco se le exige reenviar el registro que puso otro', async () => {
+    await yaAsignada('karen')
+    await assertSucceeds(updateDoc(doc(db('karen'), LIC), {
+      estado: 'en_evaluacion', activa: true, motivo_descarte: null,
+      actualizado_por: 'karen',
+    }))
+  }, TIMEOUT)
+})

@@ -8,7 +8,7 @@
  */
 import { esTareaTerminal, FASES_TAREA } from '../../types/sigp/tarea'
 import type { TareaConId, PrioridadTarea, FaseTarea, ContextoTarea, EstadoTarea } from '../../types/sigp/tarea'
-import { puedeGestionarAcapUI } from '../../types/sigp/permisos'
+import { puedeGestionarAcapUI, veLicitacionesUI } from '../../types/sigp/permisos'
 
 const PESO_PRIORIDAD: Record<PrioridadTarea, number> = { alta: 0, media: 1, baja: 2 }
 
@@ -97,6 +97,13 @@ export function rutaContexto(c: ContextoTarea, rol?: string): string | null {
     case 'cliente': return `/sigp/clientes/${destino}`
     case 'orden_compra': return `/sigp/proyectos/${destino}`
     case 'ac_ap': return puedeGestionarAcapUI(rol) ? `/acciones-mejora/${destino}` : null
+    // Sin prefijo `/sigp` — la ruta real del módulo es `/licitaciones/:id`
+    // (`App.tsx`). Y gateada por rol, como `ac_ap`: los cinco roles del módulo
+    // la abren; para cualquier otro el enlace no existe, porque
+    // `ProtectedRoute` lo mandaría a `/sigp/panel` y un enlace que rebota es
+    // peor que ninguno. (El builder ya impide asignar fuera de esos roles;
+    // esto cubre a quien MIRA la tarea desde otro lado.)
+    case 'licitacion': return veLicitacionesUI(rol) ? `/licitaciones/${destino}` : null
     default: return null
   }
 }
