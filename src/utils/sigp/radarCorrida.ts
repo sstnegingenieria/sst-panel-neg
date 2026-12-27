@@ -574,13 +574,40 @@ export function fechasATimestamp<T>(
   return {
     ...doc,
     cronograma: {
-      publicacion: c.publicacion === null ? null : hacer(c.publicacion),
-      manifestacion: null,
-      sorteo: null,
-      cierre: c.cierre === null ? null : hacer(c.cierre),
-      adjudicacion: null,
+      publicacion: convertir(c.publicacion, hacer),
+      manifestacion: convertir(c.manifestacion, hacer),
+      sorteo: convertir(c.sorteo, hacer),
+      cierre: convertir(c.cierre, hacer),
+      adjudicacion: convertir(c.adjudicacion, hacer),
     },
   }
+}
+
+/**
+ * Convierte si es ISO, DEJA PASAR si ya es otra cosa.
+ *
+ * ── POR QUÉ NO DEVUELVE `null` Y YA (arreglo del 27-dic-2026) ──────────────
+ * Esta función se usa en DOS caminos y solo uno nace del mapeo:
+ *  · al CREAR, el documento viene del mapeo y las fechas son ISO o `null`;
+ *  · al REFRESCAR, `index.ts` le pasa el patch que ya pasó por
+ *    `preservandoLoDePersona` — y ahí `cronograma.manifestacion` puede traer
+ *    el `Timestamp` que una persona escribió, rescatado del documento viejo.
+ *
+ * Mientras acá decía `manifestacion: null` fijo, el segundo camino DESHACÍA
+ * el rescate: `preservandoLoDePersona` conservaba la fecha, y tres líneas
+ * después se escribía `null` encima. El propio docblock de
+ * `SUBCAMPOS_DE_PERSONA` cuenta el incidente que esa preservación vino a
+ * evitar; el arreglo estaba a medias y nadie lo notaba porque las pruebas
+ * comparaban ISO contra ISO sin pasar por el conversor.
+ *
+ * Que el campo entre o no al patch es decisión de `patchRadarSobreExistente`.
+ * Acá no se decide nada: se convierte lo que haya que convertir.
+ */
+function convertir<T>(valor: unknown, hacer: (iso: string) => T): T | null {
+  if (valor === null || valor === undefined) return null
+  if (typeof valor === 'string') return hacer(valor)
+  // Ya es un `Timestamp` preservado del documento existente: pasa tal cual.
+  return valor as T
 }
 
 // ── 3. El plan de escritura y el registro de la corrida ─────────────────────
