@@ -524,6 +524,12 @@ export interface Licitacion {
    * NO ES `estado`. `estado` es la decisión de NEG y nadie la sobrescribe.
    */
   estado_fuente?: EstadoFuenteSecop | null
+  /**
+   * La fase de SECOP en la última lectura. Se refresca, a diferencia de
+   * `radar.fase`, que es la del nacimiento. Ausente en lo que el radar no ha
+   * vuelto a leer.
+   */
+  fase_actual?: string | null
   url_proceso: string
   entidad: EntidadLicitacion
   objeto: string

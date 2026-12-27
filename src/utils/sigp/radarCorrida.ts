@@ -224,6 +224,8 @@ export const CAMPOS_REFRESCABLES = [
   // parecer vivo hoy. Va acá y no dentro de `radar` —que está protegido—
   // porque `radar` es historia del nacimiento y esto es estado.
   'estado_fuente',
+  // La fase de la última lectura: de ella depende saber si ya recibe ofertas.
+  'fase_actual',
 ] as const
 
 /**
@@ -710,8 +712,18 @@ export interface ResolucionIdentidad<R> {
   fusiones: FusionPorPortafolio[]
 }
 
-/** Qué tan avanzada está la fase: más fases previas = más adelante en la cadena. */
+/** Cuántas fases previas arrastra la referencia. */
 const avance = (r: RegistroConDestino): number => (r.doc.radar?.fases_previas ?? []).length
+
+/**
+ * La fase más reciente primero: manda la fecha de publicación; lo que no está
+ * publicado va al final. Empate por fases previas y después por doc id, para no
+ * depender del orden en que la API devolvió las filas.
+ */
+const masRecientePrimero = (a: RegistroConDestino, b: RegistroConDestino): number =>
+  (b.doc.cronograma?.publicacion ?? '').localeCompare(a.doc.cronograma?.publicacion ?? '')
+  || avance(b) - avance(a)
+  || a.meta.doc_id.localeCompare(b.meta.doc_id)
 
 
 /**
@@ -805,10 +817,7 @@ export function resolverPorPortafolio<R extends RegistroConDestino>(
 
     // La fila que manda: la fase más avanzada; empate por doc id para no
     // depender del orden en que la API devolvió las filas.
-    const manda = [...g].sort((a, b) => {
-      const d = avance(b) - avance(a)
-      return d !== 0 ? d : a.meta.doc_id.localeCompare(b.meta.doc_id)
-    })[0]
+    const manda = [...g].sort(masRecientePrimero)[0]
 
     // Se reporta descartado TODO id del grupo que no sea el destino. Ojo con
     // el error facil: descartar `manda` en vez del destino. Son cosas
@@ -831,7 +840,16 @@ export function resolverPorPortafolio<R extends RegistroConDestino>(
     salida.push({ ...manda, meta: { ...manda.meta, doc_id: destino } })
   }
 
-  return { registros: salida, fusiones }
+  // Un documento, una sola fila. Sin esto, la fila vieja (que «ya existe» por
+  // su propio id) y la fase nueva fusionada escribían las dos sobre el mismo
+  // documento, y el cierre podía volver a la fecha provisional.
+  const porDestino = new Map<string, R>()
+  for (const r of salida) {
+    const previo = porDestino.get(r.meta.doc_id)
+    if (!previo || masRecientePrimero(r, previo) < 0) porDestino.set(r.meta.doc_id, r)
+  }
+
+  return { registros: [...porDestino.values()], fusiones }
 }
 
 /**
