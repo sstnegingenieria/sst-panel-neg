@@ -1126,7 +1126,8 @@ describe('etiquetas de la procedencia', () => {
     const senales: SenalClasificacion[] = [
       'codigo_en_familia', 'codigo_en_clase_con_texto', 'codigo_en_clase_sin_texto',
       'codigo_en_secundarios',
-      'codigo_fuera_de_familia', 'texto_coincide', 'texto_vetado',
+      'codigo_fuera_de_familia', 'codigo_en_clase_excluida',
+      'texto_coincide', 'texto_vetado',
       'sin_codigo_ni_texto', 'fuera_de_territorio',
     ]
     for (const s of senales) expect(SENAL_LABEL[s], s).toBeTruthy()

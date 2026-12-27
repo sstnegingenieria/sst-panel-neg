@@ -32,7 +32,8 @@ import {
   construirResumenCorrida, CAMPO_SECOP, texto,
   CLASES_CON_ADJUDICACION_NEG, CATALOGO_UNSPC_NEG, FAMILIAS_RUP_NEG,
   origenCodigoNeg, esDepartamentoObservado, DEPARTAMENTOS_OBSERVADOS,
-  estadoFuenteDe,
+  estadoFuenteDe, familiaRup,
+  CLASES_FUERA_DE_ALCANCE_NEG, claseFueraDeAlcance,
   type FilaSecop,
 } from '../secopMapeo'
 import { ESTADOS_FUENTE_SECOP } from '../../../types/sigp/licitacion'
@@ -1239,5 +1240,148 @@ describe('el caso real que abrio esto: IDIGER, de punta a punta', () => {
     // reconocimiento por secundario tiene que apagarse.
     expect(origenEnSecundarios(['43221700', '43222600', '43222900', '72141100'])).toBe(null)
     expect(origenCodigoNeg('V1.43222900')).toBe(null)
+  })
+})
+
+/**
+ * LA PUERTA DE SALIDA: clases que NEG dejó fuera de su alcance.
+ *
+ * Lo que fija este bloque, y por qué cada cosa:
+ *  · la exclusión gana sobre la familia del RUP — es el único punto donde el
+ *    código principal pierde, y si el orden se invirtiera dejaría de existir;
+ *  · el MOTIVO es exacto y distinto por clase (un motivo genérico sobre un
+ *    código que SÍ está en familia sería una explicación falsa en la auditoría);
+ *  · el texto no la levanta, pero el costo queda contado;
+ *  · la fuga del secundario, que es por donde se escapaba en el intento previo;
+ *  · y el CONTROL: el AC y el equipo pesado NO están excluidos todavía. Si
+ *    alguien los agrega sin la lista blanca que Giovanny exigió, este archivo
+ *    se cae y dice por qué.
+ */
+describe('clases fuera del alcance de NEG — la puerta de salida', () => {
+  const OBJ_NEG = 'MANTENIMIENTO Y ADECUACION DE LA INFRAESTRUCTURA FISICA DE LA SEDE'
+  const OBJ_AJENO = 'SUMINISTRO DE REFRIGERIOS PARA EL EVENTO INSTITUCIONAL'
+
+  it('LA EXCLUSION GANA SOBRE LA FAMILIA: 721510 esta dentro de V1.7215 y aun asi sale no', () => {
+    // Sin la puerta de salida este mismo código daría `si` / `codigo_en_familia`:
+    // la familia del RUP lo reconoce. Eso es justo lo que se está anulando.
+    expect(familiaRup('V1.72151000')).toBe('familia_neg')
+
+    const c = clasificarProceso('V1.72151000', OBJ_AJENO, TERMINOS_NEG)
+    expect(c.veredicto).toBe('no')
+    expect(c.senal).toBe('codigo_en_clase_excluida')
+    expect(sePersiste(c.veredicto)).toBe(false)
+    // La familia se sigue reportando con la verdad: el código ERA de familia.
+    // Borrarla para "explicar" el descarte sería falsear el dato de entrada.
+    expect(c.familia).toBe('familia_neg')
+  })
+
+  it('EL MOTIVO ES EXACTO Y DISTINTO POR CLASE, no uno generico', () => {
+    const caldera = clasificarProceso('V1.72151000', OBJ_AJENO, TERMINOS_NEG)
+    const instrum = clasificarProceso('V1.72154200', OBJ_AJENO, TERMINOS_NEG)
+
+    expect(caldera.motivo_exclusion).toBe('clase fuera del alcance de NEG: calderas y hornos')
+    expect(instrum.motivo_exclusion).toBe('clase fuera del alcance de NEG: instrumentación')
+    expect(caldera.motivo_exclusion).not.toBe(instrum.motivo_exclusion)
+
+    // Y NUNCA el motivo que imprimía el intento anterior, que era falso para
+    // estos procesos: el código no está fuera de las familias del radar.
+    for (const c of [caldera, instrum]) {
+      expect(c.motivo_exclusion).not.toMatch(/fuera de las familias/i)
+    }
+  })
+
+  it('EL TEXTO NO LA LEVANTA, pero el costo de la decision queda contado', () => {
+    // El objeto habla el idioma de NEG y la clase igual sale. Si el texto
+    // pudiera levantarla, la exclusión no serviría en los casos que la motivaron.
+    const c = clasificarProceso('V1.72151000', OBJ_NEG, TERMINOS_NEG)
+    expect(c.veredicto).toBe('no')
+    expect(c.senal).toBe('codigo_en_clase_excluida')
+    expect(c.terminos.length).toBeGreaterThan(0)
+    // Éste es el número que mide si la lista se pasó de ancha.
+    expect(c.descartado_con_texto_coincidente).toBe(true)
+  })
+
+  it('INSENSIBLE AL PUNTO: las dos formas de la fuente dan el mismo veredicto', () => {
+    // `codigo_principal_de_categoria` trae `V1.72151000` y `categorias_adicionales`
+    // trae `V172151000`. Comparar el literal excluiría por una columna y no por
+    // la otra — la fuga exacta del intento anterior.
+    const conPunto = clasificarProceso('V1.72151000', OBJ_AJENO, TERMINOS_NEG)
+    const sinPunto = clasificarProceso('V172151000', OBJ_AJENO, TERMINOS_NEG)
+    const pelado = clasificarProceso('72151000', OBJ_AJENO, TERMINOS_NEG)
+
+    for (const c of [conPunto, sinPunto, pelado]) {
+      expect(c.senal).toBe('codigo_en_clase_excluida')
+      expect(c.motivo_exclusion).toBe('clase fuera del alcance de NEG: calderas y hornos')
+    }
+  })
+
+  it('LA FUGA DEL SECUNDARIO: una clase excluida no rescata por la puerta de atras', () => {
+    // Principal fuera de familia + texto que coincide + secundario de la clase
+    // excluida. Antes entraba como `probable` porque el secundario no pasaba por
+    // la lista; ahora ese secundario no vale como rescate.
+    const c = clasificarProceso('V1.90101600', OBJ_NEG, TERMINOS_NEG, {
+      secundarios: ['72151000'],
+    })
+    expect(c.veredicto).toBe('no')
+    expect(c.senal).toBe('codigo_fuera_de_familia')
+    // Cae por su código principal y queda contado ahí: no se pierde en silencio.
+    expect(c.descartado_con_texto_coincidente).toBe(true)
+
+    // Y el helper lo dice por su cuenta, no solo el clasificador.
+    expect(origenEnSecundarios(['72151000'])).toBe(null)
+  })
+
+  it('pero un secundario LEGITIMO junto a uno excluido SI rescata', () => {
+    // Un contrato puede listar calderas de paso y además traer trabajo nuestro.
+    // Saltar el secundario excluido y seguir mirando es distinto de descartar el
+    // proceso entero, y esto fija la diferencia.
+    const c = clasificarProceso('V1.90101600', OBJ_NEG, TERMINOS_NEG, {
+      secundarios: ['72151000', '72103300'],
+    })
+    expect(c.veredicto).toBe('probable')
+    expect(c.senal).toBe('codigo_en_secundarios')
+    expect(origenEnSecundarios(['72151000', '72103300'])?.codigo).toBe('72103300')
+  })
+
+  it('CONTROL: una clase vecina de la misma familia sigue entrando', () => {
+    // 721511 (plomería) vive en V1.7215 igual que calderas. La exclusión es por
+    // CLASE y no se derrama a la familia.
+    const c = clasificarProceso('V1.72151100', OBJ_NEG, TERMINOS_NEG)
+    expect(c.veredicto).toBe('si')
+    expect(c.senal).toBe('codigo_en_familia')
+    expect(c.motivo_exclusion).toBe(null)
+  })
+
+  it('el motivo es null en todos los demas veredictos', () => {
+    const casos = [
+      clasificarProceso('V1.72151100', OBJ_NEG, TERMINOS_NEG),   // si
+      clasificarProceso('V1.90101600', OBJ_AJENO, TERMINOS_NEG), // no, fuera de familia
+      clasificarProceso(null, OBJ_NEG, TERMINOS_NEG),            // probable por texto
+      clasificarProceso(null, OBJ_AJENO, TERMINOS_NEG),          // ni codigo ni texto
+    ]
+    for (const c of casos) expect(c.motivo_exclusion).toBe(null)
+  })
+
+  it('EL CONTROL QUE IMPORTA: el AC y el equipo pesado NO estan excluidos todavia', () => {
+    // 721512 (aire acondicionado) sale del radar solo CON LISTA BLANCA —
+    // excluirlo en seco se lleva 35 mixtos AC+UPS/planta/datacenter y 3 trabajos
+    // AC reales. 721545 (equipo pesado) no lo nombró la instrucción del 26-dic.
+    // Ninguno de los dos entra acá sin esa decisión tomada.
+    expect(claseFueraDeAlcance('72151200')).toBe(null)
+    expect(claseFueraDeAlcance('72154500')).toBe(null)
+
+    const ac = clasificarProceso('V1.72151200', OBJ_NEG, TERMINOS_NEG)
+    expect(ac.senal).not.toBe('codigo_en_clase_excluida')
+    expect(ac.veredicto).toBe('si')
+  })
+
+  it('la lista y el helper no se pueden desincronizar', () => {
+    // El helper se recorre desde la lista, así que agregar una clase alcanza.
+    for (const [clase, motivo] of Object.entries(CLASES_FUERA_DE_ALCANCE_NEG)) {
+      expect(claseFueraDeAlcance(clase + '00')).toBe(motivo)
+      // Y el motivo nombra la cosa, no solo el número.
+      expect(motivo).toMatch(/^clase fuera del alcance de NEG: .+/)
+    }
+    expect(claseFueraDeAlcance('')).toBe(null)
   })
 })
