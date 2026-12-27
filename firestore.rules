@@ -2063,7 +2063,34 @@ service cloud.firestore {
                     && request.resource.data.get('activa', false) == true
                     && request.resource.data.get('consecutivo', '') == ''
                     && request.resource.data.get('numero_proceso', '') != ''
-                    && request.resource.data.get('semaforo_version', '') != '';
+                    && request.resource.data.get('semaforo_version', '') != ''
+
+                    // LA ASIGNACIÓN NACE VACÍA. El `update` ya la protege; sin
+                    // esto, quien no puede asignar la fabricaba creando el
+                    // documento con el registro puesto. La excepción es la
+                    // misma del `update`: gerencia, firmando con su uid.
+                    //
+                    // `responsable_uid` admite además el uid del creador (así
+                    // nace un alta manual): sin registro no es una asignación
+                    // y ninguna pantalla lo trata como tal. A nombre de un
+                    // tercero, solo gerencia firmando.
+                    && (
+                         request.resource.data.get('asignacion_registro', null) == null
+                         || creaAsignada()
+                       )
+                    && (
+                         request.resource.data.get('responsable_uid', '')
+                           in ['', request.auth.uid]
+                         || creaAsignada()
+                       );
+
+      // Gerencia creando un proceso ya asignado, con la decisión a su nombre.
+      function creaAsignada() {
+        return asignaLicitacion()
+          && request.resource.data.get('asignacion_registro', null) != null
+          && request.resource.data.asignacion_registro.get('por', '')
+               == request.auth.uid;
+      }
 
       // El actor no se suplanta; el creador es inmutable.
       allow update: if gestionaLicitaciones()
