@@ -24,7 +24,7 @@ const RAIZ = resolve(__dirname, '../../../..')
 // El script se importa SIN efectos: `main()` solo corre si se ejecuta
 // directamente, y `initializeApp` vive dentro de `main`.
 const script = require_(resolve(RAIZ, 'functions/scripts/sembrar-vocabulario-neg.js'))
-const JSON_SEMILLA = require_(resolve(RAIZ, 'functions/scripts/vocabulario-neg-v1.1.json'))
+const JSON_SEMILLA = require_(resolve(RAIZ, 'functions/scripts/vocabulario-neg-v1.2.json'))
 
 const AHORA = { seconds: 1762704000, nanoseconds: 0 } as never
 
@@ -45,9 +45,9 @@ describe('semilla del léxico — el script y el TS no pueden divergir', () => {
     expect(delScript).toEqual(delTs)
   })
 
-  it('el documento lleva los 43 términos, no un subconjunto', () => {
+  it('el documento lleva los 52 términos, no un subconjunto', () => {
     const v = script.construirDocSemilla('uid-x', AHORA).versiones[VOCABULARIO_NEG_VERSION]
-    expect(v.terminos).toHaveLength(43)
+    expect(v.terminos).toHaveLength(52)
     expect(v.terminos).toEqual([...TERMINOS_NEG])
     expect(v.terminos).toEqual(JSON_SEMILLA.terminos)
   })
