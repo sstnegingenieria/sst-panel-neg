@@ -1155,6 +1155,7 @@ describe('etiquetas de la procedencia', () => {
       'codigo_fuera_de_familia', 'codigo_en_clase_excluida',
       'texto_coincide', 'texto_vetado',
       'sin_codigo_ni_texto', 'fuera_de_territorio',
+      'objeto_fuera_de_alcance', 'objeto_por_verificar',
     ]
     for (const s of senales) expect(SENAL_LABEL[s], s).toBeTruthy()
     expect(Object.keys(SENAL_LABEL).sort()).toEqual([...senales].sort())

@@ -1408,6 +1408,12 @@ export const SENAL_CHIP: Record<SenalClasificacion, string> = {
   texto_vetado: 'bg-gray-100 text-gray-600',
   sin_codigo_ni_texto: 'bg-gray-100 text-gray-600',
   fuera_de_territorio: 'bg-gray-100 text-gray-600',
+  // Gris: una decisión de alcance tomada, igual que la de clase.
+  objeto_fuera_de_alcance: 'bg-gray-100 text-gray-600',
+  // Ámbar, y es el único descarte que lo lleva: esto NO es una decisión sino
+  // una duda abierta, y es el único que pide algo de una persona. Pintarlo
+  // gris con los demás sería enterrar justo lo que hay que mirar.
+  objeto_por_verificar: 'bg-amber-100 text-amber-800',
 }
 
 /** Color del chip del semáforo (Tailwind). Sin azules — manual de marca. */

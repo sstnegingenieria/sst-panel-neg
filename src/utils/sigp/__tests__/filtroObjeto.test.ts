@@ -1,0 +1,292 @@
+/**
+ * EL FILTRO POR OBJETO
+ *
+ * Lo que se fija aquí no son las palabras de hoy —esas cambian con el área
+ * comercial— sino las DECISIONES que sostienen el filtro y que un cambio
+ * descuidado rompería en silencio:
+ *
+ *  · «mantenimiento de ascensores» sale y «adecuación del edificio, incluye
+ *    ascensor» entra. Es el caso que motivó todo el diseño.
+ *  · Interventoría NUNCA se excluye, ni siquiera cuando vigila una obra de
+ *    una familia ajena.
+ *  · Andenes entra, y `VIA` a secas no es término de nadie.
+ *  · Planta eléctrica no es planta de tratamiento.
+ *  · La comparación es por frontera de palabra: `ASEO` no casa en `PASEO`.
+ *  · Un objeto ilegible va a «por verificar», no a «fuera».
+ */
+
+import { describe, it, expect } from 'vitest'
+import {
+  FAMILIAS_AJENAS, ANCLAS_NEG, CONECTORES_SUBORDINANTES,
+  CLAVES_FAMILIAS_AJENAS, leerObjeto, objetoIlegible,
+} from '../filtroObjeto'
+
+describe('filtro por objeto · el caso que motivó el diseño', () => {
+  it('«mantenimiento de ascensores» SALE', () => {
+    const r = leerObjeto('MANTENIMIENTO PREVENTIVO Y CORRECTIVO DE ASCENSORES')
+    expect(r.veredicto).toBe('fuera_por_objeto')
+    expect(r.familia).toBe('ascensores')
+    expect(r.motivo).toContain('ascensores')
+  })
+
+  it('«adecuación del edificio, incluye ascensor» ENTRA', () => {
+    const r = leerObjeto(
+      'ADECUACION Y MANTENIMIENTO DEL EDIFICIO ADMINISTRATIVO, INCLUYE ASCENSOR',
+    )
+    expect(r.veredicto).toBe('adentro')
+    // Se deja constancia de qué familia se vio, aunque no haya excluido:
+    // es la diferencia entre «no apareció» y «apareció de paso».
+    expect(r.familia).toBe('ascensores')
+  })
+
+  it('el ancla ANTES de la familia basta, sin conector de por medio', () => {
+    const r = leerObjeto('MANTENIMIENTO DE LA SEDE PRINCIPAL Y DE SU ASCENSOR')
+    expect(r.veredicto).toBe('adentro')
+  })
+
+  it('el ancla DESPUÉS de la familia no alcanza: por verificar', () => {
+    // No es trampa ni descuido: con este orden el texto no dice si el trabajo
+    // es el ascensor o la sede. Elegir sería adivinar.
+    const r = leerObjeto('MANTENIMIENTO DE ASCENSORES DE LA SEDE NORTE')
+    expect(r.veredicto).toBe('por_verificar')
+    expect(r.familia).toBe('ascensores')
+    expect(r.motivo).toContain('leer el alcance')
+  })
+})
+
+describe('filtro por objeto · interventoría NUNCA se excluye', () => {
+  it('una interventoría pelada entra y queda marcada', () => {
+    const r = leerObjeto('INTERVENTORIA TECNICA AL CONTRATO DE OBRA')
+    expect(r.veredicto).toBe('adentro')
+    expect(r.es_interventoria).toBe(true)
+  })
+
+  it('la interventoría de una obra de familia ajena TAMBIÉN entra', () => {
+    // El caso más fácil de romper: evaluar las familias antes que la marca
+    // descartaría esta por la obra que vigila. La interventoría es trabajo de
+    // oficina técnica, no la obra.
+    const r = leerObjeto(
+      'INTERVENTORIA AL MEJORAMIENTO DE LA MALLA VIAL DEL MUNICIPIO',
+    )
+    expect(r.veredicto).toBe('adentro')
+    expect(r.es_interventoria).toBe(true)
+    expect(r.familia).toBeNull()
+  })
+
+  it('un objeto sin interventoría no queda marcado', () => {
+    expect(leerObjeto('MANTENIMIENTO DE CUBIERTA').es_interventoria).toBe(false)
+  })
+})
+
+describe('filtro por objeto · andenes y las vías', () => {
+  it('los andenes ENTRAN', () => {
+    const r = leerObjeto('CONSTRUCCION DE ANDENES EN LA CARRERA 3 DEL MUNICIPIO')
+    expect(r.veredicto).toBe('adentro')
+  })
+
+  it('`VIA` a secas no es término de ninguna familia', () => {
+    // Si lo fuera, los andenes morirían con ella: casi todo andén se describe
+    // junto a la vía sobre la que va.
+    const todos = FAMILIAS_AJENAS.flatMap(f => f.terminos)
+    expect(todos).not.toContain('VIA')
+    expect(todos).not.toContain('VIAS')
+  })
+
+  it('la malla vial SALE', () => {
+    const r = leerObjeto('MEJORAMIENTO DE LA MALLA VIAL URBANA')
+    expect(r.veredicto).toBe('fuera_por_objeto')
+    expect(r.familia).toBe('vias')
+  })
+
+  it('«placa huella» SALE', () => {
+    expect(leerObjeto('CONSTRUCCION DE PLACA HUELLA VEREDA EL ROBLE').veredicto)
+      .toBe('fuera_por_objeto')
+  })
+
+  it('un andén que menciona pavimento queda por verificar, no fuera', () => {
+    // ANDENES es ancla y aparece primero → entra.
+    const r = leerObjeto('CONSTRUCCION DE ANDENES Y PAVIMENTO ADYACENTE')
+    expect(r.veredicto).toBe('adentro')
+  })
+})
+
+describe('filtro por objeto · planta eléctrica no es planta de tratamiento', () => {
+  it('`PLANTA` a secas no es término de ninguna familia', () => {
+    const todos = FAMILIAS_AJENAS.flatMap(f => f.terminos)
+    expect(todos).not.toContain('PLANTA')
+    expect(todos).not.toContain('PLANTAS')
+  })
+
+  it('una planta eléctrica ENTRA', () => {
+    expect(leerObjeto('SUMINISTRO E INSTALACION DE PLANTA ELECTRICA DE EMERGENCIA').veredicto)
+      .toBe('adentro')
+  })
+
+  it('«planta física» ENTRA', () => {
+    expect(leerObjeto('MANTENIMIENTO DE LA PLANTA FISICA DE LA INSTITUCION').veredicto)
+      .toBe('adentro')
+  })
+
+  it('una PTAR SALE', () => {
+    const r = leerObjeto('OPTIMIZACION DE LA PLANTA DE TRATAMIENTO DE AGUAS RESIDUALES')
+    expect(r.veredicto).toBe('fuera_por_objeto')
+    expect(r.familia).toBe('planta_tratamiento')
+  })
+
+  it('la sigla PTAR sola también SALE', () => {
+    expect(leerObjeto('CONSTRUCCION DE PTAR PARA EL CORREGIMIENTO').familia)
+      .toBe('planta_tratamiento')
+  })
+})
+
+describe('filtro por objeto · frontera de palabra, nunca substring', () => {
+  it('`ASEO` no casa dentro de `PASEO`', () => {
+    const r = leerObjeto('CONSTRUCCION DEL PASEO PEATONAL DE LA PLAZA')
+    expect(r.veredicto).toBe('adentro')
+    expect(r.familia).toBeNull()
+  })
+
+  it('`VIAL` no casa dentro de otra palabra', () => {
+    expect(leerObjeto('ESTUDIO DE SUELO ALUVIAL PARA CIMENTACION').veredicto)
+      .toBe('adentro')
+  })
+
+  it('el aseo de verdad SÍ sale', () => {
+    expect(leerObjeto('SERVICIO DE ASEO Y CAFETERIA PARA LAS DEPENDENCIAS').familia)
+      .toBe('aseo')
+  })
+
+  it('las tildes del objeto no estorban: se normaliza igual que el léxico', () => {
+    // La fuente escribe «vehículos» con tilde y el término va sin ella.
+    expect(leerObjeto('Mantenimiento de vehículos del parque automotor').familia)
+      .toBe('vehiculos')
+  })
+})
+
+describe('filtro por objeto · objeto ilegible → por verificar, nunca fuera', () => {
+  it('vacío, nulo e indefinido son ilegibles', () => {
+    for (const v of ['', '   ', null, undefined]) {
+      expect(objetoIlegible(v)).toBe(true)
+      expect(leerObjeto(v).veredicto).toBe('por_verificar')
+    }
+  })
+
+  it('solo un número es ilegible', () => {
+    expect(objetoIlegible('046-2026')).toBe(true)
+    expect(leerObjeto('MC-046-2026').veredicto).toBe('por_verificar')
+  })
+
+  it('«LICITACIÓN PÚBLICA» a secas es ilegible', () => {
+    expect(objetoIlegible('LICITACIÓN PÚBLICA')).toBe(true)
+    const r = leerObjeto('LICITACION PUBLICA')
+    expect(r.veredicto).toBe('por_verificar')
+    expect(r.ilegible).toBe(true)
+    expect(r.motivo).toContain('no dice de qué trata')
+  })
+
+  it('«contrato de obra» a secas también', () => {
+    expect(objetoIlegible('CONTRATO DE OBRA')).toBe(true)
+  })
+
+  it('un objeto real NO es ilegible aunque empiece con la frase de trámite', () => {
+    expect(objetoIlegible('LICITACION PUBLICA PARA EL MANTENIMIENTO DE LA SEDE NORTE'))
+      .toBe(false)
+    expect(leerObjeto('LICITACION PUBLICA PARA EL MANTENIMIENTO DE LA SEDE NORTE').veredicto)
+      .toBe('adentro')
+  })
+
+  it('ilegible gana sobre todo lo demás, pero la marca de interventoría sobrevive', () => {
+    // Un objeto que solo dice «INTERVENTORIA» no dice de qué trata —va a
+    // verificar— pero la etiqueta que la bandeja usa para separarla se
+    // conserva: la marca describe el texto, no el veredicto.
+    const r = leerObjeto('INTERVENTORIA')
+    expect(r.ilegible).toBe(true)
+    expect(r.veredicto).toBe('por_verificar')
+    expect(r.es_interventoria).toBe(true)
+  })
+})
+
+describe('filtro por objeto · las familias de la instrucción están todas', () => {
+  // La instrucción nombró quince familias. Si alguien borra una, este test lo
+  // dice; si agrega otra, hay que agregarla aquí a conciencia.
+  const esperadas = [
+    'ascensores', 'extintores', 'aire_acondicionado', 'vehiculos', 'computo',
+    'aseo', 'vigilancia', 'seguros', 'alimentos', 'combustible',
+    'vias', 'acueducto', 'alcantarillado', 'planta_tratamiento',
+  ]
+
+  it('están las catorce claves, sin sobras ni faltas', () => {
+    expect([...CLAVES_FAMILIAS_AJENAS].sort()).toEqual([...esperadas].sort())
+  })
+
+  it('cada una excluye al menos un objeto de ejemplo', () => {
+    const ejemplos: Record<string, string> = {
+      ascensores: 'MANTENIMIENTO DE ASCENSORES',
+      extintores: 'RECARGA DE EXTINTORES',
+      aire_acondicionado: 'MANTENIMIENTO DE AIRE ACONDICIONADO',
+      vehiculos: 'MANTENIMIENTO DE VEHICULOS',
+      computo: 'SUMINISTRO DE COMPUTADORES',
+      aseo: 'SERVICIO DE ASEO',
+      vigilancia: 'SERVICIO DE VIGILANCIA',
+      seguros: 'CONTRATACION DE SEGUROS GENERALES',
+      alimentos: 'SUMINISTRO DE ALIMENTOS',
+      combustible: 'SUMINISTRO DE COMBUSTIBLE',
+      vias: 'MEJORAMIENTO DE MALLA VIAL',
+      acueducto: 'OPTIMIZACION DEL ACUEDUCTO VEREDAL',
+      alcantarillado: 'CONSTRUCCION DE ALCANTARILLADO SANITARIO',
+      planta_tratamiento: 'CONSTRUCCION DE PTAP',
+    }
+    for (const clave of esperadas) {
+      const r = leerObjeto(ejemplos[clave])
+      expect(r.veredicto, `${clave}: ${ejemplos[clave]}`).toBe('fuera_por_objeto')
+      expect(r.familia, ejemplos[clave]).toBe(clave)
+    }
+  })
+
+  it('ningún término trae tildes ni minúsculas', () => {
+    // El filtro compara contra texto ya normalizado: una tilde en la lista
+    // volvería al término inalcanzable, y en silencio.
+    for (const f of FAMILIAS_AJENAS) {
+      for (const t of f.terminos) {
+        expect(t, `${f.clave} → ${t}`).toBe(t.toUpperCase())
+        expect(t.normalize('NFD'), `${f.clave} → ${t}`).not.toMatch(/[\u0300-\u036f]/)
+      }
+    }
+    for (const a of ANCLAS_NEG) expect(a).toBe(a.toUpperCase())
+    for (const c of CONECTORES_SUBORDINANTES) expect(c).toBe(c.toUpperCase())
+  })
+
+  it('`POLIZA` a secas NO es término: aparece como requisito en objetos de obra', () => {
+    const todos = FAMILIAS_AJENAS.flatMap(f => f.terminos)
+    expect(todos).not.toContain('POLIZA')
+    expect(leerObjeto('MANTENIMIENTO DE SEDES, EL CONTRATISTA DEBE CONSTITUIR POLIZA').veredicto)
+      .toBe('adentro')
+  })
+})
+
+describe('filtro por objeto · pureza y estabilidad', () => {
+  it('el mismo texto da la misma respuesta', () => {
+    const t = 'MANTENIMIENTO DE ASCENSORES DE LA SEDE'
+    expect(leerObjeto(t)).toEqual(leerObjeto(t))
+  })
+
+  it('un objeto del oficio de NEG entra sin familia ni motivo', () => {
+    const r = leerObjeto(
+      'MANTENIMIENTO CORRECTIVO DE LA CUBIERTA Y REDES ELECTRICAS DE LA SEDE',
+    )
+    expect(r).toEqual({
+      veredicto: 'adentro', familia: null, motivo: null,
+      es_interventoria: false, ilegible: false,
+    })
+  })
+
+  it('un descarte siempre trae motivo legible y familia', () => {
+    for (const f of FAMILIAS_AJENAS) {
+      const r = leerObjeto(`SERVICIO DE ${f.terminos[0]} PARA LA ENTIDAD`)
+      if (r.veredicto === 'fuera_por_objeto') {
+        expect(r.motivo, f.clave).toBeTruthy()
+        expect(r.familia, f.clave).toBeTruthy()
+      }
+    }
+  })
+})

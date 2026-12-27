@@ -358,6 +358,31 @@ export type SenalClasificacion =
   | 'texto_coincide'
   | 'sin_codigo_ni_texto'
   | 'fuera_de_territorio'
+  /**
+   * El OBJETO habla de una familia que NEG no persigue —ascensores,
+   * extintores, aire acondicionado, vehículos, cómputo, aseo, vigilancia,
+   * seguros, alimentos, combustible, vías, acueducto, alcantarillado, plantas
+   * de tratamiento— y es el sujeto del contrato, no algo que se nombra de
+   * paso.
+   *
+   * Señal propia, y no `texto_vetado`, porque son dos cosas distintas: un
+   * negativo del léxico veta una PALABRA («software») dondequiera que esté;
+   * esto evalúa DE QUÉ TRATA el objeto y deja entrar «adecuación del
+   * edificio, incluye ascensor». Mezclarlas volvería imposible medir el costo
+   * de esta decisión, que es justo lo que el área comercial va a querer
+   * revisar.
+   */
+  | 'objeto_fuera_de_alcance'
+  /**
+   * El objeto no permite decidir: viene vacío, es solo un número, se reduce a
+   * «LICITACIÓN PÚBLICA», o nombra a la vez una familia ajena y una
+   * edificación sin que el orden diga cuál es el trabajo.
+   *
+   * NO es una exclusión: es la admisión de que no se sabe. No nace en el
+   * Radar —entrar a ciegas sería peor— pero queda contado y con su motivo,
+   * para que una persona pueda mirarlo y admitirlo a mano.
+   */
+  | 'objeto_por_verificar'
 
 /**
  * De dónde salió la fecha con la que se ubica el proceso en el tiempo
@@ -737,6 +762,8 @@ export const SENAL_LABEL: Record<SenalClasificacion, string> = {
   texto_vetado: 'El objeto habla de algo que NEG no hace',
   sin_codigo_ni_texto: 'Ni código ni texto',
   fuera_de_territorio: 'Fuera del territorio',
+  objeto_fuera_de_alcance: 'El objeto es de una familia que NEG no persigue',
+  objeto_por_verificar: 'El objeto no permite decidir: hay que leerlo',
 }
 
 /**

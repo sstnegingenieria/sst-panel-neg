@@ -15,6 +15,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { createHash } from 'node:crypto'
+import { CLAVES_FAMILIAS_AJENAS } from '../filtroObjeto'
 import FIXTURES from './fixtures/secop.p6dx-8zbt.json'
 import VOCABULARIO_JSON from '../../../../functions/scripts/vocabulario-neg-v1.1.json'
 import {
@@ -230,7 +231,11 @@ describe('tokenizador', () => {
 
 describe('clasificarProceso — los cuatro casos de la tabla', () => {
   const OBJ_NEG = 'MANTENIMIENTO Y ADECUACION DE LA INFRAESTRUCTURA FISICA DE LA SEDE'
-  const OBJ_AJENO = 'SUMINISTRO DE REFRIGERIOS PARA EL EVENTO INSTITUCIONAL'
+  // Pieza NEUTRA a propósito: el léxico de NEG no la reconoce Y el filtro por
+  // objeto no la toca. Antes era «suministro de refrigerios», que dejó de ser
+  // neutra cuando la familia `alimentos` entró al filtro — y entonces estas
+  // pruebas del CÓDIGO empezaron a fallar por el OBJETO, que no es lo suyo.
+  const OBJ_AJENO = 'SUMINISTRO DE PAPELERIA Y UTILES DE OFICINA PARA LA ENTIDAD'
 
   it('código en familia -> SI, confianza alta', () => {
     const c = clasificarProceso('V1.72101500', OBJ_AJENO, TERMINOS_NEG)
@@ -363,7 +368,7 @@ describe('las tres CLASES con adjudicación probada (B.1c)', () => {
   })
 
   it('la familia del RUP conserva su señal: el aporte de B.1c es medible aparte', () => {
-    const c = clasificarProceso('V1.72101500', 'MANTENIMIENTO', TERMINOS_NEG,
+    const c = clasificarProceso('V1.72101500', 'MANTENIMIENTO DE SEDES', TERMINOS_NEG,
       { departamento: 'Cundinamarca' })
     expect(c.senal).toBe('codigo_en_familia')
     expect(c.origen_codigo).toBe('familia')
@@ -574,7 +579,7 @@ describe('la frontera de territorio, con Boyacá y Antioquia dentro (4-dic-2026)
   it('en el territorio nada se marca fuera', () => {
     for (const d of ['Distrito Capital de Bogotá', 'Cundinamarca', 'distrito capital de bogota',
       'Boyacá', 'Antioquia']) {
-      const c = clasificarProceso('V1.72101500', 'MANTENIMIENTO', TERMINOS_NEG, { departamento: d })
+      const c = clasificarProceso('V1.72101500', 'MANTENIMIENTO DE SEDES', TERMINOS_NEG, { departamento: d })
       expect(c.veredicto, d).toBe('si')
       expect(c.habria_calificado, d).toBe(false)
     }
@@ -584,7 +589,7 @@ describe('la frontera de territorio, con Boyacá y Antioquia dentro (4-dic-2026)
     // 'No Definido' llega como centinela y el mapeo lo deja en ''. Descartar
     // por eso sería perder procesos del territorio por un dato que falta.
     for (const d of [undefined, '']) {
-      const c = clasificarProceso('V1.72101500', 'MANTENIMIENTO', TERMINOS_NEG,
+      const c = clasificarProceso('V1.72101500', 'MANTENIMIENTO DE SEDES', TERMINOS_NEG,
         d === undefined ? undefined : { departamento: d })
       expect(c.veredicto).toBe('si')
     }
@@ -661,8 +666,14 @@ describe('agregado de la corrida', () => {
     expect(rep.por_veredicto.si + rep.por_veredicto.probable + rep.por_veredicto.no)
       .toBe(rep.procesos_vistos)
     // La identidad del struct de descartes cierra con los CUATRO motivos.
+    // TODOS los cubos, no solo los que los fixtures llenan hoy: la identidad
+    // escrita a medias se cumple por casualidad, y deja de avisar justo
+    // cuando aparece un descarte de la clase que falta.
     expect(rep.descartes.codigo_fuera_de_familia + rep.descartes.sin_codigo_ni_texto
       + rep.descartes.texto_vetado
+      + rep.descartes.clase_excluida
+      + rep.descartes.objeto_fuera_de_alcance
+      + rep.descartes.objeto_por_verificar
       + rep.descartes.fuera_de_territorio).toBe(rep.descartes.total)
     // Y las señales cuadran con los vistos.
     const sumaSenales = Object.values(rep.por_senal).reduce((a, b) => a + b, 0)
@@ -683,20 +694,42 @@ describe('agregado de la corrida', () => {
       // Ojo con el objeto: 'MANTENIMIENTO Y ADECUACION' produce el bigrama
       // MANTENIMIENTO ADECUACION, que ES un termino del lexico — o sea FUERTE,
       // y la regla nueva lo deja entrar. Para que haya veto hacen falta solo
-      // palabras SUELTAS. Este es un objeto real de la cola del 13-nov.
+      // palabras SUELTAS.
+      //
+      // Y desde el filtro por objeto hace falta algo mas: que el objeto NO
+      // caiga en una familia ajena, porque esa puerta se evalua ANTES. El
+      // objeto real de la cola del 13-nov era 'ADECUACION DE EQUIPOS DE
+      // COMPUTO Y SOFTWARE DE LA ENTIDAD' y hoy sale por `computo`, no por
+      // veto — asi que se recorto a la parte que el veto sigue atrapando. El
+      // software solo es NEGATIVO del lexico, nunca familia ajena.
       descripci_n_del_procedimiento:
-        'ADECUACION DE EQUIPOS DE COMPUTO Y SOFTWARE DE LA ENTIDAD',
+        'ADECUACION DE SOFTWARE DE LA ENTIDAD',
     } as FilaSecop
 
     const rep = ingerirSecop([...Object.values(casos).flatMap(c => c.filas), vetado], hash)
     expect(rep.descartes.texto_vetado, 'el fixture tiene que producir un vetado')
       .toBeGreaterThan(0)
+    // TODOS los cubos, no solo los que los fixtures llenan hoy: la identidad
+    // escrita a medias se cumple por casualidad, y deja de avisar justo
+    // cuando aparece un descarte de la clase que falta.
     expect(rep.descartes.codigo_fuera_de_familia + rep.descartes.sin_codigo_ni_texto
       + rep.descartes.texto_vetado
+      + rep.descartes.clase_excluida
+      + rep.descartes.objeto_fuera_de_alcance
+      + rep.descartes.objeto_por_verificar
       + rep.descartes.fuera_de_territorio).toBe(rep.descartes.total)
     expect(rep.procesos_vistos).toBe(rep.procesos + rep.descartes.total)
     const sumaSenales = Object.values(rep.por_senal).reduce((a, b) => a + b, 0)
     expect(sumaSenales).toBe(rep.procesos_vistos)
+    // El desglose por familia es un desglose, no un cubo aparte: tiene que
+    // sumar EXACTAMENTE el cubo plano. Si divergen, uno de los dos miente y el
+    // reporte de la corrida deja de poder auditarse.
+    const sumaFamilias = Object.values(rep.descartes.objeto_fuera_por_familia)
+      .reduce((a, b) => a + b, 0)
+    expect(sumaFamilias).toBe(rep.descartes.objeto_fuera_de_alcance)
+    // Y las catorce familias están sembradas en cero, salieran o no.
+    expect(Object.keys(rep.descartes.objeto_fuera_por_familia).sort())
+      .toEqual([...CLAVES_FAMILIAS_AJENAS].sort())
   })
 
   it('cuenta los negativos IGNORADOS, que no son descartes', () => {
@@ -863,7 +896,11 @@ describe('agregado de la corrida', () => {
 // ── El escape de telecom: código suelto y códigos secundarios ────────────────
 
 describe('CODIGOS_ACEPTADOS_NEG — el código suelto de 8 dígitos', () => {
-  const OBJ_AJENO = 'SUMINISTRO DE REFRIGERIOS PARA EL EVENTO INSTITUCIONAL'
+  // Pieza NEUTRA a propósito: el léxico de NEG no la reconoce Y el filtro por
+  // objeto no la toca. Antes era «suministro de refrigerios», que dejó de ser
+  // neutra cuando la familia `alimentos` entró al filtro — y entonces estas
+  // pruebas del CÓDIGO empezaron a fallar por el OBJETO, que no es lo suyo.
+  const OBJ_AJENO = 'SUMINISTRO DE PAPELERIA Y UTILES DE OFICINA PARA LA ENTIDAD'
 
   it('LA LISTA de telecom/alturas queda fijada, y TORRE sola no esta', () => {
     // Si manana cambia, que sea una decision y no un descuido. Y sobre todo:
@@ -989,7 +1026,11 @@ describe('CODIGOS_ACEPTADOS_NEG — el código suelto de 8 dígitos', () => {
 })
 
 describe('codigo_en_secundarios — el cajon de menor confianza', () => {
-  const OBJ_AJENO = 'SUMINISTRO DE REFRIGERIOS PARA EL EVENTO INSTITUCIONAL'
+  // Pieza NEUTRA a propósito: el léxico de NEG no la reconoce Y el filtro por
+  // objeto no la toca. Antes era «suministro de refrigerios», que dejó de ser
+  // neutra cuando la familia `alimentos` entró al filtro — y entonces estas
+  // pruebas del CÓDIGO empezaron a fallar por el OBJETO, que no es lo suyo.
+  const OBJ_AJENO = 'SUMINISTRO DE PAPELERIA Y UTILES DE OFICINA PARA LA ENTIDAD'
   const OBJ_NEG = 'MANTENIMIENTO Y ADECUACION DE LA INFRAESTRUCTURA FISICA DE LA SEDE'
   const sec = (s: readonly string[]) => ({ secundarios: s })
 
@@ -1148,7 +1189,13 @@ describe('codigo_en_secundarios — el cajon de menor confianza', () => {
       'ADQUISICION DE EQUIPOS DE COMPUTO Y LICENCIAS DE SOFTWARE PARA LA ENTIDAD',
       TERMINOS_NEG, sec(['43211500', '43222600', '81112200']))
     expect(c.veredicto).toBe('no')
-    expect(c.senal).toBe('codigo_fuera_de_familia')
+    // La señal cambió de `codigo_fuera_de_familia` a ésta cuando entró el
+    // filtro por objeto, que se evalúa ANTES: hoy sale porque el objeto es de
+    // cómputo, no porque el código no sea de NEG. Lo que este test vigila —que
+    // NO entre— se cumple igual, y por un motivo más preciso: si algún día la
+    // familia 43 se abriera por código, este proceso tendría que seguir fuera.
+    expect(c.senal).toBe('objeto_fuera_de_alcance')
+    expect(c.familia_objeto).toBe('computo')
     expect(sePersiste(c.veredicto)).toBe(false)
   })
 
@@ -1259,7 +1306,11 @@ describe('el caso real que abrio esto: IDIGER, de punta a punta', () => {
  */
 describe('clases fuera del alcance de NEG — la puerta de salida', () => {
   const OBJ_NEG = 'MANTENIMIENTO Y ADECUACION DE LA INFRAESTRUCTURA FISICA DE LA SEDE'
-  const OBJ_AJENO = 'SUMINISTRO DE REFRIGERIOS PARA EL EVENTO INSTITUCIONAL'
+  // Pieza NEUTRA a propósito: el léxico de NEG no la reconoce Y el filtro por
+  // objeto no la toca. Antes era «suministro de refrigerios», que dejó de ser
+  // neutra cuando la familia `alimentos` entró al filtro — y entonces estas
+  // pruebas del CÓDIGO empezaron a fallar por el OBJETO, que no es lo suyo.
+  const OBJ_AJENO = 'SUMINISTRO DE PAPELERIA Y UTILES DE OFICINA PARA LA ENTIDAD'
 
   it('LA EXCLUSION GANA SOBRE LA FAMILIA: 721510 esta dentro de V1.7215 y aun asi sale no', () => {
     // Sin la puerta de salida este mismo código daría `si` / `codigo_en_familia`:
@@ -1383,5 +1434,89 @@ describe('clases fuera del alcance de NEG — la puerta de salida', () => {
       expect(motivo).toMatch(/^clase fuera del alcance de NEG: .+/)
     }
     expect(claseFueraDeAlcance('')).toBe(null)
+  })
+})
+
+describe('el filtro por objeto dentro del clasificador — la inversión de orden', () => {
+  // ─────────────────────────────────────────────────────────────────────────
+  // ESTO INVIERTE, A PROPÓSITO, EL ORDEN QUE EL MÓDULO DECLARA
+  //
+  // El docblock de `clasificarProceso` dice: «El código UNSPSC MANDA cuando
+  // existe […] El orden no es negociable: si el texto pudiera sobreponerse al
+  // código, un "mantenimiento de software" entraría por la palabra
+  // MANTENIMIENTO». Ese miedo era que el TEXTO METIERA cosas. Lo que entra
+  // aquí es lo contrario: el texto solo puede SACAR.
+  //
+  // La asimetría es la justificación entera, y por eso se fija con pruebas en
+  // las dos direcciones: un objeto ajeno saca a un proceso aunque su código
+  // sea de la familia del RUP, y NINGÚN objeto mete a un proceso cuyo código
+  // no es de NEG. Si alguien algún día hace que el objeto meta procesos, la
+  // segunda prueba cae.
+  //
+  // Sin esta inversión la instrucción no se puede cumplir: su ejemplo central
+  // —«mantenimiento de ascensores» fuera, «adecuación del edificio, incluye
+  // ascensor» dentro— habla de procesos que entran POR CÓDIGO de ingeniería
+  // civil. Evaluar el objeto después de la familia los dejaría a los dos
+  // adentro.
+  // ─────────────────────────────────────────────────────────────────────────
+
+  it('el objeto ajeno SACA aunque el código sea de la familia del RUP', () => {
+    const c = clasificarProceso(
+      'V1.72101500', 'MANTENIMIENTO PREVENTIVO DE ASCENSORES', TERMINOS_NEG)
+    expect(c.veredicto).toBe('no')
+    expect(c.senal).toBe('objeto_fuera_de_alcance')
+    expect(c.familia_objeto).toBe('ascensores')
+  })
+
+  it('el costo de la decisión queda medido: descarte que el léxico SÍ reconocía', () => {
+    // `MANTENIMIENTO Y ADECUACION` produce el bigrama MANTENIMIENTO ADECUACION,
+    // que es término FUERTE del léxico. O sea: el texto hablaba el idioma de
+    // NEG y el objeto lo expulsó igual. Ése es exactamente el número que el
+    // área comercial tiene que poder mirar antes de dar la lista por buena.
+    const c = clasificarProceso(
+      'V1.72101500', 'MANTENIMIENTO Y ADECUACION DE ASCENSORES', TERMINOS_NEG)
+    expect(c.senal).toBe('objeto_fuera_de_alcance')
+    expect(c.descartado_con_texto_coincidente).toBe(true)
+    expect(c.terminos.length).toBeGreaterThan(0)
+  })
+
+  it('el mismo código con la familia ajena DE PASO entra, y se deja constancia', () => {
+    const c = clasificarProceso(
+      'V1.72101500',
+      'ADECUACION LOCATIVA DEL EDIFICIO SEDE, INCLUYE MANTENIMIENTO DEL ASCENSOR',
+      TERMINOS_NEG)
+    expect(c.veredicto).toBe('si')
+    expect(c.senal).toBe('codigo_en_familia')
+    expect(c.familia_objeto).toBe('ascensores')
+  })
+
+  it('NINGÚN objeto mete un proceso cuyo código no es de NEG', () => {
+    // La otra mitad de la asimetría. El objeto habla el idioma de NEG y el
+    // ancla está presente; el código sigue mandando para DEJAR AFUERA.
+    const c = clasificarProceso(
+      'V1.43211500', 'MANTENIMIENTO DE LA CUBIERTA DEL EDIFICIO SEDE', TERMINOS_NEG)
+    expect(c.veredicto).toBe('no')
+    expect(c.senal).toBe('codigo_fuera_de_familia')
+  })
+
+  it('el objeto ilegible no nace, y se distingue del que sí se decidió', () => {
+    const c = clasificarProceso('V1.72101500', 'LICITACION PUBLICA', TERMINOS_NEG)
+    expect(c.veredicto).toBe('no')
+    expect(c.senal).toBe('objeto_por_verificar')
+    expect(c.familia_objeto).toBeNull()
+  })
+
+  it('la interventoría NO la saca el filtro, y queda marcada en toda rama', () => {
+    const dentro = clasificarProceso(
+      'V1.72101500', 'INTERVENTORIA AL MEJORAMIENTO DE LA MALLA VIAL', TERMINOS_NEG)
+    expect(dentro.veredicto).toBe('si')
+    expect(dentro.es_interventoria).toBe(true)
+
+    // Y también cuando el proceso se descarta por OTRO motivo: la marca
+    // describe el objeto, no el veredicto.
+    const fuera = clasificarProceso(
+      'V1.43211500', 'INTERVENTORIA A LA CONSTRUCCION DE ANDENES', TERMINOS_NEG)
+    expect(fuera.veredicto).toBe('no')
+    expect(fuera.es_interventoria).toBe(true)
   })
 })

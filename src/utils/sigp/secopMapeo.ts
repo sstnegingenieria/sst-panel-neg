@@ -140,6 +140,7 @@ import type { EntradaSemaforo } from './semaforo'
 // literal: una copia suelta de este string es la misma trampa de deriva que
 // `DEPARTAMENTOS_INGESTA` tenía (dos listas que nada obligaba a coincidir).
 import { huboFaseManifestacion } from './bandejaLicitaciones'
+import { leerObjeto, CLAVES_FAMILIAS_AJENAS } from './filtroObjeto'
 import {
   coincideVocabulario, TERMINOS_NEG, NEGATIVOS_NEG, VOCABULARIO_NEG_VERSION,
   coincideTelecomAlturas,
@@ -916,6 +917,26 @@ export interface Clasificacion {
    */
   habria_calificado: boolean
   /**
+   * El objeto habla de INTERVENTORÍA. No excluye nada —NEG quiere entrar a
+   * interventorías— y por eso no es un veredicto sino una etiqueta: la bandeja
+   * las separa y avisa que hay que revisar la experiencia exigida, que es
+   * donde estas se ganan o se pierden.
+   *
+   * Se evalúa ANTES que las familias ajenas: una interventoría de vías es
+   * interventoría, no la obra de vías que no perseguimos.
+   */
+  es_interventoria: boolean
+  /**
+   * La familia ajena que se VIO en el objeto, haya decidido o no.
+   *
+   * Viene llena también cuando el proceso ENTRA: distingue «la familia no
+   * apareció» (`null`) de «apareció de paso y se dejó pasar a propósito», que
+   * es exactamente el caso que el filtro existe para no confundir. Sin esta
+   * diferencia no hay forma de auditar si la regla del conector está
+   * dejando entrar lo que debe.
+   */
+  familia_objeto: string | null
+  /**
    * La señal que el proceso TENÍA antes de que el territorio lo dejara afuera.
    * Se conserva en vez de re-derivarse: re-derivar es una segunda
    * implementación de la misma decisión, y las dos pueden divergir.
@@ -953,10 +974,21 @@ export function clasificarProceso(
   // El segundo idioma del oficio. Solo se consulta en la vía del secundario:
   // no abre ninguna puerta por sí solo, ni cambia lo que ya entraba.
   const telecom = coincideTelecomAlturas(objeto)
+  // Se lee ARRIBA, antes de `base`, porque la marca de interventoría viaja en
+  // todas las ramas. Declararlo junto a su puerta de salida lo dejaría en la
+  // zona muerta temporal de `base`: un `const` usado antes de su línea rompe
+  // el módulo AL CARGAR, no al llamar, y no hay test que lo vea venir.
+  const objetoLeido = leerObjeto(objeto)
 
   const base = {
     familia, origen_codigo, habria_calificado: false,
     bloqueado_por, negativo_ignorado, motivo_exclusion: null,
+    // Viaja en TODAS las ramas, incluidas las que descartan: la marca
+    // describe el objeto, no el veredicto. Una interventoría descartada por
+    // territorio sigue siendo una interventoría, y el conteo de la corrida
+    // tiene que poder decirlo.
+    es_interventoria: objetoLeido.es_interventoria,
+    familia_objeto: objetoLeido.familia,
   }
   let v: Clasificacion
 
@@ -980,6 +1012,37 @@ export function clasificarProceso(
       veredicto: 'no',
       senal: 'codigo_en_clase_excluida',
       motivo_exclusion: motivoExclusion,
+      terminos: hallados,
+      descartado_con_texto_coincidente: coincide,
+    }
+  } else if (objetoLeido.veredicto !== 'adentro') {
+    // ── LA SEGUNDA PUERTA DE SALIDA: EL OBJETO ──
+    //
+    // Va en el mismo lugar que la de clase y por la misma razón: si se
+    // evaluara después de `familia_neg`, un «mantenimiento de ascensores»
+    // declarado en ingeniería civil ya habría dicho `si` y no habría nada que
+    // excluir. Aquí el TEXTO puede ganarle al código, y es el único punto
+    // donde eso pasa a propósito: el código dice bajo qué clase se contrata,
+    // el objeto dice QUÉ se contrata, y para el ruido de la bandeja manda el
+    // segundo.
+    //
+    // Las dos salidas del objeto comparten `veredicto: 'no'` pero NO señal:
+    // `fuera_de_alcance` es una decisión y `por_verificar` es una duda. Las
+    // dos quedan contadas con su motivo —ninguna se descarta en silencio— y
+    // ninguna nace en el Radar. La diferencia es qué se hace después: la
+    // primera se audita, la segunda espera que una persona la mire.
+    //
+    // `descartado_con_texto_coincidente` se conserva por el mismo motivo que
+    // en la puerta de clase: es el costo medible de la decisión. Un proceso
+    // que el léxico reconocía y el objeto expulsó es exactamente lo que el
+    // área comercial va a querer revisar.
+    v = {
+      ...base,
+      veredicto: 'no',
+      senal: objetoLeido.veredicto === 'fuera_por_objeto'
+        ? 'objeto_fuera_de_alcance'
+        : 'objeto_por_verificar',
+      motivo_exclusion: objetoLeido.motivo,
       terminos: hallados,
       descartado_con_texto_coincidente: coincide,
     }
@@ -1882,6 +1945,52 @@ export interface DescartesIngesta {
     motivo: string
     terminos: string[]
   }[]
+  /**
+   * Cuántos salieron porque su OBJETO es de una familia ajena.
+   *
+   * Cubo PLANO, hermano de `clase_excluida`, y no una suma del desglose de
+   * abajo: la identidad del agregado («la suma de los cubos es el total de
+   * descartes») tiene que poder escribirse sumando números, no recorriendo un
+   * Record. Ese invariante ya estuvo roto una vez con un test verde encima.
+   */
+  objeto_fuera_de_alcance: number
+  /**
+   * Los mismos, DESGLOSADOS por familia.
+   *
+   * Es un desglose, no un cubo nuevo: la suma de sus valores es exactamente
+   * `objeto_fuera_de_alcance`, y hay un test que lo fija. Existe
+   * porque «fuera por objeto» no es una decisión sino catorce, y el día que el
+   * área comercial quiera devolver una familia —los andenes ya obligaron a
+   * afinar las vías— tiene que poder ver cuánto pesa esa sola, no el bulto.
+   *
+   * Las claves son las de `FAMILIAS_AJENAS` y se persisten: renombrar una sin
+   * migrar rompe la serie histórica en silencio.
+   */
+  objeto_fuera_por_familia: Record<string, number>
+  /**
+   * De ésos, cuántos traían palabras del léxico: **el costo de la decisión**,
+   * el mismo instrumento que `clase_excluida_con_texto_coincidente` y por la
+   * misma razón — un descarte que el léxico reconocía es justo lo que hay que
+   * revisar antes de dar la lista por buena.
+   */
+  objeto_fuera_con_texto_coincidente: number
+  /**
+   * Cuántos quedaron en «por verificar» por su objeto: ilegibles, o con una
+   * familia ajena y una edificación sin que el orden diga cuál es el trabajo.
+   *
+   * No son descartes resueltos: son los que esperan que una persona los mire.
+   * Si este número crece, el filtro se está quedando corto, no largo.
+   */
+  objeto_por_verificar: number
+  /** Muestra acotada de los dos cajones del objeto, con su motivo. */
+  ejemplos_objeto: {
+    id_secop: string
+    objeto: string
+    motivo: string
+    familia: string | null
+    por_verificar: boolean
+    terminos: string[]
+  }[]
 }
 
 /**
@@ -2026,6 +2135,8 @@ export function ingerirSecop(
     texto_vetado: 0,
     sin_codigo_ni_texto: 0,
     fuera_de_territorio: 0,
+    objeto_fuera_de_alcance: 0,
+    objeto_por_verificar: 0,
   }
   const por_familia: Record<FamiliaRup, number> = {
     familia_neg: 0, fuera_de_familia: 0, sin_clasificar: 0,
@@ -2042,6 +2153,17 @@ export function ingerirSecop(
     clase_excluida: 0,
     clase_excluida_con_texto_coincidente: 0,
     ejemplos_clase_excluida: [],
+    // Se siembran en CERO las catorce, no se dejan aparecer solas: un
+    // `Record` que solo trae las familias que salieron ese día no distingue
+    // «ninguna de ésta» de «esta familia ya no existe», y el reporte de dos
+    // corridas deja de ser comparable.
+    objeto_fuera_de_alcance: 0,
+    objeto_fuera_por_familia: Object.fromEntries(
+      CLAVES_FAMILIAS_AJENAS.map(k => [k, 0]),
+    ),
+    objeto_fuera_con_texto_coincidente: 0,
+    objeto_por_verificar: 0,
+    ejemplos_objeto: [],
   }
   const observados: ObservadosIngesta = { total: 0, habrian_calificado: 0, ejemplos: [] }
   const evidencia_sin_texto: EvidenciaSinTexto = { total: 0, ejemplos: [] }
@@ -2084,6 +2206,33 @@ export function ingerirSecop(
     // de la corrida tiene que seguir significando lo mismo.
     registros_solo_refresco.push(r)
     if (c.senal === 'codigo_fuera_de_familia') descartes.codigo_fuera_de_familia++
+    if (c.senal === 'objeto_fuera_de_alcance' || c.senal === 'objeto_por_verificar') {
+      const porVerificar = c.senal === 'objeto_por_verificar'
+      if (porVerificar) {
+        descartes.objeto_por_verificar++
+      } else {
+        // La familia siempre viene en un `fuera_de_alcance` —es lo que
+        // decidió— pero el `?? 'sin_familia'` no es paranoia decorativa: si
+        // alguien agrega una familia a la lista y olvida la siembra en cero,
+        // un `undefined++` daría NaN y envenenaría el reporte entero en
+        // silencio. Así, a lo sumo aparece una clave que delata el olvido.
+        descartes.objeto_fuera_de_alcance++
+        const k = c.familia_objeto ?? 'sin_familia'
+        descartes.objeto_fuera_por_familia[k] =
+          (descartes.objeto_fuera_por_familia[k] ?? 0) + 1
+        if (c.descartado_con_texto_coincidente) descartes.objeto_fuera_con_texto_coincidente++
+      }
+      if (descartes.ejemplos_objeto.length < MAX_EJEMPLOS_DESCARTE) {
+        descartes.ejemplos_objeto.push({
+          id_secop: r.doc.id_secop,
+          objeto: r.doc.objeto.slice(0, 200),
+          motivo: c.motivo_exclusion ?? '',
+          familia: c.familia_objeto ?? null,
+          por_verificar: porVerificar,
+          terminos: c.terminos,
+        })
+      }
+    }
     if (c.senal === 'codigo_en_clase_excluida') {
       descartes.clase_excluida++
       if (c.descartado_con_texto_coincidente) descartes.clase_excluida_con_texto_coincidente++
