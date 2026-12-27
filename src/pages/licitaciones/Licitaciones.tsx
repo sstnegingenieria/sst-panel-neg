@@ -34,7 +34,8 @@ import {
   patchCronogramaManual, tieneAsignacionFormal, patchAsignarResponsable,
   patchRegistrarManifestacion,
 } from '../../types/sigp/licitacion'
-import { probabilidadSorteo } from '../../utils/sigp/semaforo'
+import { avisarLimitacionMipyme, probabilidadSorteo } from '../../utils/sigp/semaforo'
+import { anioDeHoy } from '../../utils/sigp/secopMapeo'
 import type { MotivoDescarte, ProcedenciaRadar } from '../../types/sigp/licitacion'
 import ModalDescartar from '../../components/sigp/licitaciones/ModalDescartar'
 import ModalAdmitir from '../../components/sigp/licitaciones/ModalAdmitir'
@@ -1047,16 +1048,33 @@ function Fila({
           departamento al lado porque «fuera de zona» sin decir de dónde
           obliga a abrir la fila para averiguarlo. */}
       {fueraDeZonaPrincipal(l) && (
-        <p className="mt-1">
+        <p className="mt-1 flex flex-wrap items-center gap-1">
           <span
             className="inline-block px-2 py-0.5 rounded text-[11px] bg-gray-100
                        text-gray-700 border border-gray-300"
             title={'NEG está domiciliada en Bogotá. Este proceso es de otro '
-              + 'departamento de la zona de operación: si saliera limitado a '
-              + 'MiPyme del territorio, NEG quedaría fuera.'}
+              + 'departamento: si saliera limitado a MiPyme del territorio, '
+              + 'NEG quedaría fuera. Si el chip ámbar no aparece, el monto '
+              + 'está por encima del umbral y la convocatoria no se puede '
+              + 'limitar.'}
           >
             📍 {ETIQUETA_FUERA_DE_ZONA} · {l.entidad.departamento}
           </span>
+          {/* Aviso derivado al leer (27-dic-2026): no es el semáforo y no se
+              guarda. Dice que PUEDE estar limitado; lo confirma el pliego. */}
+          {avisarLimitacionMipyme({
+            departamento: l.entidad.departamento,
+            presupuesto: l.presupuesto_oficial,
+            anio: anioDeHoy(),
+          }) && (
+            <span
+              className="inline-block px-2 py-0.5 rounded text-[11px] bg-amber-50
+                         text-amber-800 border border-amber-200"
+              title="Puede estar limitado a mipymes de la zona: verifícalo en el pliego"
+            >
+              ⚠ puede ser solo para mipymes de la zona
+            </span>
+          )}
         </p>
       )}
 
