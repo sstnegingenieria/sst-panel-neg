@@ -70,37 +70,322 @@ export const SEMAFORO_VERSION = 'v1.2'
  * ver con que NEG sea la MiPyme local está `ZONA_PRINCIPAL`, abajo — y la
  * diferencia importa, porque NEG está domiciliada en Bogotá.
  */
-export const DEPARTAMENTOS_NEG = [
-  'Distrito Capital de Bogotá',
-  'Cundinamarca',
-  'Boyacá',
-  'Antioquia',
-] as const
-
 /**
- * Zona PRINCIPAL: donde NEG es la MiPyme local y donde la bandeja mira
- * primero. Es el subconjunto que `DEPARTAMENTOS_NEG` tenía antes del
- * 4-dic-2026, y se separó para que ampliar la frontera del radar no cambiara
- * de callada el criterio del semáforo.
+ * ── AMPLIACIÓN DEL 27-dic-2026 (decisión de Giovanny) ────────────────────
  *
- * ── POR QUÉ NO SON LOS CUATRO ────────────────────────────────────────────
- * La limitación MiPyme TERRITORIAL exige domicilio en el territorio del
- * proceso. NEG está domiciliada en Bogotá: en Bogotá y Cundinamarca la
- * limitación juega a su favor, y en Boyacá o Antioquia la DEJA AFUERA. Si
- * esta lista creciera a cuatro, un proceso de Tunja limitado al territorio
- * saldría verde cuando NEG no puede ni presentarse.
+ * La frontera dejó de ser una lista y pasó a ser TRES, porque el criterio
+ * dejó de ser el mismo en todo el país:
  *
- * ⚠ Lo que esta separación NO hace, a propósito: levantar el amarillo
- * `LIMITACION_MIPYME` en Boyacá y Antioquia. Hoy el motor da exactamente el
- * mismo resultado que en la v1.1 para todo documento que exista — ver la nota
- * en `calcularSemaforo`. Convertir «fuera de la zona principal» en una
- * bandera amarilla propia SÍ sería criterio nuevo y versión nueva; está
- * anotado como pregunta, no implementado.
+ *  · `ZONA_PRINCIPAL`  — Bogotá y Cundinamarca. Donde NEG es la MiPyme local.
+ *  · `ZONA_AMPLIADA`   — Boyacá, Antioquia y los SIETE del Caribe. Entran
+ *                        desde el piso de $20M, igual que la zona principal.
+ *  · `RESTO_DEL_PAIS`  — entran SOLO por encima del umbral de limitación a
+ *                        MiPymes, porque por debajo de él la entidad puede
+ *                        limitar la convocatoria a MiPymes del territorio y
+ *                        NEG, domiciliada en Bogotá, no cuenta como local.
+ *
+ * Y una lista que NO es frontera sino su negación explícita:
+ * `DEPARTAMENTOS_NO_POR_AHORA`.
+ *
+ * ⚠ Las tres son listas POSITIVAS, nunca un «todos menos». No es manía: la
+ * fuente trae `No Definido` como si fuera un departamento (390 filas en la
+ * ventana del 12-nov al 27-dic-2026), y un `NOT IN` lo dejaría entrar como
+ * «resto del país». Un valor que no es un departamento no es territorio de
+ * nadie: no entra, y se cuenta aparte.
+ *
+ * Los nombres son LITERALES de SECOP, verificados el 27-dic-2026 agrupando
+ * el dataset `p6dx-8zbt` por `departamento_entidad`: 34 valores distintos,
+ * que son Bogotá + los 32 departamentos + `No Definido`. Las tildes importan
+ * — la consulta los manda tal cual en un `in(...)`.
  */
 export const ZONA_PRINCIPAL = [
   'Distrito Capital de Bogotá',
   'Cundinamarca',
 ] as const
+
+/**
+ * Zona AMPLIADA: mismo trato que la principal para entrar (piso de $20M),
+ * distinto trato para la limitación MiPyme (ver `esZonaPrincipal`).
+ *
+ * Boyacá y Antioquia venían del 4-dic-2026: NEG tiene cuadrilla permanente
+ * en Tunja y en Medellín y ya ganó en los dos. Los siete del Caribe entran el
+ * 27-dic-2026 por decisión de Giovanny, con las mismas reglas.
+ */
+export const ZONA_AMPLIADA = [
+  'Boyacá',
+  'Antioquia',
+  // Caribe completo (27-dic-2026)
+  'Atlántico',
+  'Bolívar',
+  'Magdalena',
+  'Cesar',
+  'La Guajira',
+  'Córdoba',
+  'Sucre',
+] as const
+
+/**
+ * Resto del país: entra solo por encima del umbral (ver `admisionPorZona`).
+ *
+ * NO ESTÁN, y es a propósito: **Valle del Cauca y Santander**, en
+ * `DEPARTAMENTOS_NO_POR_AHORA`. Tampoco `No Definido`, que no es un
+ * departamento.
+ *
+ * Norte de Santander SÍ entra: es otro departamento, y la decisión del
+ * 27-dic-2026 lo dice con todas las letras.
+ */
+export const RESTO_DEL_PAIS = [
+  'Norte de Santander',
+  'Meta',
+  'Tolima',
+  'Caldas',
+  'Casanare',
+  'Huila',
+  'Cauca',
+  'Caquetá',
+  'Putumayo',
+  'Arauca',
+  'Risaralda',
+  'Nariño',
+  'Quindío',
+  'Amazonas',
+  'Chocó',
+  'San Andrés, Providencia y Santa Catalina',
+  'Guaviare',
+  'Guainía',
+  'Vaupés',
+  'Vichada',
+] as const
+
+/**
+ * Los que NO entran por ahora, por decisión de Giovanny del 27-dic-2026:
+ * ni siquiera por encima del umbral.
+ *
+ * Esta lista existe para que la decisión sea VISIBLE y se pueda deshacer en
+ * una línea: para activar uno, se mueve su nombre de acá a `RESTO_DEL_PAIS`
+ * (o a `ZONA_AMPLIADA`, si entrara desde el piso de $20M). Hay un test que
+ * verifica que ninguno de estos aparezca en las otras tres listas, para que
+ * un «muévelo» a medias no deje el departamento entrando por dos puertas.
+ *
+ * Volumen que se está dejando fuera, medido el 27-dic-2026 sobre la ventana
+ * de 45 días: Valle del Cauca 914 filas y Santander 744.
+ */
+export const DEPARTAMENTOS_NO_POR_AHORA = [
+  'Valle del Cauca',
+  'Santander',
+] as const
+
+/**
+ * La FRONTERA DE INGESTA completa: todo lo que el radar llega a mirar.
+ *
+ * Es la unión de las tres zonas, y se declara DESPUÉS de ellas a propósito
+ * (un `const` no existe antes de su línea: ponerla arriba rompe el módulo al
+ * cargar, no al usarse).
+ *
+ * El único uso que decide si NACE un documento es `clasificarProceso` en
+ * `secopMapeo.ts` (señal `fuera_de_territorio`) — y desde el 27-dic-2026 ya
+ * no alcanza con estar dentro de la frontera: el resto del país además tiene
+ * que superar el umbral. Eso lo decide `admisionPorZona`, abajo.
+ */
+export const DEPARTAMENTOS_NEG = [
+  ...ZONA_PRINCIPAL,
+  ...ZONA_AMPLIADA,
+  ...RESTO_DEL_PAIS,
+] as const
+
+/**
+ * ── EL UMBRAL DE LIMITACIÓN A MIPYMES, POR AÑO ───────────────────────────
+ *
+ * Por debajo de este valor la entidad PUEDE limitar la convocatoria a
+ * MiPymes, y además limitarla al territorio del proceso (art. 2.2.1.2.4.2.2
+ * del Decreto 1082 de 2015, reglamentando el art. 34 de la Ley 2069 de
+ * 2020). NEG está domiciliada en Bogotá: fuera de la zona principal, una
+ * limitación territorial la deja afuera. Por eso el resto del país solo
+ * entra por encima del umbral.
+ *
+ * El valor de la norma son **USD 125.000**; lo que cambia es la tasa, que
+ * fija el Ministerio de Comercio, Industria y Turismo y publica Colombia
+ * Compra Eficiente.
+ *
+ * ⚠ ES CONFIGURACIÓN CON AÑO, NO UNA CONSTANTE. Un umbral del año pasado
+ * aplicado al año en curso deja entrar o deja fuera procesos por una cifra
+ * vieja, y nadie lo nota porque sigue siendo un número creíble. Por eso es
+ * un mapa por año y hay una función que dice CON CUÁL contestó.
+ *
+ * Estado al 27-dic-2026, verificado en fuente oficial:
+ *  · 2026: $511.708.497 — Colombia Compra Eficiente, nota del 24-mar-2026
+ *    («Para el año 2026, el umbral de ciento veinticinco mil dólares
+ *    (USD 125.000) ha sido fijado en la suma de $511.708.497 COP»).
+ *  · 2027: **NO ESTÁ PUBLICADO TODAVÍA.** La entrega es en 2027, así que
+ *    hasta que salga se contesta con el de 2026 y se dice que se hizo.
+ *    El de 2026 se publicó a comienzos de marzo, así que lo esperable es
+ *    que el de 2027 aparezca en el primer trimestre.
+ *
+ * QUÉ HACER CUANDO SALGA: agregar la línea `2027: <valor>` acá. Nada más —
+ * ni código, ni migración, ni recálculo. Hay un test que falla si alguien
+ * cambia el de 2026, porque ese ya es historia y no se toca.
+ */
+export const UMBRAL_MIPYME_POR_ANIO: Readonly<Record<number, number>> = {
+  2026: 511_708_497,
+}
+
+/** Con qué año se contestó, y si es el que se pidió. */
+export interface UmbralMipyme {
+  valor: number
+  /** El año cuyo valor se usó. */
+  anio_fuente: number
+  /** `false` cuando el año pedido no está publicado y se usó uno anterior. */
+  es_del_anio: boolean
+}
+
+/**
+ * El umbral del año pedido. Si no está publicado, devuelve el del año
+ * publicado MÁS RECIENTE y lo dice (`es_del_anio: false`) — nunca un 0, que
+ * dejaría entrar al país entero, ni un Infinity, que lo dejaría fuera.
+ *
+ * Un año anterior al primero publicado también cae al más reciente: no hay
+ * nada mejor que ofrecer y callarlo sería peor.
+ */
+export function umbralMipyme(anio: number): UmbralMipyme {
+  const publicados = Object.keys(UMBRAL_MIPYME_POR_ANIO).map(Number).sort((a, b) => a - b)
+  const exacto = UMBRAL_MIPYME_POR_ANIO[anio]
+  if (exacto !== undefined) return { valor: exacto, anio_fuente: anio, es_del_anio: true }
+  const ultimo = publicados[publicados.length - 1]
+  return {
+    valor: UMBRAL_MIPYME_POR_ANIO[ultimo],
+    anio_fuente: ultimo,
+    es_del_anio: false,
+  }
+}
+
+/** En qué zona cae un departamento. `fuera` incluye lo que no es departamento. */
+export type ZonaRadar = 'principal' | 'ampliada' | 'resto' | 'no_por_ahora' | 'fuera'
+
+export function zonaDe(departamento: string): ZonaRadar {
+  const n = normalizarDepartamento(departamento)
+  if (ZONA_PRINCIPAL_NORM.includes(n)) return 'principal'
+  if (ZONA_AMPLIADA_NORM.includes(n)) return 'ampliada'
+  if (RESTO_DEL_PAIS_NORM.includes(n)) return 'resto'
+  if (NO_POR_AHORA_NORM.includes(n)) return 'no_por_ahora'
+  return 'fuera'
+}
+
+export type MotivoAdmision =
+  /** Zona principal o ampliada: entra desde el piso de $20M. */
+  | 'zona_desde_el_piso'
+  /** Resto del país y supera el umbral. */
+  | 'sobre_el_umbral'
+  /** Resto del país y NO supera el umbral: puede quedar limitado a MiPymes. */
+  | 'bajo_el_umbral'
+  /** Resto del país y el presupuesto no se puede leer o es cero: NO entra, pero se CUENTA. */
+  | 'sin_presupuesto_legible'
+  /** Valle del Cauca o Santander: decisión de negocio, no una regla. */
+  | 'no_por_ahora'
+  /** Ni departamento del país, ni `No Definido`, ni nada reconocible. */
+  | 'fuera_del_territorio'
+
+export interface Admision {
+  entra: boolean
+  motivo: MotivoAdmision
+  zona: ZonaRadar
+  /** El umbral con el que se decidió, cuando la zona lo usa. */
+  umbral: UmbralMipyme | null
+}
+
+/**
+ * ÚNICO LUGAR donde se decide si un proceso entra por su territorio y su
+ * presupuesto. Lo comparten la consulta (para saber a qué departamentos
+ * preguntarle), el clasificador (señal `fuera_de_territorio`) y el
+ * nacimiento (el piso de $20M sigue viviendo en `radarCorrida`).
+ *
+ * Dos cosas que parecen detalle y no lo son:
+ *
+ *  1. **«Supera el umbral» es ESTRICTAMENTE mayor.** Un proceso que vale
+ *     exactamente el umbral todavía puede limitarse a MiPymes, porque la
+ *     norma dice «menor a USD 125.000» y el umbral ES ese valor.
+ *
+ *  2. **Presupuesto cero o ilegible NO entra, pero se cuenta.** El mapeo
+ *     guarda 0 ante cualquier problema (`problemaPresupuesto`), así que un 0
+ *     no significa «gratis» sino «no sé». En la zona principal y la ampliada
+ *     da igual —entran desde el piso— pero en el resto del país el umbral es
+ *     justamente la pregunta que no se puede contestar, y entre dejar entrar
+ *     a ciegas y no entrar, no entra. Por eso el motivo es propio y no se
+ *     confunde con `bajo_el_umbral`: son dos cosas distintas y el conteo las
+ *     separa.
+ */
+export function admisionPorZona(entrada: {
+  departamento: string
+  /** Tal como queda en el documento: 0 cuando el dato tuvo cualquier problema. */
+  presupuesto: number
+  /** Año con el que se evalúa el umbral. El llamador decide cuál (hoy, o el del proceso). */
+  anio: number
+}): Admision {
+  const zona = zonaDe(entrada.departamento)
+  if (zona === 'fuera') {
+    return { entra: false, motivo: 'fuera_del_territorio', zona, umbral: null }
+  }
+  if (zona === 'no_por_ahora') {
+    return { entra: false, motivo: 'no_por_ahora', zona, umbral: null }
+  }
+  if (zona === 'principal' || zona === 'ampliada') {
+    return { entra: true, motivo: 'zona_desde_el_piso', zona, umbral: null }
+  }
+  const umbral = umbralMipyme(entrada.anio)
+  if (!Number.isFinite(entrada.presupuesto) || entrada.presupuesto <= 0) {
+    return { entra: false, motivo: 'sin_presupuesto_legible', zona, umbral }
+  }
+  return entrada.presupuesto > umbral.valor
+    ? { entra: true, motivo: 'sobre_el_umbral', zona, umbral }
+    : { entra: false, motivo: 'bajo_el_umbral', zona, umbral }
+}
+
+/**
+ * ── AVISO DE LIMITACIÓN A MIPYMES (B del 27-dic-2026) ────────────────────
+ *
+ * `true` cuando conviene advertir que el proceso PUEDE estar limitado a
+ * MiPymes del territorio: por debajo del umbral y fuera de la zona
+ * principal. Por encima del umbral no se puede limitar, así que no hay nada
+ * que advertir.
+ *
+ * ⚠ ESTO NO ES EL SEMÁFORO y no cambia su versión. `SEMAFORO_VERSION` sigue
+ * en v1.2 y `calcularSemaforo` no se tocó: el amarillo `LIMITACION_MIPYME`
+ * se levanta cuando una PERSONA leyó el pliego y marcó `limitacion_mipyme`.
+ * Esto de acá es un aviso DERIVADO en pantalla, calculado al leer sobre
+ * datos que ya están en el documento (departamento y presupuesto) — no se
+ * guarda, no recalcula nada y por eso no hay documentos que migrar.
+ *
+ * El texto que lo acompaña dice «puede estar limitado … verifícalo en el
+ * pliego» y nunca que NEG queda por fuera: el aviso dice lo que la norma
+ * habilita, no lo que la entidad decidió. Quien lo sabe es el pliego.
+ */
+export function avisarLimitacionMipyme(entrada: {
+  departamento: string
+  presupuesto: number
+  anio: number
+}): boolean {
+  const zona = zonaDe(entrada.departamento)
+  // `no_por_ahora` SÍ avisa, aunque hoy no se traigan procesos de allá. El
+  // aviso describe EL PROCESO —lo que la norma le habilita a la entidad—, no
+  // nuestra decisión de mirarlo o no. Un documento de Valle o Santander que
+  // llegue por importación manual, o el día que se activen, tiene que
+  // mostrarlo igual; callarlo porque la lista de negocio dice otra cosa sería
+  // hacer que un dato del pliego dependa de una decisión nuestra.
+  if (zona === 'principal' || zona === 'fuera') return false
+  if (!Number.isFinite(entrada.presupuesto) || entrada.presupuesto <= 0) return false
+  return entrada.presupuesto <= umbralMipyme(entrada.anio).valor
+}
+
+/**
+ * ¿Está en la zona PRINCIPAL? Es `ZONA_PRINCIPAL`, arriba: Bogotá y
+ * Cundinamarca, y NO las otras dos listas.
+ *
+ * ── POR QUÉ NO SON TODOS ─────────────────────────────────────────────────
+ * La limitación MiPyme TERRITORIAL exige domicilio en el territorio del
+ * proceso. NEG está domiciliada en Bogotá: en Bogotá y Cundinamarca la
+ * limitación juega a su favor, y en Tunja, Medellín o Barranquilla la DEJA
+ * AFUERA. Si esta lista creciera, un proceso limitado al territorio saldría
+ * verde cuando NEG no puede ni presentarse.
+ */
 
 /**
  * Entrada del motor. Deliberadamente NO es una `Licitacion`: dos de sus
@@ -155,6 +440,12 @@ const DEPARTAMENTOS_NEG_NORM: readonly string[] =
   DEPARTAMENTOS_NEG.map(normalizarDepartamento)
 const ZONA_PRINCIPAL_NORM: readonly string[] =
   ZONA_PRINCIPAL.map(normalizarDepartamento)
+const ZONA_AMPLIADA_NORM: readonly string[] =
+  ZONA_AMPLIADA.map(normalizarDepartamento)
+const RESTO_DEL_PAIS_NORM: readonly string[] =
+  RESTO_DEL_PAIS.map(normalizarDepartamento)
+const NO_POR_AHORA_NORM: readonly string[] =
+  DEPARTAMENTOS_NO_POR_AHORA.map(normalizarDepartamento)
 
 /**
  * ¿El departamento está dentro de la frontera del RADAR? (los cuatro de

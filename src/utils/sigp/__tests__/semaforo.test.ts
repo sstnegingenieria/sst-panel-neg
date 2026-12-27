@@ -166,10 +166,22 @@ describe('esTerritorioNeg — tolerante a cómo escriba SECOP', () => {
   })
 
   it('no confunde los departamentos que siguen afuera', () => {
-    expect(esTerritorioNeg('Atlántico')).toBe(false)
+    // Atlántico SALIÓ de esta lista el 27-dic-2026: entró al radar con el
+    // Caribe completo. Los que quedan afuera ya no lo están por geografía
+    // sino por DECISIÓN de negocio (`DEPARTAMENTOS_NO_POR_AHORA`), y por eso
+    // son los únicos que pueden quedarse acá sin volver a mudarse.
     expect(esTerritorioNeg('Valle del Cauca')).toBe(false)
     expect(esTerritorioNeg('Santander')).toBe(false)
     expect(esTerritorioNeg('')).toBe(false)
+    expect(esTerritorioNeg('No Definido')).toBe(false)   // no es un departamento
+  })
+
+  it('los del Caribe y el resto del país SÍ están en la frontera', () => {
+    // El contraste de la ampliación: lo único que cambió es la lista.
+    for (const d of ['Atlántico', 'Bolívar', 'Magdalena', 'Cesar', 'La Guajira',
+      'Córdoba', 'Sucre', 'Norte de Santander', 'Meta', 'Vaupés']) {
+      expect(esTerritorioNeg(d), d).toBe(true)
+    }
   })
 })
 

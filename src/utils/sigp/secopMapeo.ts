@@ -133,7 +133,8 @@ import type {
   GanadorLicitacion, ModalidadLicitacion, MotivoSemaforo, OrigenFecha,
   EstadoFuenteSecop, ProcedenciaRadar, SenalClasificacion, Semaforo,
 } from '../../types/sigp/licitacion'
-import { calcularSemaforo, esTerritorioNeg } from './semaforo'
+import { admisionPorZona, calcularSemaforo } from './semaforo'
+import type { MotivoAdmision } from './semaforo'
 import type { EntradaSemaforo } from './semaforo'
 // El nombre de la fase vive en `bandejaLicitaciones.ts`, con su docblock de
 // por qué las dos condiciones son necesarias. Se IMPORTA en vez de repetir el
@@ -921,6 +922,13 @@ export interface Clasificacion {
    * implementación de la misma decisión, y las dos pueden divergir.
    */
   senal_previa?: SenalClasificacion
+  /**
+   * Por qué entró o no entró por zona y presupuesto (27-dic-2026). Ausente
+   * cuando no hubo departamento que evaluar. Es lo que permite contar
+   * separado «bajo el umbral» de «sin presupuesto legible» de «no por
+   * ahora»: los tres salen con la misma señal `fuera_de_territorio`.
+   */
+  motivo_admision?: MotivoAdmision
 }
 
 /**
@@ -942,7 +950,18 @@ export function clasificarProceso(
   categoria: string | null,
   objeto: string | null | undefined,
   terminos: readonly string[],
-  contexto?: { departamento?: string, secundarios?: readonly string[] },
+  contexto?: {
+    departamento?: string
+    secundarios?: readonly string[]
+    /**
+     * El presupuesto TAL COMO QUEDA EN EL DOCUMENTO (0 ante cualquier
+     * problema de lectura). Omitirlo significa «no preguntes por el umbral»,
+     * no «vale cero» — ver el bloque de la frontera, abajo.
+     */
+    presupuesto?: number
+    /** Año para el umbral. Por defecto, el año en curso en Bogotá. */
+    anio?: number
+  },
   negativos: readonly string[] = NEGATIVOS_NEG,
 ): Clasificacion {
   const familia = familiaRup(categoria)
@@ -1094,17 +1113,66 @@ export function clasificarProceso(
   // El orden importa: primero se decide si el proceso califica por lo que es,
   // y solo entonces el territorio lo deja afuera. Al revés no habría nada que
   // contar — y lo que se cuenta es exactamente "qué estamos dejando pasar".
+  //
+  // ── 27-dic-2026: la frontera dejó de ser solo geográfica ────────────────
+  // En el resto del país el territorio ya no alcanza: hace falta superar el
+  // umbral de limitación a MiPymes. La decisión completa vive en
+  // `admisionPorZona` (`semaforo.ts`), que es el único lugar donde está, y
+  // acá solo se aplica. La SEÑAL sigue siendo `fuera_de_territorio` —no se
+  // inventó una nueva— porque se guarda en `radar.senal` de cada documento y
+  // una señal nueva habría obligado a tocar labels, pantalla y los documentos
+  // ya escritos. El POR QUÉ exacto viaja aparte, en `motivo_admision`: es lo
+  // que permite contar separado «no entró por plata» de «no entró por
+  // departamento» de «no se pudo leer el presupuesto».
+  // ── El departamento vacío SIGUE PASANDO, y es una decisión de antes ──────
+  // El mapeo convierte el centinela `"No Definido"` de la fuente en `''` (ver
+  // CENTINELAS_SECOP), y la guarda lo deja pasar desde antes de esta
+  // ampliación: «descartar por eso sería perder procesos del territorio por un
+  // dato que falta» (hay un test que lo fija). NO SE TOCÓ acá, aunque tiente:
+  // es un criterio que alguien decidió y la ampliación del 27-dic-2026 no vino
+  // a cambiarlo.
+  //
+  // Por qué no urge: la consulta pide los departamentos UNO POR UNO (listas
+  // positivas, nunca un «todos menos»), así que el centinela no llega por el
+  // radar — en la ventana medida del 12-nov al 27-dic-2026 son 390 filas que
+  // simplemente no se piden. La vía que sí lo trae es una importación manual.
+  // Queda como pregunta abierta para Giovanny, no como cambio silencioso.
   const depto = contexto?.departamento
-  if (depto !== undefined && depto !== '' && !esTerritorioNeg(depto)) {
-    return {
-      ...v,
-      veredicto: 'no',
-      senal: 'fuera_de_territorio',
-      senal_previa: v.senal,
-      habria_calificado: sePersiste(v.veredicto),
+  if (depto !== undefined && depto !== '') {
+    // Presupuesto AUSENTE en el contexto no es lo mismo que presupuesto cero.
+    // Cuando el llamador no lo pasa (el conteo de `actosRadar`, por ejemplo)
+    // la pregunta del umbral no se puede hacer, y entonces se juzga solo por
+    // territorio, como antes del 27-dic. Un `0` explícito SÍ significa «no se
+    // pudo leer» y en el resto del país deja el proceso afuera.
+    const admision = admisionPorZona({
+      departamento: depto,
+      presupuesto: contexto?.presupuesto ?? Number.POSITIVE_INFINITY,
+      anio: contexto?.anio ?? anioDeHoy(),
+    })
+    if (!admision.entra) {
+      return {
+        ...v,
+        veredicto: 'no',
+        senal: 'fuera_de_territorio',
+        senal_previa: v.senal,
+        habria_calificado: sePersiste(v.veredicto),
+        motivo_admision: admision.motivo,
+      }
     }
+    return { ...v, motivo_admision: admision.motivo }
   }
   return v
+}
+
+/**
+ * El año con el que se evalúa el umbral cuando nadie lo dice: el de hoy en
+ * Colombia. No `new Date().getFullYear()` a secas — el 31 de diciembre a las
+ * 7 p. m. en Bogotá ya es 1 de enero en UTC, y el umbral del año entrante
+ * todavía no está publicado.
+ */
+export function anioDeHoy(ahora: Date = new Date()): number {
+  const bogota = new Date(ahora.getTime() - 5 * 60 * 60 * 1000)
+  return bogota.getUTCFullYear()
 }
 
 /** ¿Es un departamento de los que se observan sin abrir? */
@@ -1664,9 +1732,19 @@ export function mapearProceso(
   const url_proceso = urlSecop(f, CAMPO_SECOP.url_proceso)
   const objeto = texto(f, CAMPO_SECOP.objeto)
   const departamento = textoONull(f, CAMPO_SECOP['entidad.departamento']) ?? ''
+  // El presupuesto que se le pasa es EL MISMO que termina en el documento:
+  // 0 cuando `problemaPresupuesto` encontró algo raro. Así la decisión del
+  // umbral se toma sobre el dato que después se ve en pantalla, y no sobre
+  // uno crudo que nadie podría auditar.
+  const presupuesto_para_admision =
+    problema === null && presupuesto_crudo !== null ? presupuesto_crudo : 0
   const clasificacion = clasificarProceso(
     categoria_unspsc, objeto, terminos,
-    { departamento, secundarios: categoriasSecundarias(f) }, negativos)
+    {
+      departamento,
+      secundarios: categoriasSecundarias(f),
+      presupuesto: presupuesto_para_admision,
+    }, negativos)
   const fecha = fechaReferencia(f)
   const publicacion = fechaSecopAIso(f, CAMPO_SECOP['cronograma.publicacion'])
   const cierre = fechaSecopAIso(f, CAMPO_SECOP['cronograma.cierre'])
@@ -1836,6 +1914,25 @@ export interface DescartesIngesta {
    * va con su cubo Y con un fixture que la ejercite.
    */
   fuera_de_territorio: number
+  /**
+   * DESGLOSE de `fuera_de_territorio` por el porqué (27-dic-2026).
+   *
+   * No es un cubo nuevo —no suma a `total` ni rompe la identidad— sino la
+   * partición del cubo que ya existía. Hizo falta porque desde la ampliación
+   * «fuera de territorio» dejó de significar una sola cosa: hay procesos que
+   * no entran porque su departamento no es de nadie, otros porque la decisión
+   * de negocio los dejó esperando, y otros —la mayoría— porque están POR
+   * DEBAJO DEL UMBRAL en el resto del país. Mezclados en una sola cifra, el
+   * día que el umbral se mueva nadie podría decir cuánto se movió por eso.
+   *
+   * `bajo_el_umbral` y `sin_presupuesto_legible` son, además, LO QUE LA
+   * INSTRUCCIÓN MANDÓ CONTAR: «si el presupuesto es cero o ilegible, no
+   * entra, pero se cuenta».
+   *
+   * La suma de los cinco es exactamente `fuera_de_territorio`, y hay un test
+   * que lo fija.
+   */
+  fuera_de_territorio_por_motivo: Record<MotivoAdmision, number>
   /** Descartados porque un término de BLOQUEO vetó el objeto. */
   texto_vetado: number
   /**
@@ -2035,6 +2132,14 @@ export function ingerirSecop(
     codigo_fuera_de_familia: 0,
     sin_codigo_ni_texto: 0,
     fuera_de_territorio: 0,
+    fuera_de_territorio_por_motivo: {
+      zona_desde_el_piso: 0,
+      sobre_el_umbral: 0,
+      bajo_el_umbral: 0,
+      sin_presupuesto_legible: 0,
+      no_por_ahora: 0,
+      fuera_del_territorio: 0,
+    },
     texto_vetado: 0,
     negativos_ignorados: 0,
     con_texto_coincidente: 0,
@@ -2104,6 +2209,9 @@ export function ingerirSecop(
     if (c.senal === 'texto_vetado') descartes.texto_vetado++
     if (c.senal === 'fuera_de_territorio') {
       descartes.fuera_de_territorio++
+      // `motivo_admision` solo falta cuando no hubo departamento que evaluar,
+      // y en ese caso la señal no se levanta: el `??` es defensa, no un caso.
+      descartes.fuera_de_territorio_por_motivo[c.motivo_admision ?? 'fuera_del_territorio']++
       observados.total++
       if (c.habria_calificado) {
         observados.habrian_calificado++
