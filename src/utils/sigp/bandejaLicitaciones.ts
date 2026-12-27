@@ -19,6 +19,8 @@ import {
   ESTADOS_TRAS_PORTERO, tieneAsignacionFormal,
 } from '../../types/sigp/licitacion'
 import { evaluarVentana, isoLocal } from './ventanaLicitacion'
+import { sinRecibirOfertas } from './faseSecop'
+import type { SinOfertas } from './faseSecop'
 import { ETIQUETA_FUERA_DE_ZONA, esZonaPrincipal } from './semaforo'
 
 /** Licitación con su id de documento (lo que consume la UI). */
@@ -113,7 +115,8 @@ export const CAPACIDAD_SEMANAL_DEFAULT = 5
  */
 export function seccionDe(
   l: Pick<Licitacion, 'estado'>
-    & Partial<Pick<Licitacion, 'radar' | 'migrado' | 'de_prueba' | 'cronograma'>>,
+    & Partial<Pick<Licitacion,
+      'radar' | 'migrado' | 'de_prueba' | 'cronograma' | 'fase_actual' | 'estado_fuente'>>,
   hoy: string = isoLocal(new Date()),
 ): SeccionBandeja {
   // ── `migrado` SE EVALÚA PRIMERO, y el orden es el cambio (26-dic-2026) ─────
@@ -130,10 +133,24 @@ export function seccionDe(
   if (l.estado === 'detectada' && esDelRadar(l)) {
     // Lo vencido sale del Radar y de su contador: el Radar es lo que todavía
     // se puede alcanzar. No se borra ni cambia de estado: cambia de vista.
-    return l.cronograma && fechaDeVencimiento({ cronograma: l.cronograma }, hoy) !== null
+    return l.cronograma && fechaDeVencimiento({ ...l, cronograma: l.cronograma }, hoy) !== null
       ? 'vencidas' : 'radar'
   }
   return 'activas'
+}
+
+export type DatosSinOfertas = Pick<Licitacion, 'cronograma'>
+  & Partial<Pick<Licitacion, 'radar' | 'fase_actual' | 'estado_fuente'>>
+
+/** Proyecto de pliego o borrador: todavía no hay a qué presentarse. */
+export function sinOfertasAun(l: DatosSinOfertas, hoy: string): SinOfertas | null {
+  return sinRecibirOfertas({
+    fase_actual: l.fase_actual,
+    radar: l.radar,
+    estado_fuente: l.estado_fuente,
+    publicado: l.cronograma.publicacion != null,
+    cierre_iso: cierreIsoDe(l),
+  }, hoy)
 }
 
 /**
@@ -144,13 +161,14 @@ export function seccionDe(
  * tiempo, el cierre ya no sirve de nada. El día del límite todavía está vivo.
  */
 export function fechaDeVencimiento(
-  l: Pick<Licitacion, 'cronograma'>, hoy: string,
+  l: DatosSinOfertas, hoy: string,
 ): { fecha: string; por: 'manifestacion' | 'cierre' } | null {
   const manif = l.cronograma.manifestacion?.toDate?.()
   const candidatas: { fecha: string; por: 'manifestacion' | 'cierre' }[] = []
   if (manif) candidatas.push({ fecha: isoLocal(manif), por: 'manifestacion' })
   const cierre = cierreIsoDe(l)
-  if (cierre) candidatas.push({ fecha: cierre, por: 'cierre' })
+  // Una fecha provisional no vence a nadie (ver `faseSecop.ts`).
+  if (cierre && sinOfertasAun(l, hoy) === null) candidatas.push({ fecha: cierre, por: 'cierre' })
   return candidatas
     .filter(c => c.fecha < hoy)
     .sort((a, b) => a.fecha.localeCompare(b.fecha))[0] ?? null
@@ -222,6 +240,10 @@ export function pideVerificarManifestacion(
 }
 
 export const TEXTO_ALCANZABLE = {
+  pliego: 'Proyecto de pliego: aún no recibe ofertas',
+  borrador: 'Aún en borrador: no recibe ofertas',
+  cierre_provisional: 'Cierre provisional',
+  verificar_continua: 'Verificar en SECOP si continúa',
   verificar_manifestacion: 'Verifica en SECOP si todavía se puede manifestar interés',
   sin_fecha: 'Sin fecha: verificar en SECOP',
   llegaron: 'Llegaron vencidos',
@@ -661,9 +683,10 @@ export function manifestacionCerrada(l: Pick<Licitacion, 'radar'>): boolean {
  * El dato duro —cierre vencido— sigue mandando por la razón 1.
  */
 export function porQueNoAlcanza(
-  l: Pick<Licitacion, 'cronograma' | 'modalidad' | 'radar'>,
+  l: DatosSinOfertas & Pick<Licitacion, 'modalidad'>,
   hoy: string, horasUtilesDia: number,
 ): NoAlcanza | null {
+  if (sinOfertasAun(l, hoy) !== null) return null
   const v = evaluarVentana(cierreIsoDe(l), l.modalidad, hoy, horasUtilesDia)
 
   if (v.vencida) return { motivo: 'plazo_vencido', frase: 'El plazo ya pasó' }
@@ -694,8 +717,9 @@ export function porQueNoAlcanza(
  * justamente la razón de informar en vez de decidir.
  */
 export function avisoAlFilo(
-  l: Pick<Licitacion, 'cronograma' | 'modalidad'>, hoy: string, horasUtilesDia: number,
+  l: DatosSinOfertas & Pick<Licitacion, 'modalidad'>, hoy: string, horasUtilesDia: number,
 ): string | null {
+  if (sinOfertasAun(l, hoy) !== null) return null
   const v = evaluarVentana(cierreIsoDe(l), l.modalidad, hoy, horasUtilesDia)
   if (v.vencida || v.insuficiente || v.dias_habiles === null) return null
   if (v.dias_habiles > v.necesarios) return null
@@ -1055,10 +1079,10 @@ export function nacioVencida(l: Pick<Licitacion, 'cronograma' | 'creado_en'>): b
  * teniendo sus dos fechas, y sigue contando. Que es lo correcto: se venció.
  */
 export function vencioEsperando(
-  l: Pick<Licitacion, 'cronograma' | 'creado_en'>, hoy: string,
+  l: DatosSinOfertas & Pick<Licitacion, 'creado_en'>, hoy: string,
 ): boolean {
   const cierre = cierreIsoDe(l)
-  if (!cierre || cierre >= hoy) return false
+  if (!cierre || cierre >= hoy || sinOfertasAun(l, hoy) !== null) return false
   return !nacioVencida(l)
 }
 

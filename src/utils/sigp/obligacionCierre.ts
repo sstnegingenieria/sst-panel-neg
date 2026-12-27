@@ -377,6 +377,8 @@ export interface ProcesoParaAviso {
    * forma de incumplimiento. Ver `nacioVencidaEntreDias`.
    */
   creado_en_iso: string | null
+  /** Proyecto de pliego o borrador: su fecha es provisional y no se avisa. */
+  sin_recibir_ofertas: boolean
 }
 
 /** Nombre corto del proceso: el consecutivo si ya se quemó, si no el número. */
@@ -470,6 +472,7 @@ export const proyeccionVacia = (licitacionId: string): ProyeccionAviso => ({
 /** Por qué un proceso vigilado no generó aviso hoy. Todo motivo se nombra. */
 export type MotivoSinAviso =
   | 'no_vigilado'          // salió del conjunto: presentada, o descartada con motivo
+  | 'sin_ofertas_aun'      // pliego o borrador: la fecha todavía no es un plazo
   | 'sin_fecha_cierre'     // el origen no trae ninguna fecha
   | 'fecha_invalida'       // hay valor pero no es una fecha
   | 'lejos_del_umbral'     // todavía no cruza T3
@@ -517,6 +520,9 @@ export function planearAviso(
 
   if (!sigueVigilado(p.estado)) {
     return { ...base, motivo: 'no_vigilado' }
+  }
+  if (p.sin_recibir_ofertas) {
+    return { ...base, motivo: 'sin_ofertas_aun' }
   }
   if (p.cierre_iso === null) {
     return { ...base, motivo: 'sin_fecha_cierre' }

@@ -42,7 +42,9 @@ import { probabilidadSorteo } from '../../utils/sigp/semaforo'
 import {
   manifestacionCerrada, faltaFechaManifestacion,
   clasificarManifestacion, compuertaManifestacion, TEXTO_MANIFESTACION,
+  sinOfertasAun, cierreIsoDe, TEXTO_ALCANZABLE,
 } from '../../utils/sigp/bandejaLicitaciones'
+import { pideVerificarSiContinua } from '../../utils/sigp/faseSecop'
 import { SEMAFORO_CHIP } from '../../utils/sigp/bandejaLicitaciones'
 import {
   evaluarVentana, isoLocal, frasesSorteo, REFERENCIA_OFERTA, fueraDeBanda,
@@ -156,6 +158,8 @@ export default function LicitacionDetalle() {
   }
 
   const ventana = evaluarVentana(isoDe(lic.cronograma.cierre), lic.modalidad, hoy, horasUtilesDia)
+  // Pliego o borrador: la fecha es provisional y no se cuenta como plazo.
+  const sinOfertas = sinOfertasAun(lic, hoy)
   const haySorteo = lic.cronograma.sorteo !== null
   // v1.1: la menor cuantía ya no es roja. El panel deja de explicar por qué
   // NO y pasa a decir QUÉ VERIFICAR antes de comprometerse.
@@ -533,18 +537,31 @@ export default function LicitacionDetalle() {
               )}
             </div>
             <div className="flex flex-wrap gap-2 text-xs pt-1">
-              <span className={`px-2 py-0.5 rounded ${
-                ventana.insuficiente ? 'bg-red-100 text-red-700 font-medium' : 'bg-gray-100 text-gray-600'
-              }`}>
-                {ventana.insuficiente ? '⏱ ' : ''}{ventana.etiqueta}
-              </span>
+              {sinOfertas ? (
+                <>
+                  <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-700 border border-gray-300 font-medium">
+                    {TEXTO_ALCANZABLE[sinOfertas]}
+                  </span>
+                  {pideVerificarSiContinua(cierreIsoDe(lic), hoy) && (
+                    <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">
+                      {TEXTO_ALCANZABLE.verificar_continua}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className={`px-2 py-0.5 rounded ${
+                  ventana.insuficiente ? 'bg-red-100 text-red-700 font-medium' : 'bg-gray-100 text-gray-600'
+                }`}>
+                  {ventana.insuficiente ? '⏱ ' : ''}{ventana.etiqueta}
+                </span>
+              )}
               {haySorteo && (
                 <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
                   🎲 {frasesSorteo(lic.manifestaciones, probabilidadSorteo(lic.manifestaciones))}
                 </span>
               )}
             </div>
-            {ventana.insuficiente && !ventana.vencida && (
+            {!sinOfertas && ventana.insuficiente && !ventana.vencida && (
               <p className="text-xs text-gray-500">
                 Es una advertencia, no un bloqueo: el sistema no sabe cómo está tu semana.
               </p>
@@ -659,7 +676,8 @@ export default function LicitacionDetalle() {
               <Dato k="Publicación" v={fFecha(lic.cronograma.publicacion)} />
               <Dato k="Manifestación" v={fFecha(lic.cronograma.manifestacion)} />
               <Dato k="Sorteo" v={lic.cronograma.sorteo ? fFecha(lic.cronograma.sorteo) : 'sin sorteo'} />
-              <Dato k="Cierre" v={fFecha(lic.cronograma.cierre)} />
+              <Dato k={sinOfertas ? TEXTO_ALCANZABLE.cierre_provisional : 'Cierre'}
+                v={fFecha(lic.cronograma.cierre)} />
               <Dato k="Adjudicación" v={fFecha(lic.cronograma.adjudicacion)} />
             </dl>
           </section>

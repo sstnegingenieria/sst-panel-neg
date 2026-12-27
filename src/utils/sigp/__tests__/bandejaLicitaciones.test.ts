@@ -1682,3 +1682,48 @@ describe('lo vencido sale del Radar', () => {
     }
   })
 })
+
+describe('lo que todavía no recibe ofertas', () => {
+  const OBS = 'Presentación de observaciones'
+  const HOY_P = '2026-12-27'
+  const enPliego = (
+    cierre: string, extra?: Partial<Licitacion> & { id?: string },
+  ) => conCierreIso(cierre, {
+    radar: {
+      senal: 'texto_coincide', terminos: ['redes'], vocabulario_version: 'v1.0',
+      corrida: 'c1', fase: OBS, fases_previas: [], portafolio: null, origen_fecha: 'publicacion',
+    },
+    ...extra,
+  })
+
+  it('un pliego con la fecha provisional pasada sigue en el Radar, sin rojo', () => {
+    const l = enPliego('2026-11-30', { fase_actual: OBS })
+    expect(seccionDe(l, HOY_P)).toBe('radar')
+    expect(porQueNoAlcanza(l, HOY_P, HU)).toBeNull()
+    const r = repartirRadar([l], HOY_P, HU)
+    expect(r.vigentes).toHaveLength(1)
+    expect(r.noAlcanza).toHaveLength(0)
+    expect(vencioEsperando(l, HOY_P)).toBe(false)
+  })
+
+  it('a tres días de la fecha provisional no hay aviso de plazo ni de filo', () => {
+    const l = enPliego('2026-12-30')
+    expect(porQueNoAlcanza(l, '2026-12-28', HU)).toBeNull()
+    expect(avisoAlFilo(l, '2026-12-28', HU)).toBeNull()
+  })
+
+  it('al publicarse la fase siguiente toma la fecha real', () => {
+    const l = enPliego('2026-11-30', { fase_actual: 'Presentación de oferta' })
+    expect(seccionDe(l, HOY_P)).toBe('vencidas')
+    expect(porQueNoAlcanza(l, HOY_P, HU)?.motivo).toBe('plazo_vencido')
+  })
+
+  it('un borrador sin publicar tampoco vence por su fecha', () => {
+    const l = conCierreIso('2026-12-01', { estado_fuente: 'borrador' })
+    expect(seccionDe(l, HOY_P)).toBe('radar')
+  })
+
+  it('sin fase actual y con la fecha pasada se comporta como siempre', () => {
+    expect(seccionDe(enPliego('2026-11-30'), HOY_P)).toBe('vencidas')
+  })
+})

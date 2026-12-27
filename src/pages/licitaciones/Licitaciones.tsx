@@ -52,11 +52,13 @@ import {
   FILTROS_ASIGNACION, FILTRO_ASIGNACION_LABEL,
   repartirPorPrioridad, esPrioritarioPara, TEXTO_ASIGNACION,
   repartirVencidas, pideVerificarManifestacion, enRevisionDeGerencia, cierreIsoDe,
+  sinOfertasAun,
   fechaEnPalabras, TEXTO_ALCANZABLE,
 } from '../../utils/sigp/bandejaLicitaciones'
 import type {
   LicitacionConId, SeccionBandeja, NoAlcanza, FiltroAsignacion, FilaVencida,
 } from '../../utils/sigp/bandejaLicitaciones'
+import { esFaseDeObservaciones, pideVerificarSiContinua } from '../../utils/sigp/faseSecop'
 import { evaluarVentana, isoLocal, frasesSorteo } from '../../utils/sigp/ventanaLicitacion'
 import { fmtMoney } from '../../utils/sigp/formato'
 
@@ -348,7 +350,8 @@ export default function Licitaciones() {
   const registrarManifestacion = async (l: LicitacionConId, iso: string) => {
     if (!user?.uid) return
     const cierre = cierreIsoDe(l)
-    if (cierre !== null && iso > cierre) {
+    // Con fecha provisional la manifestación puede quedar después de ella.
+    if (cierre !== null && iso > cierre && sinOfertasAun(l, hoy) === null) {
       toast('La manifestación no puede ser posterior al cierre', 'error')
       return
     }
@@ -794,7 +797,8 @@ export default function Licitaciones() {
                 { value: '', label: 'Elegir…' },
                 ...reparto.dentro.map(l => ({
                   value: l.id,
-                  label: `${l.numero_proceso} — cierra ${fFecha(l.cronograma.cierre)}`,
+                  label: `${l.numero_proceso} — ${sinOfertasAun(l, hoy) !== null
+                    ? TEXTO_ALCANZABLE.cierre_provisional.toLowerCase() : 'cierra'} ${fFecha(l.cronograma.cierre)}`,
                 })),
               ]}
             />
@@ -921,7 +925,10 @@ function Fila({
   onSubir, onLiberar, onAdmitir, onDescartar, onManifestacion, ocupado,
 }: FilaProps) {
   const [fechaManif, setFechaManif] = useState('')
+  const sinOfertas = sinOfertasAun(l, hoy)
+  // En pliego confirmado la manifestación todavía no abre: no hay qué verificar.
   const verificarManif = enRadar === true && pideVerificarManifestacion(l)
+    && !esFaseDeObservaciones(l.fase_actual)
   const sinCierre = enRadar === true && cierreIsoDe(l) === null
   const esMiPrioridad = esPrioritarioPara(l, uidQueMira)
   const ventana = evaluarVentana(isoDe(l.cronograma.cierre), l.modalidad, hoy, horasUtilesDia)
@@ -1093,10 +1100,24 @@ function Fila({
           <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">
             {TEXTO_ALCANZABLE.sin_fecha}
           </span>
+        ) : sinOfertas ? (
+          <>
+            <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-700 border border-gray-300 font-medium">
+              {TEXTO_ALCANZABLE[sinOfertas]}
+            </span>
+            <span className="text-gray-500">
+              {TEXTO_ALCANZABLE.cierre_provisional} {fFecha(l.cronograma.cierre)}
+            </span>
+            {pideVerificarSiContinua(cierreIsoDe(l), hoy) && (
+              <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">
+                {TEXTO_ALCANZABLE.verificar_continua}
+              </span>
+            )}
+          </>
         ) : (
           <span className="text-gray-500">Cierra {fFecha(l.cronograma.cierre)}</span>
         )}
-        {enCapacidad && (
+        {enCapacidad && !sinOfertas && (
           <span className={`px-2 py-0.5 rounded font-medium ${
             ventana.insuficiente ? 'bg-red-100 text-red-700' : 'bg-gray-100 text-gray-600'
           }`}>

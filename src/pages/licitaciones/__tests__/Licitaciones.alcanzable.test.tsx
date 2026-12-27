@@ -75,6 +75,25 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('bandeja: solo lo alcanzable', () => {
+  it('el proyecto de pliego y el borrador salen con su marca y sin plazo', async () => {
+    estado.licitaciones = [
+      // A dos días de la fecha provisional: no puede leerse «quedan N días».
+      { ...proceso('PLIEGO', 2), fase_actual: 'Presentación de observaciones' },
+      // Fecha provisional pasada hace un mes: sigue en el Radar.
+      { ...proceso('PLIEGOVIEJO', -30), fase_actual: 'Presentación de observaciones' },
+      { ...proceso('BORRADOR', 30), estado_fuente: 'borrador' },
+    ]
+    montar()
+    await waitFor(() => expect(screen.getByText('PLIEGO')).toBeTruthy())
+    expect(screen.getByText('PLIEGOVIEJO')).toBeTruthy()
+    expect(screen.getAllByText('Proyecto de pliego: aún no recibe ofertas')).toHaveLength(2)
+    expect(screen.getByText('Aún en borrador: no recibe ofertas')).toBeTruthy()
+    expect(screen.getAllByText(/^Cierre provisional/)).toHaveLength(3)
+    expect(screen.getByText('Verificar en SECOP si continúa')).toBeTruthy()
+    expect(screen.queryByText(/^Cierra /)).toBeNull()
+    expect(screen.queryByText(/Plazo apretado|Justo al filo|El plazo ya pasó/)).toBeNull()
+  })
+
   it('con Activas vacía abre en Radar, sin lo vencido y con las marcas', async () => {
     montar()
     await waitFor(() => expect(screen.getByText('VIVO')).toBeTruthy())
