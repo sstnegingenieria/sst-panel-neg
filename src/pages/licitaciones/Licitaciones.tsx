@@ -9,7 +9,7 @@
 //
 // Todo lo que decide se calcula con los helpers PUROS de
 // `utils/sigp/bandejaLicitaciones.ts` y `utils/sigp/ventanaLicitacion.ts`.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Timestamp, doc, writeBatch } from 'firebase/firestore'
 import { db } from '../../firebase/config'
@@ -20,13 +20,18 @@ import SelectField from '../../components/shared/SelectField'
 import {
   useLicitaciones, useConfigLicitaciones, useRadarNacieronVencidas,
 } from '../../hooks/sigp/useLicitaciones'
-import { gestionaLicitacionesUI } from '../../types/sigp/permisos'
+import {
+  gestionaLicitacionesUI, asignaLicitacionUI, esAsignableALicitacion,
+} from '../../types/sigp/permisos'
+import { listarAsignables } from '../../utils/sigp/tareas'
+import type { PersonaAsignable } from '../../utils/sigp/tareas'
+import { avisarAsignacionLicitacion } from '../../utils/sigp/avisoAsignacion'
 import {
   MODALIDAD_LICITACION_LABEL, ESTADO_LICITACION_LABEL,
   MOTIVO_DESCARTE_LABEL, MOTIVOS_DESCARTE,
-  ORIGEN_FECHA_LABEL, SENAL_LABEL,
+  ORIGEN_FECHA_LABEL,
   lexicoParticipo, patchAvanzarLicitacion, patchDescartarLicitacion,
-  patchCronogramaManual, tieneAsignacionFormal,
+  patchCronogramaManual, tieneAsignacionFormal, patchAsignarResponsable,
 } from '../../types/sigp/licitacion'
 import { probabilidadSorteo } from '../../utils/sigp/semaforo'
 import type { MotivoDescarte, ProcedenciaRadar } from '../../types/sigp/licitacion'
@@ -34,7 +39,7 @@ import ModalDescartar from '../../components/sigp/licitaciones/ModalDescartar'
 import ModalAdmitir from '../../components/sigp/licitaciones/ModalAdmitir'
 import type { FechasFormulario } from '../../components/sigp/licitaciones/ModalAdmitir'
 import {
-  SECCIONES_BANDEJA, SECCION_LABEL, SEMAFORO_CHIP, SENAL_CHIP,
+  SECCIONES_BANDEJA, SECCION_LABEL, SEMAFORO_CHIP,
   seccionDe, ordenarPorCierre, repartirRadar, capacidadSemanal,
   avisoAlFilo, huboFaseManifestacion, avisoDeCobertura,
   clasificarManifestacion, TEXTO_MANIFESTACION,
@@ -42,8 +47,9 @@ import {
   repartirPorCapacidad, coincideBusqueda,
   fueraDeZonaPrincipal, ETIQUETA_FUERA_DE_ZONA, lecturaDeLaFuente,
   contarSecciones, planIntercambioCupo, patchLiberarCupo,
-  coincideAsignacion, filtroAsignacionInicial,
+  coincideAsignacion, FILTRO_ASIGNACION_INICIAL,
   FILTROS_ASIGNACION, FILTRO_ASIGNACION_LABEL,
+  repartirPorPrioridad, esPrioritarioPara, TEXTO_ASIGNACION,
 } from '../../utils/sigp/bandejaLicitaciones'
 import type {
   LicitacionConId, SeccionBandeja, NoAlcanza, FiltroAsignacion,
@@ -84,20 +90,14 @@ export default function Licitaciones() {
   const [filtroMotivo, setFiltroMotivo] = useState('')
 
   // ── Cambio A · «Míos / Todos / Sin asignar» ──
-  // Arranca en 'todos' y se AJUSTA una sola vez, cuando los datos ya cargaron:
-  // el filtro por defecto de comercial depende de si el reparto ya existe, y
-  // eso no se sabe en el primer render (ver `filtroAsignacionInicial`). El ref
-  // evita que un `recargar()` posterior le pise la elección al usuario.
-  const [filtroAsignacion, setFiltroAsignacion] = useState<FiltroAsignacion>('todos')
-  const inicialAplicada = useRef(false)
-  useEffect(() => {
-    if (inicialAplicada.current || licitaciones.length === 0) return
-    inicialAplicada.current = true
-    setFiltroAsignacion(filtroAsignacionInicial(
-      user?.rol,
-      licitaciones.some(l => tieneAsignacionFormal(l) && l.responsable_uid === user?.uid),
-    ))
-  }, [licitaciones, user?.rol, user?.uid])
+  // SIEMPRE abre en «Todos», para todo el mundo. Antes se ajustaba solo cuando
+  // los datos cargaban (comercial con algo asignado → «Míos»); eso le tapaba a
+  // Karen el resto de su propio trabajo al recibir la primera prioridad. La
+  // razón completa vive en `FILTRO_ASIGNACION_INICIAL`; acá queda un
+  // `useState` pelado, sin efecto ni ref, que es justamente la simplificación.
+  const [filtroAsignacion, setFiltroAsignacion] = useState<FiltroAsignacion>(
+    FILTRO_ASIGNACION_INICIAL,
+  )
 
   const hoy = useMemo(() => isoLocal(new Date()), [])
   // Se calcula sobre TODAS las licitaciones, no sobre las filtradas: lo que la
@@ -132,12 +132,10 @@ export default function Licitaciones() {
   //
   // La cola va en TRES grupos (`repartirRadar`, el único criterio de orden de
   // esta sección): sin fecha arriba, vigentes en el medio, VENCIDAS al final.
-  // `pista_secundaria` usa EL MISMO reparto que el radar a propósito: es la
-  // misma clase de cola —entrada sin dueño, que hay que triar— y partirla en
-  // dos criterios de orden distintos obligaría a aprender dos pantallas para
-  // el mismo trabajo. Lo que cambia es de dónde vino y cuánto hay que mirarla,
-  // y eso se dice con el texto de arriba, no con otra mecánica.
-  const esColaDeEntrada = seccion === 'radar' || seccion === 'pista_secundaria'
+  // Los de pista secundaria entran a ESTA misma cola desde el 26-dic-2026 (ya
+  // lo hacían con el mismo reparto, solo que en una pestaña aparte): misma
+  // clase de trabajo, mismo orden, mismas acciones, un solo contador.
+  const esColaDeEntrada = seccion === 'radar'
   const radar = useMemo(
     () => repartirRadar(esColaDeEntrada ? filtradas : [], hoy, horasUtilesDia),
     [filtradas, esColaDeEntrada, hoy, horasUtilesDia],
@@ -158,9 +156,20 @@ export default function Licitaciones() {
     [filtradas, seccion],
   )
 
-  const registroAnterior = useMemo(
-    () => (seccion === 'registro_anterior' ? [...filtradas].sort(ordenarPorCierre) : []),
-    [filtradas, seccion],
+  // ── Lo asignado a quien mira, ARRIBA (26-dic-2026) ──
+  // No cambia qué se ve ni la cuenta de capacidad: cambia el ORDEN dentro de
+  // cada lista que ya se pintaba. Por eso se aplica lista por lista —dentro de
+  // capacidad, fuera de capacidad, frenadas— y no sobre el conjunto: mover un
+  // proceso de bloque falsearía el cupo de la semana, que es un dato, no una
+  // preferencia.
+  const prioDentro = useMemo(
+    () => repartirPorPrioridad(reparto.dentro, user?.uid), [reparto.dentro, user?.uid],
+  )
+  const prioFuera = useMemo(
+    () => repartirPorPrioridad(reparto.fuera, user?.uid), [reparto.fuera, user?.uid],
+  )
+  const prioFrenadas = useMemo(
+    () => repartirPorPrioridad(reparto.frenadas, user?.uid), [reparto.frenadas, user?.uid],
   )
 
   // ── Intercambio de cupo ──
@@ -214,10 +223,12 @@ export default function Licitaciones() {
   // estados y el sello del triage—; la bandeja no improvisa writes.
   const [descartando, setDescartando] = useState<LicitacionConId | null>(null)
 
+  /** @returns `true` si la escritura quedó. Lo usa «admitir y asignar»: el
+   *  aviso en Tareas solo tiene sentido si el acto ocurrió. */
   const persistirTriage = async (
     l: LicitacionConId, patch: Record<string, unknown> | null, exito: string,
-  ) => {
-    if (!patch) { toast('El movimiento no es válido', 'error'); return }
+  ): Promise<boolean> => {
+    if (!patch) { toast('El movimiento no es válido', 'error'); return false }
     setGuardando(true)
     try {
       const batch = writeBatch(db)
@@ -225,8 +236,10 @@ export default function Licitaciones() {
       await batch.commit()
       toast(exito)
       await recargar()
+      return true
     } catch {
       toast('No se pudo guardar — reintenta', 'error')
+      return false
     } finally { setGuardando(false) }
   }
 
@@ -234,7 +247,19 @@ export default function Licitaciones() {
   // dos fechas que faltan están ahí y en ningún otro lado.
   const [admitiendo, setAdmitiendo] = useState<LicitacionConId | null>(null)
 
-  const confirmarAdmision = async (f: FechasFormulario) => {
+  // ── A quién se le puede dar prioridad al admitir (26-dic-2026) ──
+  // Solo quien reparte carga la lista: para el comercial sería una lectura de
+  // `users` que no alimenta nada en pantalla (mismo criterio del detalle).
+  const puedeAsignar = asignaLicitacionUI(user?.rol)
+  const [asignables, setAsignables] = useState<PersonaAsignable[]>([])
+  useEffect(() => {
+    if (!puedeAsignar) { setAsignables([]); return }
+    listarAsignables()
+      .then(ps => setAsignables(ps.filter(p => esAsignableALicitacion(p.rol))))
+      .catch(() => setAsignables([]))
+  }, [puedeAsignar])
+
+  const confirmarAdmision = async (f: FechasFormulario, asignarA: string) => {
     const l = admitiendo
     if (!l || !user?.uid) return
     const ahora = Timestamp.now()
@@ -254,21 +279,56 @@ export default function Licitaciones() {
       cierre: aTs(f.cierre),
     }, actor, ahora)
 
+    // ── ADMITIR Y ASIGNAR: UNA SOLA ESCRITURA ──
+    // El patch de asignación no toca `historial` (solo `asignacion_registro` y
+    // el sello), así que se funde con los otros dos sin pisar la entrada que
+    // deja el avance — igual que ya se fundían avance y fechas. Y fundirlos es
+    // lo correcto, no una optimización: si fueran dos escrituras, un fallo en
+    // la segunda dejaría el proceso admitido y sin la prioridad que quien
+    // admitió quiso darle, sin que nada lo dijera.
+    const p = asignarA !== '' ? asignables.find(x => x.uid === asignarA) : undefined
+    const asignacion = p != null && user.rol != null
+      ? patchAsignarResponsable(
+        l, { uid: user.uid, rol: user.rol, nombre: user.nombre ?? '' },
+        { uid: p.uid, nombre: p.nombre, rol: p.rol }, ahora)
+      : null
+    if (p != null && asignacion == null) {
+      toast('Se admite, pero la asignación no es válida — asígnalo desde la ficha', 'error')
+    }
+
     setAdmitiendo(null)
-    await persistirTriage(
+    const ok = await persistirTriage(
       l,
-      { ...avance, ...(fechas ?? {}) },
-      `${l.numero_proceso} pasa a evaluación`,
+      { ...avance, ...(fechas ?? {}), ...(asignacion ?? {}) },
+      asignacion != null
+        ? `${l.numero_proceso} pasa a evaluación · prioritario para ${p?.nombre}`
+        : `${l.numero_proceso} pasa a evaluación`,
     )
+
+    // El aviso en Tareas va DESPUÉS y es best-effort: el acto ya ocurrió.
+    if (ok && asignacion != null && p != null) {
+      const avisado = await avisarAsignacionLicitacion({
+        licitacionId: l.id,
+        referencia: l.consecutivo !== '' ? l.consecutivo : l.numero_proceso,
+        objeto: l.objeto,
+        asignado: { uid: p.uid, nombre: p.nombre },
+        actor: { uid: user.uid, nombre: user.nombre ?? '' },
+        // Al admitir del radar no hay asignación formal previa que anular: el
+        // `responsable_uid` que trae es el de quien lo creó o el de la corrida.
+        anterior: null,
+        ahora,
+      })
+      if (!avisado) toast('Quedó asignado, pero el aviso de Tareas no se pudo crear', 'error')
+    }
   }
 
-  const descartar = async (motivo: MotivoDescarte) => {
+  const descartar = async (motivo: MotivoDescarte, nota: string) => {
     const l = descartando
     if (!l || !user?.uid) return
     setDescartando(null)
     await persistirTriage(
       l,
-      patchDescartarLicitacion(l, { uid: user.uid }, Timestamp.now(), motivo),
+      patchDescartarLicitacion(l, { uid: user.uid }, Timestamp.now(), motivo, nota),
       `${l.numero_proceso} descartado · ${MOTIVO_DESCARTE_LABEL[motivo]}`,
     )
   }
@@ -343,6 +403,9 @@ export default function Licitaciones() {
             </button>
           )
         })}
+        {/* Los rótulos son cortos y ya se aprendieron; solos mienten por
+            omisión. La aclaración va UNA vez, acá, y no repetida por fila. */}
+        <p className="w-full text-xs text-gray-500">{TEXTO_ASIGNACION.aclaracion}</p>
       </div>
 
       {error && (
@@ -367,12 +430,18 @@ export default function Licitaciones() {
                 </span>
               )}
             </div>
+            {prioDentro.prioritarios.length > 0 && (
+              <p className="text-xs text-brand-800 bg-brand-50 border border-brand-200 rounded px-2.5 py-1.5">
+                <strong>{TEXTO_ASIGNACION.grupo_prioritarios}</strong> — van de primeras,
+                la de cierre más próximo arriba. Debajo sigue el resto de tu trabajo.
+              </p>
+            )}
             {reparto.dentro.length === 0
               ? <Vacio texto="Nada en capacidad esta semana." />
-              : reparto.dentro.map(l => (
+              : [...prioDentro.prioritarios, ...prioDentro.resto].map(l => (
                   <Fila
                     key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia} enCapacidad
-                    puedeGestionar={puedeGestionar}
+                    puedeGestionar={puedeGestionar} uidQueMira={user?.uid}
                     onLiberar={l.capacidad_manual ? () => liberar(l) : undefined}
                   />
                 ))}
@@ -388,10 +457,10 @@ export default function Licitaciones() {
                 Siguen vivas. Para trabajar una hay que sacar otra de la capacidad —
                 el intercambio queda registrado en los dos procesos.
               </p>
-              {reparto.fuera.map(l => (
+              {[...prioFuera.prioritarios, ...prioFuera.resto].map(l => (
                 <Fila
                   key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia} atenuada
-                  puedeGestionar={puedeGestionar}
+                  puedeGestionar={puedeGestionar} uidQueMira={user?.uid}
                   onSubir={puedeGestionar ? () => abrirIntercambio(l) : undefined}
                   onLiberar={l.capacidad_manual ? () => liberar(l) : undefined}
                 />
@@ -409,36 +478,19 @@ export default function Licitaciones() {
                 En rojo. No ocupan cupo — se abren para leer por qué, y desde ahí
                 se puede decidir trabajarlas de todos modos.
               </p>
-              {reparto.frenadas.map(l => (
-                <Fila key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia} atenuada puedeGestionar={puedeGestionar} />
+              {[...prioFrenadas.prioritarios, ...prioFrenadas.resto].map(l => (
+                <Fila key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia} atenuada
+                  puedeGestionar={puedeGestionar} uidQueMira={user?.uid} />
               ))}
             </section>
           )}
         </div>
       )}
 
-      {/* ══════════════════ DEL REGISTRO ANTERIOR ══════════════════ */}
-      {seccion === 'registro_anterior' && !cargando && (
-        <div className="space-y-3">
-          <div className="p-3 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-700">
-            Estas vienen del registro que se llevaba antes del panel. No tienen
-            resultado anotado: en varias NEG sí se presentó, pero el registro no
-            guardaba en qué quedaron. Se dejan acá con lo que se sabe, en vez de
-            ponerles un desenlace que nadie anotó.
-            <div className="mt-1 text-gray-500">
-              Si recuerdas cómo terminó alguna, ábrela y márcala — sale de esta
-              lista y pasa a Cerradas.
-            </div>
-          </div>
-          <div className="space-y-2">
-            {registroAnterior.length === 0
-              ? <Vacio texto="No queda nada del registro anterior sin resultado." />
-              : registroAnterior.map(l => (
-                <Fila key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia} puedeGestionar={puedeGestionar} />
-              ))}
-          </div>
-        </div>
-      )}
+      {/* La pestaña «Del registro anterior» se retiró el 26-dic-2026: lo
+          anterior al panel no sale en ninguna pestaña (ver `seccionDe`). Los
+          372 documentos siguen en la base, intactos y con su marca; tendrán su
+          propio lugar como histórico consultable. */}
 
       {/* ══════════════════ DESCARTADAS ══════════════════ */}
       {seccion === 'descartadas' && !cargando && (
@@ -467,27 +519,17 @@ export default function Licitaciones() {
           </div>
           {descartadas.length === 0
             ? <Vacio texto="Sin descartadas con ese filtro." />
-            : descartadas.map(l => <Fila key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia} puedeGestionar={puedeGestionar} />)}
+            : descartadas.map(l => <Fila key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia} puedeGestionar={puedeGestionar} uidQueMira={user?.uid} />)}
         </div>
       )}
 
       {/* ══════════════════ RADAR ══════════════════ */}
       {esColaDeEntrada && !cargando && (
         <div className="space-y-2">
-          {seccion === 'radar' ? (
-            <p className="text-xs text-gray-500">
-              Lo que el radar trajo y todavía no es de nadie. No compite por el cupo
-              de la semana: admitir uno es justamente lo que lo pone a competir.
-            </p>
-          ) : (
-            <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded px-2.5 py-2">
-              <strong>Menor confianza: conviene abrir el proceso antes de decidir.</strong>{' '}
-              Estos no entraron por el código principal, sino porque la entidad declaró
-              trabajo nuestro en una <strong>categoría secundaria</strong> y además el objeto
-              habla nuestro idioma. Las dos cosas a la vez, nunca una sola. En la práctica
-              suelen ser obra civil mal codificada —trabajo real de NEG—, no telecom.
-            </p>
-          )}
+          <p className="text-xs text-gray-500">
+            Lo que el radar trajo y todavía no es de nadie. No compite por el cupo
+            de la semana: admitir uno es justamente lo que lo pone a competir.
+          </p>
           {/* LA CITA DE FUENTE — obligación, no cortesía (directriz 2, que dice
               «inmediatamente»). Va en el ENCABEZADO de la sección y no por fila:
               cada fila ya muestra su procedencia, y una cita repetida 60 veces
@@ -522,7 +564,7 @@ export default function Licitaciones() {
           {[...radar.sinFecha, ...radar.vigentes].map(l => (
             <Fila
               key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia}
-              puedeGestionar={puedeGestionar} enRadar
+              puedeGestionar={puedeGestionar} uidQueMira={user?.uid} enRadar
               onAdmitir={puedeGestionar ? () => setAdmitiendo(l) : undefined}
               onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
               ocupado={guardando}
@@ -546,7 +588,7 @@ export default function Licitaciones() {
               {radar.noAlcanza.map(({ l, porque }) => (
                 <Fila
                   key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia}
-                  puedeGestionar={puedeGestionar} enRadar atenuada noAlcanza={porque}
+                  puedeGestionar={puedeGestionar} uidQueMira={user?.uid} enRadar atenuada noAlcanza={porque}
                   onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
                   ocupado={guardando}
                 />
@@ -603,7 +645,7 @@ export default function Licitaciones() {
               {radar.revisionGerencia.map(l => (
                 <Fila
                   key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia}
-                  puedeGestionar={puedeGestionar} enRadar atenuada
+                  puedeGestionar={puedeGestionar} uidQueMira={user?.uid} enRadar atenuada
                   onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
                   ocupado={guardando}
                 />
@@ -632,9 +674,12 @@ export default function Licitaciones() {
       {/* ══════════════════ CERRADAS ══════════════════ */}
       {seccion === 'cerradas' && !cargando && (
         <div className="space-y-2">
+          {/* Arranca VACÍA y eso es lo esperado: lo cerrado que había era del
+              registro anterior, que ya no se pinta. El texto lo dice en vez de
+              dejar un hueco que se lee como error. */}
           {cerradas.length === 0
-            ? <Vacio texto="Sin procesos cerrados." />
-            : cerradas.map(l => <Fila key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia} puedeGestionar={puedeGestionar} />)}
+            ? <Vacio texto="Aquí verás los procesos trabajados en el panel cuando se conozca su resultado." />
+            : cerradas.map(l => <Fila key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia} puedeGestionar={puedeGestionar} uidQueMira={user?.uid} />)}
         </div>
       )}
 
@@ -647,6 +692,7 @@ export default function Licitaciones() {
         )}
         guardando={guardando}
         onCerrar={() => setAdmitiendo(null)}
+        asignables={asignables}
         onConfirmar={confirmarAdmision}
       />
 
@@ -741,9 +787,15 @@ function Procedencia({ radar }: { radar: ProcedenciaRadar }) {
   const sinFecha = radar.origen_fecha === 'ninguna'
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
-      <span className={`px-2 py-0.5 rounded font-medium ${SENAL_CHIP[radar.senal]}`}>
-        {SENAL_LABEL[radar.senal]}
-      </span>
+      {/* ── EL CHIP DE LA SEÑAL SALIÓ DE LA BANDEJA (26-dic-2026) ─────────────
+          Decía CÓMO entró —código en familia, pista secundaria, solo texto— y
+          al comercial eso no le sirve para decidir: le sirve el objeto, la
+          fecha y el plazo. Peor: en ámbar sobre los de pista secundaria era la
+          marca que los separaba del resto, y separarlos es justo lo que se
+          quitó. La señal sigue EN EL DATO (y la explicación, en el detalle del
+          proceso); lo que se fue es la etiqueta que clasificaba a la vista.
+          Los términos que coincidieron SÍ se quedan: son el porqué, en
+          palabras, y eso cualquiera lo lee. */}
       {radar.fase && (
         // La fase, TAL CUAL la dice el origen. Lo que significa para poder
         // presentarse —que en menor cuantía una fase de oferta quiere decir
@@ -783,6 +835,13 @@ interface FilaProps {
   enCapacidad?: boolean
   atenuada?: boolean
   puedeGestionar: boolean
+  /**
+   * Quién está mirando. Solo para decidir si ESTE proceso es prioridad SUYA:
+   * la marca «Prioritario» es relativa a quien lee, no una propiedad del
+   * documento (para gerencia, que ve el reparto entero, el chip 👤 de siempre
+   * sigue diciendo de quién es cada uno).
+   */
+  uidQueMira?: string
   /** En la sección del radar la fila muestra la procedencia y el triage. */
   enRadar?: boolean
   /** Ya no alcanza, y por qué. Se dice en la fila, no solo en el encabezado. */
@@ -796,9 +855,10 @@ interface FilaProps {
 }
 
 function Fila({
-  l, hoy, horasUtilesDia, enCapacidad, atenuada, enRadar, noAlcanza,
+  l, hoy, horasUtilesDia, enCapacidad, atenuada, enRadar, noAlcanza, uidQueMira,
   onSubir, onLiberar, onAdmitir, onDescartar, ocupado,
 }: FilaProps) {
+  const esMiPrioridad = esPrioritarioPara(l, uidQueMira)
   const ventana = evaluarVentana(isoDe(l.cronograma.cierre), l.modalidad, hoy, horasUtilesDia)
   // Informar, no decidir: la fila se queda donde está y dice en qué se mete
   // quien la tome. Mismo criterio que el rojo informado.
@@ -843,6 +903,20 @@ function Fila({
           <span className="px-2 py-0.5 rounded text-[11px] bg-orange-100 text-orange-800"
             title={`${l.override_manual.motivo}`}>
             trabajada con override
+          </span>
+        )}
+        {/* LA MARCA DE PRIORIDAD — relativa a quien mira, no del documento.
+            Dice lo que significa asignar («Prioritario») y QUIÉN lo puso de
+            primero, que es la parte que le da peso: viene de gerencia, no de
+            un orden que el panel se inventó. Va antes del chip 👤 porque es lo
+            que cambia el trabajo de hoy; el 👤 dice de quién es. */}
+        {esMiPrioridad && (
+          <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-brand-100 text-brand-800"
+            title="Te lo asignaron como prioritario. Los demás procesos siguen siendo tuyos: este va primero.">
+            ⭐ {TEXTO_ASIGNACION.chip_prioritario}
+            {l.asignacion_registro?.por_nombre
+              ? ` · asignado por ${l.asignacion_registro.por_nombre}`
+              : ''}
           </span>
         )}
         {/* Cambio A · quién responde. Solo con asignación FORMAL: el

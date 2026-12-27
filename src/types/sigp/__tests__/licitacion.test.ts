@@ -196,6 +196,32 @@ describe('invariante 1 — descartada <=> motivo_descarte', () => {
     }
   })
 
+  // ── LA EXPLICACIÓN EN PALABRAS (26-dic-2026) ──────────────────────────────
+  // El motivo es etiqueta de lista cerrada; la nota dice por qué. Opcional.
+  it('la nota se guarda recortada cuando alguien la escribe', () => {
+    const patch = patchDescartarLicitacion(
+      base(), ACTOR, AHORA, 'FUERA_DE_ALCANCE', '  es mantenimiento de calderas  ')
+    expect(patch!.nota_descarte).toBe('es mantenimiento de calderas')
+    // El motivo sigue mandando: la nota no lo reemplaza.
+    expect(patch!.motivo_descarte).toBe('FUERA_DE_ALCANCE')
+  })
+
+  it('SIN nota la clave NO VIAJA: el acto masivo del radar no toca el campo', () => {
+    // Escribirle `null` a cada documento de un descarte masivo sería tocar
+    // cientos de docs para decir «nada». Ausente y null significan lo mismo.
+    for (const nota of [undefined, '', '   ']) {
+      const patch = patchDescartarLicitacion(base(), ACTOR, AHORA, 'OTRO', nota)
+      expect(Object.keys(patch!), String(nota)).not.toContain('nota_descarte')
+    }
+  })
+
+  it('reabrir LIMPIA la nota: describía un descarte que dejó de ser cierto', () => {
+    const desc = base({ estado: 'descartada', motivo_descarte: 'FUERA_DE_ALCANCE', activa: false })
+    const patch = patchReabrirLicitacion(desc, ACTOR, AHORA)
+    expect(patch!.nota_descarte).toBeNull()
+    expect(patch!.motivo_descarte).toBeNull()
+  })
+
   it('RECHAZO: un motivo fuera del vocabulario no descarta', () => {
     // @ts-expect-error — motivo inválido a propósito (puede llegar de un doc viejo)
     expect(patchDescartarLicitacion(base(), ACTOR, AHORA, 'PORQUE_SI')).toBeNull()

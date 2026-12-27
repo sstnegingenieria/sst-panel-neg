@@ -274,9 +274,15 @@ export function construirTareaAsignacionLicitacion(
     ? `${datos.objeto.trim().slice(0, 117)}…`
     : datos.objeto.trim()
   return {
-    titulo: `Proceso de licitación asignado — ${datos.referencia}`,
-    descripcion: `${creador.nombre} te asignó este proceso.` +
-      (objetoCorto ? ` Objeto: ${objetoCorto}` : ''),
+    // EL TEXTO DICE QUÉ SIGNIFICA (26-dic-2026). «Asignado» a secas se lee
+    // como reparto —«esto es tuyo, lo demás no»— y en el área no es así: hoy
+    // todos los procesos son de la misma persona y lo que la asignación marca
+    // es cuál va primero. Quien la recibe tiene que entender que le están
+    // ordenando la cola, no entregándole un pedazo.
+    titulo: `Proceso prioritario — ${datos.referencia}`,
+    descripcion: `${creador.nombre} te pasó este proceso como PRIORITARIO: `
+      + 'va de primero en tu bandeja. Los demás siguen siendo tuyos.'
+      + (objetoCorto ? ` Objeto: ${objetoCorto}` : ''),
     asignada_a: datos.asignado.uid,
     asignada_a_nombre: datos.asignado.nombre,
     asignada_por: creador.uid,

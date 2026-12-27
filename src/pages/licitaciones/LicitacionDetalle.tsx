@@ -14,7 +14,7 @@
 //     NO EXISTE — ni deshabilitada, ni con un cartel de "sin acceso".
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Timestamp, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore'
+import { Timestamp, doc, getDoc, updateDoc } from 'firebase/firestore'
 import { db } from '../../firebase/config'
 import { useAuth } from '../../contexts/AuthContext'
 import { toast } from '../../components/shared/Toast'
@@ -24,10 +24,7 @@ import {
 } from '../../types/sigp/permisos'
 import { listarAsignables } from '../../utils/sigp/tareas'
 import type { PersonaAsignable } from '../../utils/sigp/tareas'
-import {
-  ID_TAREA_ASIGNACION, construirTareaAsignacionLicitacion, patchAnularTarea,
-} from '../../types/sigp/tarea'
-import type { Tarea } from '../../types/sigp/tarea'
+import { avisarAsignacionLicitacion } from '../../utils/sigp/avisoAsignacion'
 import {
   ESTADO_LICITACION_LABEL, MODALIDAD_LICITACION_LABEL,
   MOTIVO_DESCARTE_LABEL, MOTIVO_SEMAFORO_LABEL,
@@ -267,39 +264,19 @@ export default function LicitacionDetalle() {
     if (!(await persistir(patch, `Asignado a ${p.nombre}`))) return
     setAsignadoUid('')
 
-    // ── El aviso, best-effort ──
-    try {
-      // 1) El de la persona ANTERIOR deja de ser cierto: se anula, que es una
-      //    transición que la regla permite a quien asignó. No se borra —
-      //    cero borrado físico (restricción 5.1) — y queda el motivo.
-      if (anterior != null && anterior !== '' && anterior !== p.uid) {
-        const refVieja = doc(db, 'tareas', ID_TAREA_ASIGNACION(lic.id, anterior))
-        const snapVieja = await getDoc(refVieja)
-        if (snapVieja.exists()) {
-          const vieja = snapVieja.data() as Tarea
-          const anular = patchAnularTarea(
-            vieja, { uid: user.uid, nombre: user.nombre ?? '' }, ahora,
-            `El proceso se reasignó a ${p.nombre}`)
-          if (anular) await updateDoc(refVieja, anular)
-        }
-      }
-      // 2) El de la persona NUEVA. Si ya existe no se toca: o sigue vivo (es
-      //    el mismo aviso) o ella ya lo cerró en una asignación anterior, y
-      //    reabrir una tarea cerrada es decisión del módulo de Tareas, no de
-      //    éste.
-      const refNueva = doc(db, 'tareas', ID_TAREA_ASIGNACION(lic.id, p.uid))
-      if (!(await getDoc(refNueva)).exists()) {
-        const tarea = construirTareaAsignacionLicitacion({
-          licitacionId: lic.id,
-          referencia: lic.consecutivo !== '' ? lic.consecutivo : lic.numero_proceso,
-          objeto: lic.objeto,
-          asignado: { uid: p.uid, nombre: p.nombre },
-        }, { uid: user.uid, nombre: user.nombre ?? '' }, ahora)
-        if (tarea) await setDoc(refNueva, tarea)
-      }
-    } catch {
-      toast('Quedó asignado, pero el aviso de Tareas no se pudo crear', 'error')
-    }
+    // El aviso, best-effort y compartido con «admitir y asignar» de la bandeja
+    // (`utils/sigp/avisoAsignacion.ts`): dos puertas al mismo acto, una sola
+    // implementación. El porqué de que no vaya en transacción vive allá.
+    const ok = await avisarAsignacionLicitacion({
+      licitacionId: lic.id,
+      referencia: lic.consecutivo !== '' ? lic.consecutivo : lic.numero_proceso,
+      objeto: lic.objeto,
+      asignado: { uid: p.uid, nombre: p.nombre },
+      actor: { uid: user.uid, nombre: user.nombre ?? '' },
+      anterior,
+      ahora,
+    })
+    if (!ok) toast('Quedó asignado, pero el aviso de Tareas no se pudo crear', 'error')
   }
 
   return (
@@ -582,24 +559,34 @@ export default function LicitacionDetalle() {
               migración, y pintarlo como responsable sería afirmar un reparto
               que nunca ocurrió. */}
           <section className="bg-white border border-gray-300 rounded-lg p-4">
-            <h2 className="text-sm font-semibold text-gray-800 mb-3">Responsable</h2>
+            {/* ── EL TÍTULO DICE LO QUE EL CAMPO SIGNIFICA (26-dic-2026) ──────
+                «Responsable» a secas se lee como reparto: si éste tiene
+                responsable, los otros son de alguien más. En el área no es
+                así —hoy todos los procesos son de Karen— y lo que la
+                asignación marca es cuál va primero. */}
+            <h2 className="text-sm font-semibold text-gray-800 mb-1">Prioridad</h2>
+            <p className="text-xs text-gray-500 mb-3">
+              Asignar un proceso es decir <strong>«éste va primero»</strong>, no
+              repartir el trabajo.
+            </p>
             {tieneAsignacionFormal(lic) ? (
               <p className="text-sm text-gray-800">
                 <span className="font-medium">
-                  {lic.responsable_nombre?.trim() || lic.responsable_uid}
+                  Prioritario para {lic.responsable_nombre?.trim() || lic.responsable_uid}
                 </span>
                 <span className="block text-xs text-gray-500 mt-0.5">
-                  Asignado por {lic.asignacion_registro?.por_nombre?.trim() || '—'}
+                  Lo priorizó {lic.asignacion_registro?.por_nombre?.trim() || '—'}
                   {' · '}{fFecha(lic.asignacion_registro?.en)}
                 </span>
               </p>
             ) : (
-              <p className="text-sm text-gray-500">
-                Sin asignar.
+              <p className="text-sm text-gray-600">
+                Sin prioridad asignada — <span className="text-gray-500">se trabaja
+                igual que los demás, sin orden de preferencia.</span>
                 {lic.responsable_uid !== '' && (
                   <span className="block text-xs text-gray-400 mt-0.5">
                     El proceso trae un uid anterior a esta función (alta manual o
-                    importación de históricos), que no es un responsable asignado.
+                    importación de históricos), que no es una prioridad asignada.
                   </span>
                 )}
               </p>
@@ -608,7 +595,7 @@ export default function LicitacionDetalle() {
             {puedeAsignar && !esLicitacionTerminal(lic.estado) && (
               <div className="mt-3 flex flex-wrap items-end gap-2">
                 <label className="text-xs text-gray-600">
-                  <span className="block mb-1">Asignar a</span>
+                  <span className="block mb-1">Dar prioridad a</span>
                   <select
                     value={asignadoUid}
                     onChange={e => setAsignadoUid(e.target.value)}
@@ -633,7 +620,7 @@ export default function LicitacionDetalle() {
                   className="px-3 py-1.5 rounded-lg text-sm font-medium bg-brand-600 text-white
                              hover:bg-brand-700 disabled:opacity-50"
                 >
-                  {tieneAsignacionFormal(lic) ? 'Reasignar' : 'Asignar'}
+                  {tieneAsignacionFormal(lic) ? 'Cambiar prioridad' : 'Asignar prioridad'}
                 </button>
               </div>
             )}
@@ -699,6 +686,14 @@ export default function LicitacionDetalle() {
               <p className="text-sm text-gray-700 mt-1">
                 {MOTIVO_DESCARTE_LABEL[lic.motivo_descarte]}
               </p>
+              {/* La explicación en palabras, si alguien la escribió. Es
+                  justamente para este momento: alguien abrió el proceso y se
+                  está preguntando por qué no se trabajó. */}
+              {lic.nota_descarte != null && lic.nota_descarte.trim() !== '' && (
+                <p className="text-sm text-gray-600 mt-2 whitespace-pre-line border-l-2 border-gray-300 pl-2.5">
+                  {lic.nota_descarte}
+                </p>
+              )}
               {lic.consecutivo && (
                 <p className="text-xs text-gray-500 mt-1">
                   Conserva su consecutivo {lic.consecutivo}: el número ya se había quemado.
@@ -869,10 +864,10 @@ export default function LicitacionDetalle() {
         abierto={modal === 'descartar'}
         lexicoParticipo={lexicoParticipo(lic.radar)}
         onCerrar={() => setModal(null)}
-        onConfirmar={async motivo => {
+        onConfirmar={async (motivo, nota) => {
           if (!user?.uid) return
           const ok = await persistir(
-            patchDescartarLicitacion(lic, { uid: user.uid }, Timestamp.now(), motivo),
+            patchDescartarLicitacion(lic, { uid: user.uid }, Timestamp.now(), motivo, nota),
             'Descartada',
           )
           if (ok) { setModal(null); navigate('/licitaciones?seccion=descartadas') }

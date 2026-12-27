@@ -29,8 +29,8 @@ import {
 } from '../tarea'
 import { rutaContexto } from '../../../utils/sigp/tareasUi'
 import {
-  coincideAsignacion, filtroAsignacionInicial, FILTROS_ASIGNACION,
-  FILTRO_ASIGNACION_LABEL,
+  coincideAsignacion, FILTRO_ASIGNACION_INICIAL, FILTROS_ASIGNACION,
+  FILTRO_ASIGNACION_LABEL, TEXTO_ASIGNACION,
 } from '../../../utils/sigp/bandejaLicitaciones'
 import type { LicitacionConId } from '../../../utils/sigp/bandejaLicitaciones'
 
@@ -321,23 +321,30 @@ describe('el filtro de la bandeja', () => {
 })
 
 // ─────────────────────────────────────────────────────────────────────────────
-describe('con qué filtro abre la bandeja', () => {
-  it('EL DÍA DEL DESPLIEGUE: comercial sin nada asignado abre en «Todos»', () => {
-    // Abrir en «Míos» le mostraría una bandeja VACÍA con 861 procesos detrás,
-    // y una bandeja vacía no se lee como "no me asignaron nada" sino como
-    // "el panel se rompió".
-    expect(filtroAsignacionInicial('operacion_comercial', false)).toBe('todos')
+describe('con qué filtro abre la bandeja (26-dic: SIEMPRE «Todos»)', () => {
+  // ── EL DEFECTO QUE ESTO CORRIGE ───────────────────────────────────────────
+  // Antes era `filtroAsignacionInicial(rol, tieneAlgunoAsignado)` y abría en
+  // «Míos» para comercial con algo asignado. Leía la asignación como REPARTO.
+  // El área no trabaja así: HOY TODOS LOS PROCESOS SON DE KAREN, asignados o
+  // no, y asignar significa PRIORIDAD. Abrir en «Míos» le tapaba el resto de
+  // su propio trabajo justo al recibir la primera prioridad.
+  //
+  // Si alguien vuelve a hacer que el filtro inicial dependa del rol o de si ya
+  // hay algo asignado, este test se cae — que es para lo que está.
+  it('abre en «Todos», sin depender de rol ni de si hay algo asignado', () => {
+    expect(FILTRO_ASIGNACION_INICIAL).toBe('todos')
   })
 
-  it('con reparto ya hecho, comercial abre en «Míos»', () => {
-    expect(filtroAsignacionInicial('operacion_comercial', true)).toBe('mios')
+  it('«Míos» y «Sin asignar» siguen existiendo COMO FILTROS', () => {
+    expect(FILTROS_ASIGNACION).toContain('mios')
+    expect(FILTROS_ASIGNACION).toContain('sin_asignar')
   })
 
-  it('gerencia abre en «Todos» siempre: reparte, necesita ver lo no repartido', () => {
-    for (const rol of ROLES_ASIGNA_LICITACION) {
-      expect(filtroAsignacionInicial(rol, true), rol).toBe('todos')
-      expect(filtroAsignacionInicial(rol, false), rol).toBe('todos')
-    }
+  it('la bandeja dice que asignar es PRIORIDAD, no reparto', () => {
+    // El rótulo «Sin asignar» se lee como «nadie lo trabaja», y no es eso.
+    expect(TEXTO_ASIGNACION.aclaracion.toLowerCase()).toContain('prioridad')
+    expect(TEXTO_ASIGNACION.aclaracion.toLowerCase()).toContain('también')
+    expect(TEXTO_ASIGNACION.aclaracion.toLowerCase()).not.toContain('nadie lo trabaja')
   })
 })
 

@@ -25,35 +25,58 @@ import { ETIQUETA_FUERA_DE_ZONA, esZonaPrincipal } from './semaforo'
 export type LicitacionConId = Licitacion & { id: string }
 
 export type SeccionBandeja =
-  | 'radar' | 'pista_secundaria' | 'activas' | 'registro_anterior'
-  | 'descartadas' | 'cerradas'
+  | 'radar' | 'activas' | 'descartadas' | 'cerradas'
+  /**
+   * NO es una pestaña: es el cajón de lo que la bandeja NO muestra.
+   *
+   * Existe como valor de `seccionDe` —en vez de devolver `null`— para que el
+   * conteo siga siendo total y auditable: todo documento cae en exactamente
+   * una sección, y la suma de las cinco da la colección entera. Lo que la
+   * bandeja pinta es `SECCIONES_BANDEJA`, que deliberadamente lo deja fuera.
+   */
+  | 'fuera_de_bandeja'
 
-/** El radar va PRIMERO: es la cola de entrada, lo que todavia no es de nadie. */
+/**
+ * Las pestañas QUE SE PINTAN. El radar va PRIMERO: es la cola de entrada, lo
+ * que todavía no es de nadie.
+ *
+ * `fuera_de_bandeja` no está acá a propósito (ver el tipo).
+ */
 export const SECCIONES_BANDEJA: SeccionBandeja[] = [
-  'radar', 'pista_secundaria', 'activas', 'registro_anterior',
-  'descartadas', 'cerradas',
+  'radar', 'activas', 'descartadas', 'cerradas',
 ]
 
 /**
- * ── POR QUÉ `pista_secundaria` NO SE LLAMA «TELECOM» ────────────────────────
+ * ── POR QUÉ YA NO HAY CAJÓN DE «PISTA SECUNDARIA» (26-dic-2026) ─────────────
  *
  * El cajón nació para rescatar telecom: procesos cuyo código principal no es
  * de NEG pero que declaran trabajo nuestro en una categoría secundaria Y cuyo
  * objeto habla el idioma del oficio. La primera semana en producción dijo
- * otra cosa. De los seis primeros documentos —interventorías, reparaciones
- * locativas, ferretería, una ruta sanitaria— NINGUNO era telecom: son obra
+ * otra cosa: de los seis primeros documentos —interventorías, reparaciones
+ * locativas, ferretería, una ruta sanitaria— NINGUNO era telecom; son obra
  * civil mal codificada, que es trabajo real de NEG.
  *
- * Llamarlo «telecom» le mentiría a quien lo abre. Se llama por lo que es —de
- * dónde vino la pista— y por lo que pide: que alguien lo mire.
+ * Esa medición es justamente el argumento para borrar el cajón. Al comercial
+ * no le interesa CÓMO lo captó el radar: le interesa si lo puede trabajar. Una
+ * cola aparte obliga a aprender dos pantallas para el mismo trabajo y, peor,
+ * sugiere que lo de adentro vale menos — cuando lo medido dice lo contrario.
+ * Entran al Radar normal, con el mismo orden, las mismas acciones y el mismo
+ * contador; si uno no es trabajable, se descarta con su motivo.
+ *
+ * LA SEÑAL NO SE BORRA: `radar.senal === 'codigo_en_secundarios'` sigue en el
+ * dato. Deja de dirigir la VISTA y queda para medir —cuántos de estos se
+ * trabajan y cuántos se descartan— que es para lo que sirve de verdad.
+ *
+ * ── POR QUÉ TAMPOCO HAY «DEL REGISTRO ANTERIOR» ─────────────────────────────
+ * Ver el bloque largo bajo `seccionDe`: el panel es para trabajar, y lo que
+ * vino del Excel no es trabajo. Sigue en la base, marcado, intacto.
  */
 export const SECCION_LABEL: Record<SeccionBandeja, string> = {
   radar: 'Radar',
-  pista_secundaria: 'Detectado por pista secundaria — revisar',
   activas: 'Activas',
-  registro_anterior: 'Del registro anterior',
   descartadas: 'Descartadas',
   cerradas: 'Cerradas',
+  fuera_de_bandeja: 'Anterior al panel (no se muestra)',
 }
 
 /** Tope por defecto si `configuracion/licitaciones` no existe todavía. */
@@ -86,18 +109,43 @@ export function seccionDe(
   l: Pick<Licitacion, 'estado'>
     & Partial<Pick<Licitacion, 'radar' | 'migrado'>>,
 ): SeccionBandeja {
+  // ── `migrado` SE EVALÚA PRIMERO, y el orden es el cambio (26-dic-2026) ─────
+  // Antes esta línea estaba al final, así que un histórico `descartada` caía en
+  // Descartadas y uno `perdida` en Cerradas: la marca solo sacaba de Activas lo
+  // que no fuera ninguna de las dos. Ahora lo anterior al panel no aparece en
+  // NINGUNA pestaña, que es lo que se pidió, y por eso la condición tiene que
+  // ir antes que los dos terminales.
+  if (l.migrado === true) return 'fuera_de_bandeja'
   if (l.estado === 'descartada') return 'descartadas'
   if (esLicitacionTerminal(l.estado)) return 'cerradas'
-  if (l.estado === 'detectada' && esDelRadar(l)) {
-    // El cajón de MENOR confianza va aparte, no mezclado con el Radar: entró
-    // por una pista secundaria más el texto, nunca por el código principal.
-    // Hasta hoy solo lo distinguía un chip ámbar dentro de la misma lista, y
-    // un chip no separa una cola de trabajo.
-    return l.radar?.senal === 'codigo_en_secundarios' ? 'pista_secundaria' : 'radar'
-  }
-  if (l.migrado === true) return 'registro_anterior'
+  // Los de `codigo_en_secundarios` entran al Radar NORMAL: la señal sigue en el
+  // dato, pero no parte la cola en dos (ver `SECCION_LABEL`).
+  if (l.estado === 'detectada' && esDelRadar(l)) return 'radar'
   return 'activas'
 }
+
+/**
+ * ── POR QUÉ LO ANTERIOR AL PANEL SALE DE TODAS LAS PESTAÑAS (26-dic-2026) ───
+ *
+ * Decisión de Giovanny: el panel es para TRABAJAR. Lo que vino del Excel no es
+ * trabajo — es material para decidir mejor cuando se vaya a ofertar algo
+ * parecido— y mezclarlo con la cola le quita tiempo al comercial.
+ *
+ * La pestaña «Del registro anterior» existió para decir la verdad sobre esos
+ * documentos (vinieron de un registro que no guardaba desenlaces) sin
+ * inventarles uno. Eso sigue siendo cierto y sigue sin escribirse: **no se
+ * borra ni se modifica ningún dato**. Los 372 siguen en la base con su marca,
+ * su estado y su historia; lo único que cambia es que la bandeja no los pinta.
+ * Tendrán su propio lugar —un histórico consultable—, que es donde ese dato
+ * sirve.
+ *
+ * Tampoco hay interruptor «incluir registro anterior»: un filtro que se puede
+ * encender deja la cola a un clic de volver a llenarse de lo que no es trabajo,
+ * y obliga a explicar en cada pantalla qué está viendo quien lo encendió.
+ *
+ * Consecuencia conocida y aceptada: **Cerradas arranca vacía.** Lo cerrado que
+ * había era justamente histórico. Se dice con un texto, no con una lista.
+ */
 
 /**
  * ── POR QUÉ LAS MIGRADAS SALEN DE ACTIVAS ───────────────────────────────────
@@ -1071,6 +1119,24 @@ export const FILTRO_ASIGNACION_LABEL: Record<FiltroAsignacion, string> = {
 }
 
 /**
+ * Lo que la bandeja DICE sobre lo que significa asignar.
+ *
+ * Los rótulos de los pills no cambian —son cortos y ya se aprendieron—, pero
+ * solos mienten por omisión: «Sin asignar» se lee como «nadie lo trabaja», y no
+ * es eso. Hoy todos los procesos son de Karen; la asignación marca cuál va
+ * primero. La aclaración va UNA vez junto a los filtros, no repetida por fila.
+ */
+export const TEXTO_ASIGNACION = {
+  aclaracion:
+    'Asignar es dar PRIORIDAD, no repartir: un proceso «sin asignar» también '
+    + 'se trabaja — solo que nadie lo puso de primero.',
+  /** Encabezado del grupo que va arriba cuando quien mira tiene prioridades. */
+  grupo_prioritarios: 'Prioritarios para ti',
+  /** Marca de la fila. Se completa con quién asignó. */
+  chip_prioritario: 'Prioritario',
+} as const
+
+/**
  * ¿Entra este proceso en el filtro de asignación elegido?
  *
  * ⚠ ALCANCE OPERATIVO, NO FRONTERA DE CONFIDENCIALIDAD. Esto filtra en el
@@ -1098,32 +1164,80 @@ export function coincideAsignacion(
 }
 
 /**
- * Con qué filtro ABRE la bandeja.
+ * Con qué filtro ABRE la bandeja: **siempre «Todos», para todo el mundo.**
  *
- * `operacion_comercial` abre en «Míos» —es quien trabaja los procesos y lo
- * suyo es lo que le importa—, pero SOLO SI YA TIENE ALGO ASIGNADO.
+ * ── POR QUÉ ES UNA CONSTANTE Y YA NO UNA FUNCIÓN (26-dic-2026) ──────────────
  *
- * ── EL DEFECTO QUE ESTO EVITA ───────────────────────────────────────
- * El día que esto se despliegue NINGÚN proceso tiene asignación formal
- * todavía: el reparto no ha ocurrido. Abrir en «Míos» por rol le mostraría a
- * Karen una bandeja VACÍA con 861 procesos detrás, y la lectura natural de una
- * bandeja vacía no es "no me han asignado nada", es "el panel se rompió". El
- * filtro por defecto no puede depender solo del rol: depende de si el reparto
- * ya existe. Gerencia abre en «Todos` siempre — reparte, así que necesita ver
- * lo que aún no repartió.
+ * Antes esto era `filtroAsignacionInicial(rol, tieneAlgunoAsignado)` y abría en
+ * «Míos» para `operacion_comercial` con algo asignado. Partía de leer la
+ * asignación como REPARTO: si algo es de Karen, lo demás es de otro.
+ *
+ * El área no trabaja así, y eso es lo que corrige este bloque. **Hoy todos los
+ * procesos son de Karen**, asignados o no; cuando entren más comerciales se
+ * repartirán. Asignar significa PRIORIDAD: Pedro revisa, y si admite uno se lo
+ * pasa como prioritario. Abrir en «Míos» le tapaba a Karen el resto de su
+ * propio trabajo justo al recibir la primera prioridad — el daño exacto que la
+ * función intentaba evitar con una bandeja vacía, pero al revés: una bandeja
+ * que parece completa y no lo está es peor que una que se ve vacía.
+ *
+ * «Míos» y «Sin asignar» siguen como FILTROS. Lo que deja de existir es que
+ * alguno se encienda solo.
  */
-export function filtroAsignacionInicial(
-  rol: string | undefined, tieneAlgunoAsignado: boolean,
-): FiltroAsignacion {
-  if (rol === 'operacion_comercial' && tieneAlgunoAsignado) return 'mios'
-  return 'todos'
+export const FILTRO_ASIGNACION_INICIAL: FiltroAsignacion = 'todos'
+
+/**
+ * Lo asignado a quien mira, ARRIBA; lo demás, en su orden de siempre.
+ *
+ * No es un filtro ni un reparto: es un ORDEN. Los dos grupos se pintan, uno
+ * encima del otro, y la suma es exactamente lo que entró.
+ *
+ *  · `prioritarios` — asignación FORMAL a `uid`, de cierre más próximo primero.
+ *    La formalidad importa: el `responsable_uid` de un histórico es el uid de
+ *    quien corrió la importación (ver `tieneAsignacionFormal`), y tratarlo como
+ *    prioridad pondría arriba trescientos procesos que nadie priorizó.
+ *  · `resto` — TODO lo demás, **sin reordenar**. Quien lo llama ya decidió su
+ *    orden (capacidad, cierre, los tres grupos del radar) y esto no se lo pisa.
+ *
+ * Sin `uid` no hay nada que priorizar: todo cae en `resto`, intacto.
+ */
+export interface RepartoPrioridad {
+  prioritarios: LicitacionConId[]
+  resto: LicitacionConId[]
 }
 
-/** Conteo por sección, para los pills con contador. */
+export function repartirPorPrioridad(
+  ls: readonly LicitacionConId[], uid: string | undefined,
+): RepartoPrioridad {
+  if (uid == null || uid === '') return { prioritarios: [], resto: [...ls] }
+  const prioritarios: LicitacionConId[] = []
+  const resto: LicitacionConId[] = []
+  for (const l of ls) {
+    if (tieneAsignacionFormal(l) && l.responsable_uid === uid) prioritarios.push(l)
+    else resto.push(l)
+  }
+  prioritarios.sort(ordenarPorCierre)
+  return { prioritarios, resto }
+}
+
+/** `true` si el proceso es una PRIORIDAD de quien mira (marca de la fila). */
+export function esPrioritarioPara(
+  l: Pick<Licitacion, 'responsable_uid' | 'asignacion_registro'>,
+  uid: string | undefined,
+): boolean {
+  return uid != null && uid !== ''
+    && tieneAsignacionFormal(l) && l.responsable_uid === uid
+}
+
+/**
+ * Conteo por sección, para los pills con contador.
+ *
+ * Incluye `fuera_de_bandeja`, que NO se pinta: el conteo es total a propósito
+ * —la suma de las cinco entradas es la colección entera— y eso es lo que
+ * permite verificar que al sacar lo anterior al panel no se perdió nada.
+ */
 export function contarSecciones(ls: LicitacionConId[]): Record<SeccionBandeja, number> {
   const out: Record<SeccionBandeja, number> = {
-    radar: 0, pista_secundaria: 0, activas: 0, registro_anterior: 0,
-    descartadas: 0, cerradas: 0,
+    radar: 0, activas: 0, descartadas: 0, cerradas: 0, fuera_de_bandeja: 0,
   }
   for (const l of ls) out[seccionDe(l)]++
   return out
