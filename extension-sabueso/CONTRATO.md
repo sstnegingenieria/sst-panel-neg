@@ -1,0 +1,166 @@
+# Contrato extensión «Sabueso» ↔ panel (v1)
+
+La extensión lee el buscador público de SECOP II y entrega lo leído. **No filtra, no quita
+duplicados, no decide y no escribe en ninguna base de datos.** El panel valida y escribe.
+
+## 1. Transporte
+
+`window.postMessage` en la pestaña de `https://sst-panel-neg.vercel.app`, en ambos sentidos.
+
+- El panel acepta un mensaje solo si `event.source === window`, `event.origin === location.origin`
+  y `type` es uno de los de abajo.
+- El panel responde con `window.postMessage(msg, location.origin)`.
+- Cualquier script del mismo origen puede emitir estos mensajes: **validar la forma y tipos de
+  cada campo** antes de usarlo, y escribir solo con la sesión y el rol del usuario.
+- Los textos vienen de una página externa: tratarlos como texto plano, nunca como HTML.
+
+| `type` | sentido | para qué |
+|---|---|---|
+| `NEG_SABUESO_PANEL_LISTO_V1` | panel → extensión | «ya estoy escuchando» |
+| `NEG_SABUESO_LOTE_V1` | extensión → panel | resultado de un turno |
+| `NEG_SABUESO_ACUSE_V1` | panel → extensión | «lote recibido y guardado» |
+| `NEG_SABUESO_CONFIG_V1` | panel → extensión | lista de palabras (opcional) |
+| `NEG_SABUESO_PEDIR_FICHAS_V1` | panel → extensión | pedir fichas (opcional) |
+| `NEG_SABUESO_FICHAS_V1` | extensión → panel | fichas leídas |
+
+## 2. Secuencia obligatoria
+
+1. El panel monta su listener `message` **con sesión ya iniciada** (rol autorizado) y envía
+   `{ "type": "NEG_SABUESO_PANEL_LISTO_V1" }`.
+2. La extensión envía el lote pendiente, si hay uno.
+3. El panel valida, escribe y responde `{ "type": "NEG_SABUESO_ACUSE_V1", "turno_id": "…" }`.
+
+- **El mismo lote puede llegar más de una vez.** El panel debe ser idempotente por `turno_id`.
+- **Sin acuse, la ventana de búsqueda no avanza**: el turno siguiente vuelve a buscar desde la
+  misma fecha. Acusar solo después de haber escrito. Con `ok: false` acusar después de mostrar
+  el aviso (un lote con `ok: false` nunca avanza la ventana).
+- El lote pendiente se pierde al cerrar el navegador (no avanza la ventana, se vuelve a buscar).
+
+## 3. `NEG_SABUESO_LOTE_V1`
+
+```jsonc
+{
+  "type": "NEG_SABUESO_LOTE_V1",
+  "version": 1,
+  "turno_id": "uuid",
+  "iniciado_en_iso": "2026-01-15T08:00:00-05:00",
+  "terminado_en_iso": "2026-01-15T08:03:10-05:00",
+  "palabras_usadas": ["mantenimiento", "…"],   // las que se alcanzaron a lanzar
+  "procesos": [ /* Proceso */ ],
+  "avisos": [ /* Aviso */ ],
+  "limites_aplicados": {
+    "MAX_TURNOS_DIA": 2, "MAX_PALABRAS_TURNO": 10, "MAX_VER_MAS_POR_PALABRA": 4,
+    "MAX_FICHAS_TURNO": 8, "PAUSA_ENTRE_BUSQUEDAS_MS": 4000, "PAUSA_ENTRE_FICHAS_MS": 5000,
+    "ESPERA_RESULTADOS_MS": 3500, "MAX_ESPERA_RESULTADOS_MS": 15000
+  },
+  "ok": true,
+  "motivo": null
+}
+```
+
+### `ok` / `motivo`
+
+| `ok` | `motivo` | `procesos` | qué hace el panel |
+|---|---|---|---|
+| `true` | `null` | ≥ 1 | importar |
+| `false` | `"turno_en_cero"` | `[]` | **mensaje rojo y no escribir nada** |
+| `false` | `"captcha"` | lo leído antes (puede ser `[]`) | avisar; importar lo leído |
+| `false` | `"estructura_cambiada"` | lo leído antes | avisar; mostrar `ids_faltantes`; importar lo leído |
+| `false` | `"sin_respuesta"` | lo leído antes | avisar; importar lo leído |
+| `false` | `"error_pagina"` | lo leído antes | avisar; importar lo leído |
+
+El límite diario de turnos se avisa en la página de SECOP y no genera lote.
+
+### Proceso (siempre las 16 claves)
+
+```jsonc
+{
+  "id_secop": "CO1.NTC.0000000",   // string | null
+  "referencia": "ABC-001 (Presentación de oferta)",   // string, tal cual
+  "referencia_sin_fase": "ABC-001",                    // string
+  "entidad": "…",                                      // string
+  "descripcion": "…",   // string, CORTADA por SECOP (~200): la palabra puede no aparecer
+  "fase": "Presentación de oferta",                    // string
+  "publicacion_iso": "2026-01-15T15:21:00-05:00",      // string | null
+  "publicacion_cruda": "15/01/2026 3:21 PM (UTC -5 horas)",
+  "ofertas_desde_iso": null,                           // string | null
+  "ofertas_desde_cruda": "-",                          // string
+  "cuantia_cop": 18000000,   // number | null; vacío, «-», 0 u otra moneda = null
+  "cuantia_cruda": "18.000.000 COP",
+  "estado": "Publicado",                               // string
+  "palabra_origen": "mantenimiento",                   // string
+  "sin_identificador": false,   // true => id_secop y url_ficha null: mandar a «Por verificar»
+  "url_ficha": "https://community.secop.gov.co/Public/Tendering/OpportunityDetail/Index?noticeUID=CO1.NTC.0000000&isFromPublicArea=True"
+}
+```
+
+**Hay duplicados a propósito**: un proceso hallado por varias palabras aparece una vez por cada
+una. Deduplicar por `id_secop`.
+
+### Aviso
+
+Objeto con `codigo` y datos según el caso. Ignorar códigos desconocidos.
+
+| `codigo` | campos extra | significado |
+|---|---|---|
+| `hueco` | `hueco: true`, `palabra`, `fecha_mas_antigua_iso` (string\|null) | **mostrar**: pudieron quedar procesos sin leer |
+| `ver_mas_sin_respuesta` | `palabra` | «Ver más» no agregó filas |
+| `palabra_sin_resultados` | `palabra` | normal |
+| `sin_identificador` | `cantidad` | filas sin `CO1.NTC` |
+| `captcha` | — | |
+| `estructura_cambiada` | `ids_faltantes` (string[]), `filas_irregulares` (number, opcional) | `ids_faltantes` vacío = cambió la tabla |
+| `sin_respuesta` | `palabra` | |
+| `error_pagina` | `detalle` | |
+
+## 4. `NEG_SABUESO_CONFIG_V1`
+
+```jsonc
+{ "type": "NEG_SABUESO_CONFIG_V1", "palabras_fijas": ["…"], "palabras_rotativas": ["…"] }
+```
+
+Reemplaza la configuración guardada. Lista ausente o `palabras_fijas` vacía = valor por
+defecto; `palabras_rotativas: []` = sin rotativas. Las tildes cuentan. Topes: 10 palabras por
+turno, máximo 2 rotativas. **La restricción «solo gerencia» la aplica el panel**: la extensión
+no conoce roles.
+
+## 5. Fichas
+
+El panel decide cuáles valen la pena (la extensión no decide).
+
+```jsonc
+{ "type": "NEG_SABUESO_PEDIR_FICHAS_V1", "turno_id": "…", "ids": ["CO1.NTC.0000000"] }
+```
+
+Solo ids presentes en el **último** lote; máximo 8 por turno en total; cada una una sola vez.
+
+```jsonc
+{
+  "type": "NEG_SABUESO_FICHAS_V1",
+  "version": 1,
+  "turno_id": "…",
+  "ok": true,
+  "motivo": null,   // null | "captcha" | "error_pagina" | "ocupado" | "turno_desconocido"
+  "no_leidas": [],  // ids pedidos y no leídos
+  "fichas": [{
+    "id_secop": "CO1.NTC.0000000",
+    "precio_estimado_cop": null,        // number | null
+    "precio_estimado_crudo": null,      // string | null
+    "objeto": null,                     // string | null
+    "codigos_unspsc": [],               // string[] de 8 dígitos
+    "limitado_mipyme": null,            // true | false | null (null = no se pudo saber)
+    "direccion_ejecucion": null,        // string | null
+    "garantias": [],                    // { etiqueta, valor }[]
+    "documentos": [],                   // nombres; no se descarga nada
+    "cronograma": [],                   // { etiqueta, fecha_iso, fecha_cruda }[]
+    "cronograma_ambiguo": false,
+    "manifestacion_interes_iso": null,  // string | null
+    "solicitud_limitacion_mipyme_iso": null
+  }]
+}
+```
+
+`null` o `[]` significa «no determinado», nunca «no hay». Con `cronograma_ambiguo: true` las dos
+fechas de manifestación van en `null`.
+
+> El lector de fichas **no está verificado contra una ficha real**. No automatizar decisiones con
+> estos campos hasta compararlos a mano con varias fichas.
