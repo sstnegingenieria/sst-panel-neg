@@ -228,23 +228,136 @@ niega — **probado contra el emulador, no leyendo el código.**
 | 7 | Un histórico sigue apareciendo en «Sin asignar», no con dueño falso | ✅ **unitario** |
 | 8 | Reasignar anula el aviso del anterior y crea el del nuevo | pendiente |
 
-Las pruebas 1-3 y 8 exigen **dos usuarios reales en el emulador** con el panel
-levantado; las 4-7 ya están cubiertas por la suite automatizada.
+Las 4-7 ya están cubiertas por la suite automatizada. Las pruebas **1-3 y 8
+exigen dos usuarios reales** con el panel levantado, y se hacen después del
+deploy siguiendo el paso a paso del **capítulo 9.3** — que es la misma lista
+traducida a «qué haces en el panel y qué debe pasar».
 
 ### 9.2 El paso de desplegar las reglas — **acto de Giovanny**
 
-La regla entra PREPARADA. Para que sea efectiva:
+> ⚠ **ESTE DEPLOY LLEVA DOS CAMBIOS, Y UNO ES DE SST.** El archivo de reglas ya
+> traía un commit mergeado y nunca desplegado antes que éste: `95d57df`
+> (26-dic, `observacion_contratista` en `verificaciones_sst`, de **#338**). El
+> próximo deploy publica **#338 + #348** en el mismo acto. Un deploy de reglas
+> reemplaza el ruleset COMPLETO: no se puede publicar uno y dejar el otro.
 
-1. Desde un checkout actualizado a `main`, con **sesión personal** de Firebase.
-2. **Solo** `scripts/deploy-reglas.ps1`, **nunca** `firebase deploy` directo.
-3. Pruébalo antes sin riesgo con `-Simulacro`.
-4. Tras el deploy, `scripts/verificar-reglas-post-merge.ps1 -LlaveLectura <ruta>`.
+#### Los pasos, en orden
 
-> ⚠ **El archivo de reglas ya trae un commit mergeado y NO desplegado** antes
-> que éste: `95d57df` (26-dic, `observacion_contratista` en `verificaciones_sst`,
-> de #338), que no figura en `docs/bitacora-deploys.md`. El próximo deploy
-> **publicará los dos**. El script los lista al arrancar; conviene mirar esa
-> lista y no darla por vacía.
+**0. Dónde.** Un checkout tuyo, propio y limpio, con `main` al día. **No el
+checkout compartido** (el script exige `main` sin cambios sin commit y
+`HEAD == origin/main`; cualquier worktree de otra sesión lo hace abortar).
+
+```powershell
+git pull --ff-only
+```
+
+**1. Tu sesión, no la compartida.** La bitácora registra a la PERSONA que
+despliega — por eso el script lee `npx firebase login:list` y aborta si no hay
+sesión.
+
+```powershell
+npx firebase login
+```
+
+Y si tienes la variable de llave de servicio puesta, **el script aborta a
+propósito** (un deploy jamás sale de una llave de servicio). Límpiala:
+
+```powershell
+$env:GOOGLE_APPLICATION_CREDENTIALS = $null
+```
+
+**2. Simulacro primero — solo lectura, no despliega nada.** Hace los pasos 1 a
+4 y se detiene. Acá es donde ves, con tus ojos, los commits
+mergeados-sin-desplegar y el diff real contra producción:
+
+```powershell
+.\scripts\deploy-reglas.ps1 -Simulacro
+```
+
+Antes de seguir, confirma dos cosas en esa salida: que el diff contiene **el
+helper `asignaLicitacion()` y la cláusula de asignación** y **el
+`observacion_contratista` de SST**, y nada más.
+
+**3. El deploy.** Mismo script sin `-Simulacro`:
+
+```powershell
+.\scripts\deploy-reglas.ps1
+```
+
+Te va a preguntar dos cosas, en este orden:
+
+| Pregunta | Qué escribir |
+|---|---|
+| `PR(s) que se despliegan` | **`338, 348`** — los dos. Vacío ABORTA. |
+| `Escribe DESPLEGAR para continuar` | `DESPLEGAR` (exacto, mayúsculas) |
+
+Después el script solo: despliega, **re-baja producción y verifica que quedó
+byte-idéntica**, escribe la fila en `docs/bitacora-deploys.md` y la
+**commitea y empuja él mismo**. No hay nada que hacer a mano ahí.
+
+**4. Confirmación independiente.**
+
+```powershell
+.\scripts\verificar-reglas-post-merge.ps1 -LlaveLectura <ruta-llave-lectura>
+```
+
+**5. Cierra tu sesión.**
+
+```powershell
+npx firebase logout
+```
+
+#### Si algo sale distinto
+
+| Salida | Qué pasó | Qué hacer |
+|---|---|---|
+| `ABORTADO: …` (exit 1) | Una compuerta previa. **No se desplegó nada.** | Lee el motivo; casi siempre es `main` sucio o sin sesión. |
+| exit **2** | El deploy salió pero la post-verificación **NO** quedó byte-idéntica. | **Para y avisa.** No vuelvas a correr sin mirar. |
+| exit **3** | Desplegó y verificó bien, pero **la fila de bitácora no quedó empujada**. | Commitea y empuja esa línea — el próximo arranque aborta hasta que esté. |
+| «prod va adelante» | Producción tiene algo que `main` nunca tuvo. | **No fuerces.** Es el escenario del incidente del 26-oct; hay que reunificar primero. |
+
+#### Lo que NO se hace
+
+- `firebase deploy --only firestore:rules` a mano. **Nunca.** El script existe
+  porque un deploy de reglas reemplaza el ruleset completo y una base vieja
+  **borra** lo que esté vivo (incidente del 26-oct-2026).
+- Desplegar desde una rama, un worktree o el checkout compartido.
+- Declarar un solo PR cuando el acto publica dos.
+
+---
+
+### 9.3 Checklist de aceptación — **qué haces en el panel y qué debe pasar**
+
+Se corre **después del merge y del deploy de reglas**. Antes del deploy la
+regla no está viva y el punto 4 no probaría nada.
+
+**Necesitas dos sesiones**: Giovanny (`gerencia_general`) y una comercial
+(`operacion_comercial`). Si no hay dos navegadores, una en ventana de
+incógnito.
+
+| # | Qué haces | Qué debe pasar | ✓ |
+|---|---|---|---|
+| **1** | Como **Giovanny**: Licitaciones → abres un proceso → sección **«Responsable»** → eliges a la comercial → **Asignar** | La sección pasa a mostrar su **nombre**, **quién asignó** y **cuándo**. Antes decía «Sin asignar». | ☐ |
+| **2** | Sigues como Giovanny: vuelves a la **bandeja** | El proceso muestra el chip **👤 con su nombre**. Las pills dicen **Asignación: Todos / Míos / Sin asignar**. | ☐ |
+| **3** | Entras como **la comercial** (otra sesión) | En el sidebar, **Tareas con +1**. | ☐ |
+| **4** | Abres **Tareas** y haces clic en la tarea nueva | Dice que **Giovanny le asignó** ese proceso, y el clic **abre ese proceso**. | ☐ |
+| **5** | Vas a **Licitaciones** como ella | La bandeja abre en **«Míos»** y el proceso está ahí. | ☐ |
+| **6** | Clic en **«Sin asignar»** | Ese proceso **ya no sale**; sí salen los históricos del radar. | ☐ |
+| **7** | **EL QUE IMPORTA.** Como la comercial, abres otro proceso **sin asignar** | **NO existe el botón de asignar** — la sección «Responsable» no le ofrece el selector. | ☐ |
+| **8** | Como la comercial, en «su» proceso: **cambia un estado** (por ejemplo, avanzar a evaluación) | **Funciona normal.** Ella sigue trabajando el proceso: lo único que no puede es repartirlo. | ☐ |
+| **9** | Como Giovanny: en ese mismo proceso, **asígnaselo a otra persona** | El responsable cambia, con **registro nuevo**; a la comercial anterior el aviso **se le anula** (no le queda una tarea de algo que ya no es suyo) y al nuevo le llega el suyo. | ☐ |
+| **10** | **SST**: que alguien con rol `sst` o `residente_sst` abra el panel | **Nada cambió para él.** Y comprueba de paso que su `observacion_contratista` (de #338, que viaja en el mismo deploy) funciona. | ☐ |
+
+**El 7 es el corazón.** Si la comercial logra asignarse algo, el reparto no
+reparte: registra quién llegó primero. En el emulador ya está probado que la
+**regla** se lo niega aunque alguien se salte la UI (84/84); el punto 7 es la
+mitad visible de esa misma garantía.
+
+**El 8 es el contrapeso.** La cláusula mal escrita habría dejado al módulo sin
+su operador. También está cubierto por el emulador.
+
+**El 10 no es decorativo**: es la única razón por la que este checklist mira
+una superficie que no es la suya. El deploy toca reglas compartidas.
 
 ---
 
