@@ -2348,6 +2348,56 @@ service cloud.firestore {
     }
 
     // ────────────────────────────────────────────────────────────────
+    // COLECCIÓN: turnos_buscador — EL RASTRO DE LO EXCLUIDO
+    // ────────────────────────────────────────────────────────────────
+    // PREPARADA, NO DESPLEGADA (27-dic-2026): entra al turno de reglas de la
+    // sesión con el propietario, no con el merge. Misma costumbre que 12.1 y
+    // 12.2. Hasta que se despliegue, el botón del buscador público funciona
+    // igual y avisa que este detalle no se guardó.
+    //
+    // QUÉ ES: un documento por TURNO del botón — qué palabras se buscaron,
+    // cuántas filas se leyeron y, sobre todo, QUÉ SE DEJÓ FUERA y por qué.
+    //
+    // POR QUÉ EXISTE: hoy el motivo de cada exclusión se ve una vez en la
+    // pantalla de confirmación y se pierde al cerrarla. Lo que nace queda
+    // guardado; lo que NO nace no deja huella, y es justo donde el filtro se
+    // puede estar equivocando. Sin este rastro, revisar el criterio obliga a
+    // volver a barrer el buscador y a esperar que salga lo mismo. Con él, la
+    // pregunta «¿qué estamos dejando pasar?» se responde leyendo.
+    //
+    // QUÉ GUARDA: `turno_id`, las palabras del turno, los conteos (leídos,
+    // nuevos, ya estaban, excluidos, por verificar, ilegibles) y, por cada
+    // fila que no nació, su identidad mínima —entidad, referencia, objeto,
+    // cuantía— con el motivo tal como se le mostró a la persona. SIN
+    // CREDENCIALES y sin nada que no estuviera publicado en SECOP.
+    //
+    // NADIE EDITA NI BORRA: es un rastro, y un rastro que se corrige deja de
+    // servir para lo único que sirve. Si un turno quedó mal registrado, lo
+    // que vale es el turno siguiente — mismo criterio que
+    // `registros_horario`, donde nadie corrige el reloj.
+    match /turnos_buscador/{turnoId} {
+      // LEE gerencia y quien lo creó. `gestionaLicitaciones()` sería más
+      // ancho de lo necesario: el rastro de lo excluido es material de
+      // REVISIÓN DEL CRITERIO, no insumo de trabajo diario. Quien hizo el
+      // turno lo lee para ver su propio resultado; los demás procesos del
+      // área no necesitan ver qué barrió otro.
+      allow read: if isAuthed() && (
+                    rolActual() in ['gerencia_general', 'gerencia_administrativa', 'admin']
+                    || resource.data.get('creado_por', '') == request.auth.uid
+                  );
+
+      // CREA quien gestiona licitaciones, CON SU PROPIO uid. Firmar con el
+      // uid de otro sería poder atribuirle a alguien un barrido que no hizo
+      // —y el rastro se lee para decidir sobre el criterio, así que su
+      // autoría importa—. Patrón de `licitaciones` y de las OC.
+      allow create: if gestionaLicitaciones()
+                    && request.resource.data.get('creado_por', '') == request.auth.uid
+                    && request.resource.data.get('turno_id', '') != '';
+
+      allow update, delete: if false;
+    }
+
+    // ────────────────────────────────────────────────────────────────
     // MÓDULO AC/AP · F1 — acciones_mejora (ISO 10.2: acciones
     // correctivas / preventivas / de mejora)
     // ────────────────────────────────────────────────────────────────
