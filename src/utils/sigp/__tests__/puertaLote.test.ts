@@ -11,8 +11,10 @@ import { describe, it, expect } from 'vitest'
 import {
   MAX_FILAS_LOTE, noticeUidValido, urlFichaDe, validarFila, noticeUidDeUrl,
   claveEntidadReferencia, indicePorNoticeUid, planearLote,
+  PISO_MINIMO_COP, PISO_MAXIMO_COP,
   type DocExistente, type LoteCrudo,
 } from '../puertaLote'
+import { PISO_POR_ZONA_COP } from '../semaforo'
 
 const BANDEJA_VACIA = indicePorNoticeUid([])
 
@@ -249,6 +251,71 @@ describe('puerta · el plan, fila por fila', () => {
     expect(p.excluidos).toBe(1)
     expect(p.renglones[0].motivo).toContain('piso de presupuesto')
     expect(p.renglones[0].motivo).toContain('12.000.000')
+  })
+
+  // ── EL PISO POR ZONA, EN UNA PUERTA QUE NO SABE LA ZONA (A0, 27-dic-2026) ──
+  //
+  // El radar aplica $20M o $80M según el departamento. El buscador público NO
+  // publica el departamento: su tabla trae entidad, referencia, objeto, fase,
+  // publicación, ofertas, cuantía y estado, y nada más. Así que la puerta solo
+  // puede decidir sola en los dos extremos, y la banda del medio es de la
+  // persona que revisa el plan.
+  describe('A0 — los dos pisos y la banda de duda', () => {
+    it('los dos pisos salen de PISO_POR_ZONA_COP, no de números a mano', () => {
+      // Si mañana una zona cambia su piso, la banda se mueve sola. Este test
+      // es el que impide que alguien «arregle» eso cableando 20 y 80.
+      const pisos = Object.values(PISO_POR_ZONA_COP).filter(v => v > 0)
+      expect(PISO_MINIMO_COP).toBe(Math.min(...pisos))
+      expect(PISO_MAXIMO_COP).toBe(Math.max(...pisos))
+      expect(PISO_MINIMO_COP).toBeLessThan(PISO_MAXIMO_COP)
+    })
+
+    it('bajo el piso MÁS BAJO se excluye: ninguna zona lo admitiría', () => {
+      const p = planearLote(
+        lote([fila({ cuantia_cop: PISO_MINIMO_COP - 1 })]), BANDEJA_VACIA)
+      expect(p.excluidos).toBe(1)
+      expect(p.renglones[0].motivo).toContain('cualquier zona')
+    })
+
+    it('en la banda del medio NO se excluye: va a «Por verificar»', () => {
+      // $30M entra en Cundinamarca y no nace en Antioquia. Sin departamento,
+      // excluirlo sería botar trabajo real y admitirlo sería crear un
+      // documento que el radar nunca habría creado.
+      const p = planearLote(lote([fila({ cuantia_cop: 30_000_000 })]), BANDEJA_VACIA)
+      expect(p.por_verificar).toBe(1)
+      expect(p.excluidos).toBe(0)
+      expect(p.nuevos).toBe(0)
+      expect(p.renglones[0].motivo).toContain('no dice el departamento')
+      expect(p.renglones[0].motivo).toContain('30.000.000')
+    })
+
+    it('el piso más bajo es INCLUSIVE, igual que en el radar', () => {
+      // La asimetría de A0: el umbral MiPyme es estrictamente mayor, pero el
+      // piso se dijo como «desde». Exactamente $20M no está bajo el piso —
+      // queda en la banda de duda, que es otra cosa.
+      const p = planearLote(
+        lote([fila({ cuantia_cop: PISO_MINIMO_COP })]), BANDEJA_VACIA)
+      expect(p.excluidos).toBe(0)
+      expect(p.por_verificar).toBe(1)
+    })
+
+    it('desde el piso MÁS ALTO entra sin dudar: lo decide el objeto', () => {
+      const p = planearLote(
+        lote([fila({ cuantia_cop: PISO_MAXIMO_COP })]), BANDEJA_VACIA)
+      expect(p.nuevos).toBe(1)
+      expect(p.por_verificar).toBe(0)
+    })
+
+    it('el objeto manda ANTES que la cuantía: lo ajeno no va a verificar', () => {
+      // Un proceso de vías de $30M es ajeno, y eso no depende de dónde esté.
+      // Mandarlo a «Por verificar» sería pedirle a una persona que mire algo
+      // que el filtro ya sabe descartar.
+      const p = planearLote(
+        lote([fila({ descripcion: 'MANTENIMIENTO DE LA MALLA VIAL DEL MUNICIPIO',
+          cuantia_cop: 30_000_000 })]), BANDEJA_VACIA)
+      expect(p.excluidos).toBe(1)
+      expect(p.por_verificar).toBe(0)
+    })
   })
 
   it('una cuantía AUSENTE no excluye: es lo normal en lo recién publicado', () => {

@@ -37,6 +37,12 @@ import {
 // El piso vive junto a las listas de zonas, no en el mapeo: el piso y la zona
 // son la misma decisión (ver el bloque mudado en `secopMapeo.ts`).
 import { bajoElPisoDeZona, valorPorConfirmar, zonaDe, pisoDeZona } from './semaforo'
+// El NTC se saca de la URL con el MISMO lector que usa la puerta. Importarlo
+// desde allá y no copiarlo acá es a propósito: dos parsers de la misma URL se
+// desincronizan el día que SECOP cambie un parámetro, y el radar se quedaría
+// adoptando con una regla vieja. Es la única dependencia del radar hacia la
+// puerta, y va en este sentido porque el formato es de SECOP, no del botón.
+import { noticeUidDeUrl, claveEntidadReferencia } from './puertaLote'
 import { fmtMoney } from './formato'
 import { SENAL_LABEL } from '../../types/sigp/licitacion'
 import type {
@@ -638,6 +644,121 @@ export interface PlanEscritura {
   nacieron_vencidas: ExclusionPorNacimientoVencido
   /** Lo que el refresco de los fuera de familia movió en esta corrida. */
   refresco_fuera_de_filtro: RefrescoFueraDeFiltro
+  /** Documentos del botón que el radar reconoció en vez de duplicar. */
+  adopciones: Adopciones
+}
+
+/**
+ * ── ADOPCIÓN INVERSA (27-dic-2026) ──────────────────────────────────────────
+ *
+ * El botón del buscador público crea documentos ANTES que el radar: una
+ * persona ve un proceso publicado hoy y lo mete a la bandeja. Días después el
+ * dato abierto trae ese mismo proceso, y el radar —que identifica por
+ * `CO1.REQ`, un identificador que el botón nunca vio— lo crearía otra vez.
+ *
+ * Giovanny fijó que no puede haber duplicados. Así que el radar, antes de
+ * crear, pregunta si ese proceso ya está con otro nombre:
+ *
+ *  1. Por `CO1.NTC`, sacado del `url_proceso` de los dos lados. Es el puente
+ *     real entre los dos espacios de identificadores, y es exacto.
+ *  2. Si la FASE cambió (el buscador pone «(Presentación de oferta)» en la
+ *     referencia y en otra fase diría otra cosa), por entidad + número sin
+ *     sufijo de fase.
+ *
+ * Reconocido, el radar NO crea: refresca el documento que ya está, por su
+ * propio doc id, con el MISMO `patchRadarSobreExistente` de siempre — que
+ * solo toca lo descriptivo y jamás el estado, la admisión, la asignación ni
+ * las fechas que escribió una persona. Adoptar es completar un documento, no
+ * reemplazarlo.
+ *
+ * `dudosas` es la mitad que importa: si una clave lleva a más de un documento,
+ * **no se fusiona y tampoco se crea**. Fusionar a ciegas mezcla dos procesos
+ * distintos y es irreversible; crear deja el duplicado que esto vino a
+ * evitar. Queda contado para que una persona lo mire — el mismo criterio que
+ * la puerta aplica cuando manda una fila a «Por verificar».
+ */
+export interface Adopciones {
+  /** Reconocidos y refrescados en vez de creados. */
+  adoptados: { doc_id: string; por: 'notice_uid' | 'entidad_referencia' }[]
+  /** Clave ambigua: ni se fusiona ni se crea. */
+  dudosas: { clave: string; doc_ids: readonly string[] }[]
+}
+
+/**
+ * Índice para la adopción inversa, armado en memoria desde la colección que la
+ * corrida ya leyó entera (mismo patrón que `docIdPorPortafolio`).
+ *
+ * **Solo entran los documentos que el radar NO pudo haber creado**: los que no
+ * tienen `id_secop`. Un documento nacido del radar ya se encuentra por su
+ * doc id, y meterlo acá sería abrir una segunda forma de emparejarlo — con la
+ * posibilidad de que las dos no coincidan.
+ */
+export interface IndiceAdopcion {
+  readonly por_notice_uid: ReadonlyMap<string, readonly string[]>
+  readonly por_entidad_referencia: ReadonlyMap<string, readonly string[]>
+}
+
+export function indiceAdopcion(
+  existentes: ReadonlyMap<string, Readonly<Partial<LicitacionDetectada>>>,
+): IndiceAdopcion {
+  const porNtc = new Map<string, string[]>()
+  const porRef = new Map<string, string[]>()
+  const apilar = (m: Map<string, string[]>, k: string, id: string) => {
+    const ya = m.get(k)
+    if (ya === undefined) m.set(k, [id])
+    else if (!ya.includes(id)) ya.push(id)
+  }
+  for (const [doc_id, d] of existentes) {
+    const raw = d as Record<string, unknown>
+    const idSecop = typeof raw.id_secop === 'string' ? raw.id_secop.trim() : ''
+    if (idSecop !== '') continue
+    const url = typeof raw.url_proceso === 'string' ? raw.url_proceso : ''
+    const ntc = noticeUidDeUrl(url)
+    if (ntc !== null) apilar(porNtc, ntc, doc_id)
+    const ent = (raw.entidad ?? null) as { nombre?: unknown } | null
+    const nombre = typeof ent?.nombre === 'string' ? ent.nombre : ''
+    const num = typeof raw.numero_proceso === 'string' ? raw.numero_proceso : ''
+    if (nombre !== '' && num !== '') apilar(porRef, claveEntidadReferencia(nombre, num), doc_id)
+  }
+  return { por_notice_uid: porNtc, por_entidad_referencia: porRef }
+}
+
+/** Qué encontró la adopción para UNA fila del radar. */
+export type ResultadoAdopcion =
+  | { estado: 'nada' }
+  | { estado: 'adoptado'; doc_id: string; por: 'notice_uid' | 'entidad_referencia' }
+  | { estado: 'dudosa'; clave: string; doc_ids: readonly string[] }
+
+export function resolverAdopcion(
+  indice: IndiceAdopcion,
+  doc: Readonly<LicitacionDetectada>,
+): ResultadoAdopcion {
+  // 1. El identificador del aviso. Exacto, y por eso va primero.
+  const ntc = noticeUidDeUrl(doc.url_proceso)
+  if (ntc !== null) {
+    const ids = indice.por_notice_uid.get(ntc)
+    if (ids !== undefined && ids.length === 1) {
+      return { estado: 'adoptado', doc_id: ids[0], por: 'notice_uid' }
+    }
+    if (ids !== undefined && ids.length > 1) {
+      return { estado: 'dudosa', clave: ntc, doc_ids: ids }
+    }
+  }
+  // 2. Entidad + número sin fase. Es un emparejamiento por TEXTO, así que
+  //    solo se usa cuando el identificador no dijo nada.
+  const clave = claveEntidadReferencia(doc.entidad.nombre, doc.numero_proceso)
+  if (clave === '') return { estado: 'nada' }
+  const ids = indice.por_entidad_referencia.get(clave)
+  if (ids === undefined) return { estado: 'nada' }
+  if (ids.length === 1) {
+    return { estado: 'adoptado', doc_id: ids[0], por: 'entidad_referencia' }
+  }
+  return { estado: 'dudosa', clave, doc_ids: ids }
+}
+
+/** Índice vacío: para los callers que todavía no adoptan. */
+export const SIN_ADOPCION: IndiceAdopcion = {
+  por_notice_uid: new Map(), por_entidad_referencia: new Map(),
 }
 
 /**
@@ -952,6 +1073,7 @@ export function planearEscritura(
     doc: LicitacionDetectada
     meta: { doc_id: string; clasificacion?: { senal: SenalClasificacion } }
   }[] = [],
+  adopcion: IndiceAdopcion = SIN_ADOPCION,
 ): PlanEscritura {
   const plan: PlanEscritura = {
     crear: [], refrescar: [], sin_cambio: 0, cambios_materiales: [],
@@ -960,6 +1082,7 @@ export function planearEscritura(
     refresco_fuera_de_filtro: {
       refrescados: 0, sin_cambio: 0, no_creados: 0, por_senal: senalesEnCero(),
     },
+    adopciones: { adoptados: [], dudosas: [] },
   }
   const resueltos = new Set<string>()
   for (const r of registros) {
@@ -968,6 +1091,31 @@ export function planearEscritura(
     const actual = existentes.get(doc_id)
     const depto = r.doc.entidad.departamento
     if (!actual) {
+      // ADOPCIÓN INVERSA, ANTES QUE CUALQUIER FILTRO DE NACIMIENTO. Un
+      // documento que ya existe no se vuelve a juzgar: los filtros de cierre
+      // y de piso deciden si algo NACE, y esto ya nació — lo creó una persona
+      // por el botón. Preguntar primero «¿está bajo el piso?» dejaría sin
+      // refrescar justo a los documentos que una persona decidió admitir.
+      const ad = resolverAdopcion(adopcion, r.doc)
+      if (ad.estado === 'dudosa') {
+        plan.adopciones.dudosas.push({ clave: ad.clave, doc_ids: ad.doc_ids })
+        continue
+      }
+      if (ad.estado === 'adoptado') {
+        const adoptado = existentes.get(ad.doc_id)
+        if (adoptado !== undefined) {
+          resueltos.add(ad.doc_id)
+          plan.adopciones.adoptados.push({ doc_id: ad.doc_id, por: ad.por })
+          const pa = patchRadarSobreExistente(adoptado, r.doc)
+          if (pa.cambios_materiales.length > 0) {
+            plan.cambios_materiales.push({ doc_id: ad.doc_id, campos: pa.cambios_materiales })
+          }
+          if (hayQueEscribir(pa)) {
+            plan.refrescar.push({ doc_id: ad.doc_id, patch: pa.patch, cambios: pa.cambios })
+          } else plan.sin_cambio++
+          continue
+        }
+      }
       // ORDEN DELIBERADO: primero el cierre, después el piso. Cada excluido
       // se cuenta UNA sola vez — `crear + piso + vencidas` tiene que sumar
       // los candidatos nuevos, o los números de la corrida dejan de cuadrar.
@@ -1276,10 +1424,15 @@ export function cuantosCrearia(
   reporte: Pick<ReporteIngestaSecop, 'registros'>,
   existentes: ReadonlySet<string>,
   hoyIso: string,
+  adopcion: IndiceAdopcion = SIN_ADOPCION,
 ): number {
   let n = 0
   for (const r of reporte.registros) {
     if (existentes.has(r.meta.doc_id)) continue
+    // Lo que se va a ADOPTAR no se crea: contarlo acá inflaría la guarda de
+    // volumen justo en la corrida que sigue a un turno del botón, y podría
+    // abortar una corrida que no iba a crear nada de eso.
+    if (resolverAdopcion(adopcion, r.doc).estado !== 'nada') continue
     if (bajoElPisoDeZona(r.doc.entidad.departamento, r.doc.presupuesto_oficial)) continue
     // Las MISMAS exclusiones que `planearEscritura`, y en el mismo orden: si
     // las dos cuentas se separan, la guarda de volumen decide con un número

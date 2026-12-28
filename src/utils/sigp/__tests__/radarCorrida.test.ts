@@ -13,6 +13,7 @@ import {
   GUARDA_VOLUMEN, evaluarVolumen, evaluarVentana, diasDeVentana,
   CAMPOS_REFRESCABLES, CAMPOS_PROTEGIDOS,
   patchRadarSobreExistente, hayQueEscribir, planearEscritura, completarSiFalta,
+  indiceAdopcion,
   preservandoLoDePersona,
   construirRegistroCorrida, marcaSiguiente, resumenLegible, cuantosCrearia,
   sellarParaEscritura, fechasATimestamp, ACTOR_RADAR,
@@ -426,6 +427,133 @@ describe('plan de escritura', () => {
     expect(plan.refrescar).toEqual([])
     expect(plan.sin_cambio).toBe(0)
     expect(cuantosCrearia(rep, new Set(), ANTES_DE_TODO_CIERRE)).toBe(plan.crear.length)
+  })
+
+  // ── ADOPCIÓN INVERSA: el documento que creó el botón (27-dic-2026) ────
+  //
+  // Es la prueba del requisito de Giovanny: no puede haber duplicados. El
+  // botón crea con `puerta_CO1_NTC_…` y sin `id_secop`; el radar identifica
+  // por `CO1.REQ`. Sin adopción, el mismo proceso queda dos veces.
+  describe('adopción inversa de lo que nació por el botón', () => {
+    const NTC = 'CO1.NTC.11408169'
+    const URL = 'https://community.secop.gov.co/Public/Tendering/'
+      + `OpportunityDetail/Index?noticeUID=${NTC}&isFromPublicArea=True`
+
+    /** Un documento como el que escribe la puerta, con lo de la persona ya puesto. */
+    const docDePuerta = (doc: LicitacionDetectada) => ({
+      id_secop: null,
+      url_proceso: URL,
+      numero_proceso: doc.numero_proceso,
+      entidad: { ...doc.entidad, departamento: '', ciudad: '', nit: '' },
+      objeto: doc.objeto,
+      presupuesto_oficial: doc.presupuesto_oficial,
+      estado: 'admitida',
+      revisado_por: 'una-persona',
+    } as unknown as Partial<LicitacionDetectada>)
+
+    /** La misma fila, pero con el `url_proceso` del dato abierto apuntando al NTC. */
+    const conUrl = (r: { doc: LicitacionDetectada; meta: { doc_id: string } }) => ({
+      ...r, doc: { ...r.doc, url_proceso: URL },
+    })
+
+    const unaFila = () => {
+      const rep = reporte()
+      const r = rep.registros.find(x => !bajoElPiso(x.doc.presupuesto_oficial))
+      expect(r, 'la fixture trae al menos uno sobre el piso').toBeDefined()
+      return conUrl(r!)
+    }
+
+    it('lo reconoce por el NTC y lo REFRESCA en vez de crearlo', () => {
+      const r = unaFila()
+      const existentes = new Map([['puerta_CO1_NTC_11408169', docDePuerta(r.doc)]])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE, [],
+        indiceAdopcion(existentes))
+      expect(plan.crear, 'no crea el gemelo').toEqual([])
+      expect(plan.adopciones.adoptados).toEqual([
+        { doc_id: 'puerta_CO1_NTC_11408169', por: 'notice_uid' },
+      ])
+      // Refresca el documento DEL BOTÓN, por su propio id.
+      expect(plan.refrescar.map(x => x.doc_id)).toEqual(['puerta_CO1_NTC_11408169'])
+    })
+
+    it('adoptar COMPLETA el documento y no pisa lo que escribió una persona', () => {
+      // El botón no ve el departamento; el dato abierto sí. Adoptar es
+      // completar. Lo que la persona decidió —el estado, quién revisó— no
+      // está entre los campos refrescables y por eso no aparece en el patch.
+      const r = unaFila()
+      const existentes = new Map([['puerta_CO1_NTC_11408169', docDePuerta(r.doc)]])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE, [],
+        indiceAdopcion(existentes))
+      const patch = plan.refrescar[0].patch as Record<string, unknown>
+      expect(Object.keys(patch)).not.toContain('estado')
+      expect(Object.keys(patch)).not.toContain('revisado_por')
+      expect(Object.keys(patch)).not.toContain('puerta')
+    })
+
+    it('el piso NO lo descarta: un documento que ya existe no se vuelve a juzgar', () => {
+      // El caso que más importa: la persona admitió un proceso de $6M por el
+      // botón. Si el piso se preguntara antes de adoptar, ese documento se
+      // quedaría sin refrescar para siempre, y encima en silencio.
+      const rep = reporte()
+      const r = conUrl(rep.registros.find(x => bajoElPiso(x.doc.presupuesto_oficial))!)
+      const existentes = new Map([['puerta_CO1_NTC_11408169', docDePuerta(r.doc)]])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE, [],
+        indiceAdopcion(existentes))
+      expect(plan.adopciones.adoptados).toHaveLength(1)
+      expect(plan.excluidos_por_piso.procesos).toBe(0)
+      expect(plan.crear).toEqual([])
+    })
+
+    it('si cambió la FASE, lo reconoce por entidad + número sin sufijo', () => {
+      // Sin NTC en el documento guardado (url vacía), queda el emparejamiento
+      // por texto. Es el respaldo, no la vía principal.
+      const r = unaFila()
+      const sinUrl = { ...docDePuerta(r.doc), url_proceso: '' }
+      const existentes = new Map([['puerta_X', sinUrl]])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE, [],
+        indiceAdopcion(existentes))
+      expect(plan.adopciones.adoptados).toEqual([
+        { doc_id: 'puerta_X', por: 'entidad_referencia' },
+      ])
+      expect(plan.crear).toEqual([])
+    })
+
+    it('ANTE LA DUDA no fusiona Y TAMPOCO crea', () => {
+      // Dos documentos con la misma clave: fusionar mezclaría dos procesos y
+      // es irreversible; crear dejaría el duplicado. Se cuenta y lo mira una
+      // persona.
+      const r = unaFila()
+      const a = { ...docDePuerta(r.doc), url_proceso: '' }
+      const existentes = new Map([['puerta_A', a], ['puerta_B', { ...a }]])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE, [],
+        indiceAdopcion(existentes))
+      expect(plan.crear).toEqual([])
+      expect(plan.refrescar).toEqual([])
+      expect(plan.adopciones.adoptados).toEqual([])
+      expect(plan.adopciones.dudosas).toHaveLength(1)
+      expect(plan.adopciones.dudosas[0].doc_ids).toEqual(['puerta_A', 'puerta_B'])
+    })
+
+    it('un documento nacido del RADAR no entra al índice de adopción', () => {
+      // Tiene `id_secop`: ya se encuentra por su doc id. Indexarlo acá sería
+      // una segunda forma de emparejarlo, con la posibilidad de que las dos
+      // no coincidan.
+      const rep = reporte()
+      const existentes = new Map(rep.registros.map(r => [r.meta.doc_id, r.doc]))
+      const ix = indiceAdopcion(existentes)
+      expect(ix.por_notice_uid.size).toBe(0)
+      expect(ix.por_entidad_referencia.size).toBe(0)
+    })
+
+    it('sin índice de adopción el comportamiento es el de siempre', () => {
+      // La adopción es opt-in: el parámetro por defecto no cambia nada, y eso
+      // es lo que permitió meterla sin tocar a los callers que no adoptan.
+      const r = unaFila()
+      const existentes = new Map([['puerta_CO1_NTC_11408169', docDePuerta(r.doc)]])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE)
+      expect(plan.crear).toHaveLength(1)
+      expect(plan.adopciones.adoptados).toEqual([])
+    })
   })
 
   it('con todo ya escrito e idéntico, NO se escribe nada', () => {

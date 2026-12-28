@@ -92,6 +92,7 @@ import {
 } from '../../src/utils/sigp/radarRutas'
 import {
   evaluarVentana, evaluarVolumen, cuantosCrearia, planearEscritura, construirRegistroCorrida,
+  indiceAdopcion,
   marcaSiguiente, sellarParaEscritura, fechasATimestamp, avanzarEstadoRadar,
   resolverPorPortafolio,
   resumenLegible, ACTOR_RADAR, ESTADO_RADAR_INICIAL,
@@ -471,10 +472,25 @@ async function corridaDelRadar(): Promise<void> {
     reporte.registros_solo_refresco, new Set(existentes.keys()), docIdPorPortafolio)
 
   // ── 5. Guarda de volumen ──
+  // ADOPCIÓN INVERSA: índice armado en memoria sobre la colección que ya se
+  // leyó entera, igual que `docIdPorPortafolio`. Cuesta un recorrido y evita
+  // que el radar duplique lo que una persona ya metió por el botón.
+  const adopcion = indiceAdopcion(existentes)
+
   // El plan es puro y se arma antes de la guarda para que también una corrida
   // detenida deje cuántos excluyó el piso de presupuesto.
   const plan = planearEscritura(
-    resuelto.registros, existentes, hoyIso, resueltoRefresco.registros)
+    resuelto.registros, existentes, hoyIso, resueltoRefresco.registros, adopcion)
+  if (plan.adopciones.adoptados.length > 0 || plan.adopciones.dudosas.length > 0) {
+    logger.info('radar: adopción de documentos nacidos del botón', {
+      adoptados: plan.adopciones.adoptados.length,
+      por_notice_uid: plan.adopciones.adoptados.filter(a => a.por === 'notice_uid').length,
+      por_entidad_referencia:
+        plan.adopciones.adoptados.filter(a => a.por === 'entidad_referencia').length,
+      // Las dudosas son las que necesitan una persona: ni fusionadas ni creadas.
+      dudosas: plan.adopciones.dudosas,
+    })
+  }
   if (plan.refresco_fuera_de_filtro.refrescados > 0
       || plan.refresco_fuera_de_filtro.no_creados > 0) {
     logger.info('radar: refrescados fuera del filtro de nacimiento', plan.refresco_fuera_de_filtro)
@@ -484,7 +500,8 @@ async function corridaDelRadar(): Promise<void> {
   // licitacion como dos nacimientos inflaria la guarda justo cuando el arreglo
   // esta haciendo su trabajo.
   const volumen = evaluarVolumen(
-    cuantosCrearia({ registros: resuelto.registros }, new Set(existentes.keys()), hoyIso),
+    cuantosCrearia({ registros: resuelto.registros }, new Set(existentes.keys()), hoyIso,
+      adopcion),
     ventana,
     { autorizado_manual: estado.autorizado_manual === true },
   )

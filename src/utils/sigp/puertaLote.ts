@@ -64,8 +64,10 @@
  *  3. ¿Sin identificador? → `por_verificar`. Sin `CO1.NTC` no hay forma de
  *     saber si es nuevo, y crear a ciegas es crear un duplicado.
  *  4. ¿Qué dice el filtro por objeto? → `excluido` / `por_verificar` / sigue.
- *  5. ¿Está bajo el piso de presupuesto? → `excluido`. Después del objeto
- *     porque una cuantía ausente NO excluye y el objeto sí decide solo.
+ *  5. ¿Está bajo el piso de presupuesto? → `excluido` si no lo admitiría
+ *     ninguna zona; `por_verificar` si depende de cuál sea (el buscador no
+ *     publica el departamento). Después del objeto porque una cuantía
+ *     ausente NO excluye y el objeto sí decide solo.
  *  6. Nace.
  *
  * Nada de esto escribe. Devuelve un PLAN, y la persona lo confirma.
@@ -73,7 +75,41 @@
 
 import { leerObjeto, type VeredictoObjeto } from './filtroObjeto'
 import { normalizarObjeto } from '../../types/sigp/vocabularioNeg'
-import { PISO_PRESUPUESTO_COP } from './secopMapeo'
+import { PISO_POR_ZONA_COP } from './semaforo'
+
+/**
+ * ── EL PISO QUE LA PUERTA PUEDE APLICAR, Y POR QUÉ NO ES EL DEL RADAR ──
+ *
+ * Desde A0 (27-dic-2026) el piso de presupuesto depende de la ZONA: $20M en
+ * Bogotá/Cundinamarca/Boyacá, $80M en Antioquia y el Caribe, y en el resto
+ * del país manda el umbral MiPyme. El radar lo aplica con el
+ * `departamento_entidad` del dato abierto.
+ *
+ * **El buscador público no publica el departamento.** Su tabla trae entidad,
+ * referencia, objeto, fase, publicación, ofertas, cuantía y estado — y nada
+ * más (verificado contra el parser de la extensión). Deducirlo del nombre de
+ * la entidad es justo el error que la medición de producción ya destapó: un
+ * proceso quedó marcado como «de cómputo» porque la entidad se llama
+ * *Computadores para Educar*. El nombre de quien contrata no dice dónde.
+ *
+ * Así que la puerta aplica lo único que puede afirmar sin el dato:
+ *
+ *  · por debajo del piso MÁS BAJO de todas las zonas → **excluido**. Ahí no
+ *    hay duda posible: ninguna zona lo admitiría.
+ *  · entre ese piso y el MÁS ALTO → **«Por verificar»**, no excluido. Sin el
+ *    departamento no se sabe si vale $30M en Cundinamarca (entra) o $30M en
+ *    Antioquia (no nace). Es el mismo principio que la adopción inversa: ante
+ *    la duda no se decide solo, decide la persona — que además está mirando
+ *    el plan y sí ve de qué entidad se trata.
+ *  · por encima del más alto → sigue, lo decide el objeto.
+ *
+ * Los dos números SALEN de `PISO_POR_ZONA_COP`: si mañana una zona cambia su
+ * piso, la banda de duda se mueve sola. Fijarlos acá a mano sería tener dos
+ * fuentes para una sola decisión.
+ */
+const PISOS_DE_ZONA = Object.values(PISO_POR_ZONA_COP).filter(v => v > 0)
+export const PISO_MINIMO_COP = Math.min(...PISOS_DE_ZONA)
+export const PISO_MAXIMO_COP = Math.max(...PISOS_DE_ZONA)
 
 /** Tope de filas de un lote. Más que esto no es un turno: es un error. */
 export const MAX_FILAS_LOTE = 120
@@ -433,12 +469,26 @@ export function planearLote(
     }
 
     // 5. El piso de presupuesto. Una cuantía ausente NO excluye.
-    if (fila.cuantia_cop !== null && fila.cuantia_cop < PISO_PRESUPUESTO_COP) {
+    //    Ver el bloque del piso arriba: sin departamento la puerta solo puede
+    //    afirmar lo que vale en TODAS las zonas, y la banda intermedia va a
+    //    «Por verificar» en vez de decidirse sola.
+    if (fila.cuantia_cop !== null && fila.cuantia_cop < PISO_MINIMO_COP) {
       renglones.push({
         destino: 'excluido', fila, familia: null,
         es_interventoria: l.es_interventoria,
-        motivo: 'bajo el piso de presupuesto: '
+        motivo: 'bajo el piso de presupuesto de cualquier zona: '
           + `${fila.cuantia_cop.toLocaleString('es-CO')} COP`,
+        ya_estaba_en: null, campos_descartados,
+      })
+      continue
+    }
+    if (fila.cuantia_cop !== null && fila.cuantia_cop < PISO_MAXIMO_COP) {
+      renglones.push({
+        destino: 'por_verificar', fila, familia: null,
+        es_interventoria: l.es_interventoria,
+        motivo: `${fila.cuantia_cop.toLocaleString('es-CO')} COP: entra en `
+          + 'Bogotá, Cundinamarca o Boyacá, pero no en Antioquia ni el Caribe. '
+          + 'El buscador no dice el departamento — decide quien revisa.',
         ya_estaba_en: null, campos_descartados,
       })
       continue
