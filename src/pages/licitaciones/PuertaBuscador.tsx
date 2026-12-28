@@ -238,6 +238,43 @@ export default function PuertaBuscador() {
             )}
           </div>
 
+          {/* ── A QUIÉNES GASTARLES UNA FICHA (D del 27-dic-2026) ──────────
+              La extensión lee como máximo 8 fichas por turno y el panel decide
+              cuáles. La puerta ya sabe cuáles valen la pena: los que quedaron
+              en «Por verificar» solo porque no se supo el departamento y su
+              cuantía cae en la franja donde la zona decide. Una ficha ahí
+              convierte una duda en una decisión; en cualquier otro renglón se
+              gasta en algo que ya estaba resuelto. */}
+          {plan.fichas_sugeridas.length > 0 && (
+            <div className="bg-white border rounded-lg p-4">
+              <p className="text-sm text-gray-800">
+                <strong>{fmt(plan.fichas_sugeridas.length)}</strong>{' '}
+                {plan.fichas_sugeridas.length === 1
+                  ? 'proceso quedaría resuelto' : 'procesos quedarían resueltos'}{' '}
+                con su ficha pública: están en la franja donde la zona decide el
+                piso y no se supo el departamento. Van de mayor a menor cuantía.
+              </p>
+              <ul className="mt-2 space-y-1">
+                {plan.fichas_sugeridas.map(id => {
+                  const r = plan.renglones.find(x => x.fila?.notice_uid === id)
+                  return (
+                    <li key={id} className="text-xs text-gray-600">
+                      {r?.fila?.referencia_sin_fase ?? id}
+                      {r?.fila?.cuantia_cop != null
+                        && ` · ${fmt(r.fila.cuantia_cop)} COP`}
+                      {r?.fila?.url_ficha != null && (
+                        <a href={r.fila.url_ficha} target="_blank" rel="noopener noreferrer"
+                          className="ml-2 text-brand-700 hover:underline">
+                          ficha en SECOP ↗
+                        </a>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )}
+
           {escrito !== null && (
             <div className="bg-brand-50 border border-brand-200 rounded-lg p-4">
               <p className="text-sm text-brand-800">

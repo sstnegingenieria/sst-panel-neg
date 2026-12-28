@@ -11,13 +11,19 @@ import { describe, it, expect } from 'vitest'
 import {
   MAX_FILAS_LOTE, noticeUidValido, urlFichaDe, validarFila, noticeUidDeUrl,
   claveEntidadReferencia, indicePorNoticeUid, planearLote,
-  PISO_MINIMO_COP, PISO_MAXIMO_COP,
+  PISO_MINIMO_COP, PISO_MAXIMO_COP, MAX_FICHAS_TURNO,
   desdeDelLote,
   type DocExistente, type LoteCrudo,
 } from '../puertaLote'
 import { PISO_POR_ZONA_COP } from '../semaforo'
 
 const BANDEJA_VACIA = indicePorNoticeUid([])
+
+/**
+ * Una entidad cuyo nombre NO dice dónde queda: ni departamento, ni municipio
+ * al final. Es el caso «sin zona», que antes de D (27-dic-2026) era el único.
+ */
+const SIN_LUGAR = 'FONDO ROTATORIO DE LA REGISTRADURIA NACIONAL DEL ESTADO CIVIL'
 
 /** Una fila sana, para torcerle una cosa a la vez. */
 function fila(extra: Record<string, unknown> = {}) {
@@ -248,9 +254,12 @@ describe('puerta · el plan, fila por fila', () => {
   })
 
   it('bajo el piso de presupuesto se excluye, con la cifra en el motivo', () => {
+    // La entidad de la fila es la Alcaldía de Chía: la zona SÍ se sabe
+    // (Cundinamarca, piso $20M) y el motivo lo dice completo.
     const p = planearLote(lote([fila({ cuantia_cop: 12_000_000 })]), BANDEJA_VACIA)
     expect(p.excluidos).toBe(1)
-    expect(p.renglones[0].motivo).toContain('piso de presupuesto')
+    expect(p.renglones[0].motivo).toContain('piso de 20.000.000')
+    expect(p.renglones[0].motivo).toContain('Cundinamarca')
     expect(p.renglones[0].motivo).toContain('12.000.000')
   })
 
@@ -272,30 +281,34 @@ describe('puerta · el plan, fila por fila', () => {
     })
 
     it('bajo el piso MÁS BAJO se excluye: ninguna zona lo admitiría', () => {
+      // SIN zona: una entidad del orden nacional no dice dónde queda nada.
       const p = planearLote(
-        lote([fila({ cuantia_cop: PISO_MINIMO_COP - 1 })]), BANDEJA_VACIA)
+        lote([fila({ cuantia_cop: PISO_MINIMO_COP - 1, entidad: SIN_LUGAR })]),
+        BANDEJA_VACIA)
       expect(p.excluidos).toBe(1)
       expect(p.renglones[0].motivo).toContain('cualquier zona')
     })
 
-    it('en la banda del medio NO se excluye: va a «Por verificar»', () => {
+    it('en la banda del medio SIN zona NO se excluye: va a «Por verificar»', () => {
       // $30M entra en Cundinamarca y no nace en Antioquia. Sin departamento,
       // excluirlo sería botar trabajo real y admitirlo sería crear un
       // documento que el radar nunca habría creado.
-      const p = planearLote(lote([fila({ cuantia_cop: 30_000_000 })]), BANDEJA_VACIA)
+      const p = planearLote(
+        lote([fila({ cuantia_cop: 30_000_000, entidad: SIN_LUGAR })]), BANDEJA_VACIA)
       expect(p.por_verificar).toBe(1)
       expect(p.excluidos).toBe(0)
       expect(p.nuevos).toBe(0)
-      expect(p.renglones[0].motivo).toContain('no dice el departamento')
+      expect(p.renglones[0].motivo).toContain('No se pudo saber el departamento')
       expect(p.renglones[0].motivo).toContain('30.000.000')
     })
 
     it('el piso más bajo es INCLUSIVE, igual que en el radar', () => {
       // La asimetría de A0: el umbral MiPyme es estrictamente mayor, pero el
       // piso se dijo como «desde». Exactamente $20M no está bajo el piso —
-      // queda en la banda de duda, que es otra cosa.
+      // sin zona queda en la banda de duda, que es otra cosa.
       const p = planearLote(
-        lote([fila({ cuantia_cop: PISO_MINIMO_COP })]), BANDEJA_VACIA)
+        lote([fila({ cuantia_cop: PISO_MINIMO_COP, entidad: SIN_LUGAR })]),
+        BANDEJA_VACIA)
       expect(p.excluidos).toBe(0)
       expect(p.por_verificar).toBe(1)
     })
@@ -305,6 +318,68 @@ describe('puerta · el plan, fila por fila', () => {
         lote([fila({ cuantia_cop: PISO_MAXIMO_COP })]), BANDEJA_VACIA)
       expect(p.nuevos).toBe(1)
       expect(p.por_verificar).toBe(0)
+    })
+
+    it('con la zona conocida se aplica SU piso: $30M en Chía NACE', () => {
+      // Lo que cambió el 27-dic-2026 (D). Antes toda la franja de $20 a $80
+      // millones iba a «Por verificar» aunque el nombre de la entidad
+      // dijera clarísimo dónde queda.
+      const p = planearLote(lote([fila({ cuantia_cop: 30_000_000 })]), BANDEJA_VACIA)
+      expect(p.nuevos).toBe(1)
+      expect(p.por_verificar).toBe(0)
+      expect(p.renglones[0].departamento).toBe('Cundinamarca')
+    })
+
+    it('los mismos $30M en Antioquia NO nacen: su piso es $80M', () => {
+      const p = planearLote(
+        lote([fila({ cuantia_cop: 30_000_000, entidad: 'MUNICIPIO DE TURBO' })]),
+        BANDEJA_VACIA)
+      expect(p.excluidos).toBe(1)
+      expect(p.renglones[0].motivo).toContain('piso de 80.000.000')
+      expect(p.renglones[0].motivo).toContain('Antioquia')
+    })
+
+    it('la ficha manda sobre la entidad', () => {
+      // La dirección de ejecución dice dónde se hace el trabajo; el nombre de
+      // la entidad, dónde queda la entidad. Con las dos, gana la primera.
+      const p = planearLote(
+        lote([fila({ cuantia_cop: 30_000_000 })]), BANDEJA_VACIA,
+        { 'CO1.NTC.11408169': { direccion_ejecucion: 'Calle 50 # 10-20, Medellín' } },
+      )
+      expect(p.renglones[0].departamento).toBe('Antioquia')
+      expect(p.excluidos).toBe(1)
+      expect(p.renglones[0].motivo).toContain('en la ficha')
+    })
+
+    it('un lugar que está en varios departamentos no resuelve, y lo dice', () => {
+      const p = planearLote(
+        lote([fila({ cuantia_cop: 30_000_000, entidad: 'ALCALDIA DE ALBANIA' })]),
+        BANDEJA_VACIA)
+      expect(p.por_verificar).toBe(1)
+      expect(p.renglones[0].motivo).toContain('varios departamentos')
+    })
+
+    it('las fichas se piden primero para la franja sin zona, de mayor a menor', () => {
+      const p = planearLote(lote([
+        fila({ id_secop: 'CO1.NTC.1', cuantia_cop: 25_000_000, entidad: SIN_LUGAR }),
+        fila({ id_secop: 'CO1.NTC.2', cuantia_cop: 70_000_000, entidad: SIN_LUGAR }),
+        // Con zona conocida no hace falta ficha: ya está decidido.
+        fila({ id_secop: 'CO1.NTC.3', cuantia_cop: 30_000_000 }),
+        // Por encima del piso más alto tampoco: entra en cualquier zona.
+        fila({ id_secop: 'CO1.NTC.4', cuantia_cop: 900_000_000, entidad: SIN_LUGAR }),
+      ]), BANDEJA_VACIA)
+      expect(p.fichas_sugeridas).toEqual(['CO1.NTC.2', 'CO1.NTC.1'])
+    })
+
+    it('nunca pide más fichas de las que la extensión lee en un turno', () => {
+      const p = planearLote(lote(
+        Array.from({ length: 12 }, (_, i) => fila({
+          id_secop: `CO1.NTC.${i}`, referencia_sin_fase: `MC-${i}-2026`,
+          cuantia_cop: 21_000_000 + i, entidad: SIN_LUGAR,
+        })),
+      ), BANDEJA_VACIA)
+      expect(p.por_verificar).toBe(12)
+      expect(p.fichas_sugeridas).toHaveLength(MAX_FICHAS_TURNO)
     })
 
     it('el objeto manda ANTES que la cuantía: lo ajeno no va a verificar', () => {

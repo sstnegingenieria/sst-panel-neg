@@ -64,10 +64,11 @@
  *  3. ¿Sin identificador? → `por_verificar`. Sin `CO1.NTC` no hay forma de
  *     saber si es nuevo, y crear a ciegas es crear un duplicado.
  *  4. ¿Qué dice el filtro por objeto? → `excluido` / `por_verificar` / sigue.
- *  5. ¿Está bajo el piso de presupuesto? → `excluido` si no lo admitiría
- *     ninguna zona; `por_verificar` si depende de cuál sea (el buscador no
- *     publica el departamento). Después del objeto porque una cuantía
- *     ausente NO excluye y el objeto sí decide solo.
+ *  5. ¿Está bajo el piso de presupuesto DE SU ZONA? Con la zona conocida se
+ *     aplica su piso; sin zona, `excluido` solo si no lo admitiría ninguna, y
+ *     `por_verificar` en la franja que depende de cuál sea. Después del
+ *     objeto porque una cuantía ausente NO excluye y el objeto sí decide
+ *     solo.
  *  6. Nace.
  *
  * Nada de esto escribe. Devuelve un PLAN, y la persona lo confirma.
@@ -75,7 +76,8 @@
 
 import { leerObjeto, type VeredictoObjeto } from './filtroObjeto'
 import { normalizarObjeto } from '../../types/sigp/vocabularioNeg'
-import { PISO_POR_ZONA_COP } from './semaforo'
+import { PISO_POR_ZONA_COP, pisoDeZona, bajoElPisoDeZona, zonaDe } from './semaforo'
+import { zonaDelProceso } from './zonaTexto'
 
 /**
  * ── EL PISO QUE LA PUERTA PUEDE APLICAR, Y POR QUÉ NO ES EL DEL RADAR ──
@@ -87,12 +89,23 @@ import { PISO_POR_ZONA_COP } from './semaforo'
  *
  * **El buscador público no publica el departamento.** Su tabla trae entidad,
  * referencia, objeto, fase, publicación, ofertas, cuantía y estado — y nada
- * más (verificado contra el parser de la extensión). Deducirlo del nombre de
- * la entidad es justo el error que la medición de producción ya destapó: un
- * proceso quedó marcado como «de cómputo» porque la entidad se llama
- * *Computadores para Educar*. El nombre de quien contrata no dice dónde.
+ * más (verificado contra el parser de la extensión).
  *
- * Así que la puerta aplica lo único que puede afirmar sin el dato:
+ * ── DE DÓNDE SALE LA ZONA (D del 27-dic-2026) ───────────────────────────
+ * Del texto, en este orden: la DIRECCIÓN DE EJECUCIÓN de la ficha pública
+ * cuando alguien ya la leyó, y si no, el MUNICIPIO en el nombre de la
+ * entidad — siempre que ese municipio exista en un solo departamento y el
+ * nombre TERMINE en él. Lo resuelve `zonaTexto.ts`, que explica por qué es
+ * tan estricto; el resumen es que un piso equivocado descarta en silencio.
+ *
+ * Esto NO contradice la advertencia vieja de este bloque («el nombre de quien
+ * contrata no dice dónde», escrita por el proceso que salió marcado como «de
+ * cómputo» porque la entidad se llama *Computadores para Educar*): esa era
+ * sobre deducir EL OBJETO del nombre de la entidad, que sigue prohibido. El
+ * municipio de una alcaldía sí dice dónde está la alcaldía, y cuando no se
+ * puede saber, la respuesta sigue siendo «Por verificar».
+ *
+ * Sin zona, la puerta aplica lo único que puede afirmar sin el dato:
  *
  *  · por debajo del piso MÁS BAJO de todas las zonas → **excluido**. Ahí no
  *    hay duda posible: ninguna zona lo admitiría.
@@ -106,6 +119,10 @@ import { PISO_POR_ZONA_COP } from './semaforo'
  * Los dos números SALEN de `PISO_POR_ZONA_COP`: si mañana una zona cambia su
  * piso, la banda de duda se mueve sola. Fijarlos acá a mano sería tener dos
  * fuentes para una sola decisión.
+ *
+ * Y CON la zona conocida no se usa ninguno de los dos: se usa `pisoDeZona`,
+ * el mismo del radar. Dos caminos para una misma pregunta serían dos
+ * criterios, y el día que uno cambie nadie se entera de que el otro no.
  */
 const PISOS_DE_ZONA = Object.values(PISO_POR_ZONA_COP).filter(v => v > 0)
 export const PISO_MINIMO_COP = Math.min(...PISOS_DE_ZONA)
@@ -113,6 +130,22 @@ export const PISO_MAXIMO_COP = Math.max(...PISOS_DE_ZONA)
 
 /** Tope de filas de un lote. Más que esto no es un turno: es un error. */
 export const MAX_FILAS_LOTE = 120
+
+/**
+ * Cuántas fichas pide la puerta como mucho. Es el tope del CONTRATO de la
+ * extensión (8 por turno): pedir más sería pedir lo que no se va a leer, y la
+ * extensión las descarta en silencio.
+ */
+export const MAX_FICHAS_TURNO = 8
+
+/** Cómo se llama cada zona en pantalla, para explicar un piso sin un mapa. */
+const ETIQUETA_ZONA: Readonly<Record<string, string>> = {
+  principal: 'zona principal',
+  ampliada: 'zona ampliada',
+  viaje: 'zona con viaje',
+  resto: 'resto del país',
+  fuera: 'fuera del territorio',
+}
 
 /** El dominio oficial. El `url_ficha` se reconstruye, nunca se copia. */
 const BASE_FICHA =
@@ -176,10 +209,31 @@ export interface Renglon {
   readonly ya_estaba_en: string | null
   /** Campos que la validación tuvo que descartar, para poder auditarla. */
   readonly campos_descartados: readonly string[]
+  /**
+   * El departamento que se pudo leer del texto (D del 27-dic-2026), o `null`
+   * cuando no se supo. Es DERIVADO y solo informativo: lo que decide es el
+   * piso que ya se aplicó. Se incluye para que la pantalla pueda decir «se
+   * tomó de la entidad» y alguien lo pueda desmentir.
+   */
+  readonly departamento?: string | null
 }
 
 export interface PlanLote {
   readonly turno_id: string
+  /**
+   * Los identificadores a los que conviene gastarles una ficha, EN ORDEN.
+   *
+   * La extensión lee como máximo 8 fichas por turno y el panel decide
+   * cuáles. La instrucción fijó la prioridad: primero los que quedaron en
+   * «Por verificar» PORQUE NO SE SUPO LA ZONA y su cuantía cae en la franja
+   * donde la zona decide ($20 a $80 millones). Son exactamente los casos
+   * donde una ficha convierte una duda en una decisión; gastarla en otra
+   * cosa es gastarla en algo que ya estaba resuelto.
+   *
+   * Van de mayor a menor cuantía: si no alcanzan las 8, que se resuelvan
+   * primero los que más plata mueven.
+   */
+  readonly fichas_sugeridas: readonly string[]
   readonly leidos: number
   readonly nuevos: number
   readonly ya_estaban: number
@@ -415,6 +469,12 @@ function frase(p: {
 export function planearLote(
   lote: LoteCrudo,
   bandeja: IndiceBandeja,
+  /**
+   * Las fichas YA leídas, por identificador del aviso. Su dirección de
+   * ejecución es la primera fuente de la zona. Vacío mientras nadie haya
+   * pedido ninguna, que es el caso normal del primer turno.
+   */
+  fichas: Readonly<Record<string, { direccion_ejecucion?: string | null }>> = {},
 ): PlanLote {
   const turno_id = texto(lote.turno_id, 80) || '(sin turno)'
   const crudas = Array.isArray(lote.procesos) ? lote.procesos : null
@@ -430,6 +490,8 @@ export function planearLote(
 
   const renglones: Renglon[] = []
   const vistosEnElLote = new Set<string>()
+  /** `[notice_uid, cuantía]` de los que una ficha convertiría en decisión. */
+  const pidenFicha: [string, number][] = []
 
   for (const cruda of crudas) {
     if (cruda === null || typeof cruda !== 'object') {
@@ -514,27 +576,51 @@ export function planearLote(
     }
 
     // 5. El piso de presupuesto. Una cuantía ausente NO excluye.
-    //    Ver el bloque del piso arriba: sin departamento la puerta solo puede
-    //    afirmar lo que vale en TODAS las zonas, y la banda intermedia va a
-    //    «Por verificar» en vez de decidirse sola.
-    if (fila.cuantia_cop !== null && fila.cuantia_cop < PISO_MINIMO_COP) {
+    //    Ver el bloque del piso arriba: la zona sale del texto (la dirección
+    //    de ejecución de la ficha, o el municipio en el nombre de la
+    //    entidad). Con zona se aplica SU piso, el mismo del radar; sin zona,
+    //    la puerta solo afirma lo que vale en TODAS las zonas y la franja
+    //    intermedia va a «Por verificar» en vez de decidirse sola.
+    const zona = zonaDelProceso({
+      direccion_ejecucion: fila.notice_uid !== null
+        ? fichas[fila.notice_uid]?.direccion_ejecucion ?? null
+        : null,
+      entidad: fila.entidad,
+    })
+    const comun = {
+      fila, familia: null, es_interventoria: l.es_interventoria,
+      ya_estaba_en: null, campos_descartados, departamento: zona.departamento,
+    }
+
+    if (fila.cuantia_cop !== null && zona.departamento !== null) {
+      if (bajoElPisoDeZona(zona.departamento, fila.cuantia_cop)) {
+        renglones.push({
+          ...comun, destino: 'excluido',
+          motivo: `${fila.cuantia_cop.toLocaleString('es-CO')} COP: por debajo `
+            + `del piso de ${pisoDeZona(zona.departamento).toLocaleString('es-CO')} `
+            + `de ${zona.departamento} (${ETIQUETA_ZONA[zonaDe(zona.departamento)]}), `
+            + `leído ${zona.origen === 'ficha' ? 'en la ficha' : 'del nombre de la entidad'}`,
+        })
+        continue
+      }
+      // Zona conocida y por encima de su piso: ya no hay nada que verificar.
+    } else if (fila.cuantia_cop !== null && fila.cuantia_cop < PISO_MINIMO_COP) {
       renglones.push({
-        destino: 'excluido', fila, familia: null,
-        es_interventoria: l.es_interventoria,
+        ...comun, destino: 'excluido',
         motivo: 'bajo el piso de presupuesto de cualquier zona: '
           + `${fila.cuantia_cop.toLocaleString('es-CO')} COP`,
-        ya_estaba_en: null, campos_descartados,
       })
       continue
-    }
-    if (fila.cuantia_cop !== null && fila.cuantia_cop < PISO_MAXIMO_COP) {
+    } else if (fila.cuantia_cop !== null && fila.cuantia_cop < PISO_MAXIMO_COP) {
+      if (fila.notice_uid !== null) pidenFicha.push([fila.notice_uid, fila.cuantia_cop])
       renglones.push({
-        destino: 'por_verificar', fila, familia: null,
-        es_interventoria: l.es_interventoria,
+        ...comun, destino: 'por_verificar',
         motivo: `${fila.cuantia_cop.toLocaleString('es-CO')} COP: entra en `
           + 'Bogotá, Cundinamarca o Boyacá, pero no en Antioquia ni el Caribe. '
-          + 'El buscador no dice el departamento — decide quien revisa.',
-        ya_estaba_en: null, campos_descartados,
+          + (zona.ambiguo
+            ? 'El texto nombra un lugar que está en varios departamentos'
+            : 'No se pudo saber el departamento')
+          + ' — lo resuelve la ficha o quien revisa.',
       })
       continue
     }
@@ -542,7 +628,7 @@ export function planearLote(
     renglones.push({
       destino: 'nace', fila, familia: l.familia,
       es_interventoria: l.es_interventoria, motivo: null,
-      ya_estaba_en: null, campos_descartados,
+      ya_estaba_en: null, campos_descartados, departamento: zona.departamento,
     })
   }
 
@@ -557,6 +643,10 @@ export function planearLote(
   }
   return {
     turno_id, ...p, renglones,
+    fichas_sugeridas: pidenFicha
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, MAX_FICHAS_TURNO)
+      .map(([id]) => id),
     rechazado: false, motivo_rechazo: null,
     resumen: frase(p),
     // Solo es «sin novedades» si además no llegó NINGUNA fila: un lote con
@@ -570,7 +660,7 @@ export function planearLote(
 function rechazo(turno_id: string, motivo: string): PlanLote {
   return {
     turno_id, leidos: 0, nuevos: 0, ya_estaban: 0, excluidos: 0,
-    por_verificar: 0, malformadas: 0, renglones: [],
+    por_verificar: 0, malformadas: 0, renglones: [], fichas_sugeridas: [],
     rechazado: true, motivo_rechazo: motivo,
     resumen: `No se recibió nada: ${motivo}`,
     sin_novedades: false, falla: null, cubierto_desde_iso: null,
