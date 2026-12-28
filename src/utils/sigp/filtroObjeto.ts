@@ -321,6 +321,19 @@ export const ANCLAS_NEG: readonly string[] = [
  *
  * Por eso esta lista no mete a nadie: solo impide que el objeto salga DIRECTO.
  * Lo más lejos que llega un objeto que la nombra es «por verificar».
+ *
+ * ⚠ NO EN UNA COMPRA DE REPUESTOS O EQUIPOS (corrección del 27-dic-2026).
+ * La instalación cuenta cuando es el SUJETO DEL TRABAJO, no cuando aparece como
+ * destino de una compra: «ADQUISICIÓN DE REPUESTOS Y ACCESORIOS PARA EQUIPOS DE
+ * CÓMPUTO E INFRAESTRUCTURA TECNOLÓGICA» son equipos sueltos, que sí salen, y
+ * estuvo pidiendo lectura por tener la palabra al final.
+ *
+ * Lo que separa los dos casos es el VERBO, no la posición. Se probó con la
+ * posición —exigir que la instalación se nombrara antes de la familia— y
+ * descartaba un caso real del Radar vivo: «mantenimiento preventivo y
+ * correctivo … para el aire acondicionado instalado en el Centro de Cómputo»,
+ * que es exactamente el trabajo de NEG. Ahí el centro de cómputo va al final y
+ * el objeto igual es un trabajo sobre él. Ver `esSoloUnaCompra`.
  */
 export const INSTALACIONES_TECNOLOGICAS: readonly string[] = [
   'DATACENTER', 'DATA CENTER', 'CENTRO DE COMPUTO', 'CENTROS DE COMPUTO',
@@ -378,6 +391,41 @@ const INFRAESTRUCTURA_AJENA: readonly string[] = [
  * regla de apertura.
  */
 const PALABRAS_DE_APERTURA = 8
+
+/**
+ * Verbos que hacen de un objeto UNA COMPRA y nada más.
+ *
+ * Se usan en negativo: un objeto que solo compra no «trabaja sobre» la
+ * instalación que nombra, aunque la nombre. `DOTACION` entra porque es como se
+ * llama la compra de mobiliario y equipo en medio país.
+ */
+const VERBOS_DE_COMPRA: readonly string[] = [
+  'ADQUISICION', 'ADQUISICIONES', 'ADQUIRIR', 'COMPRA', 'COMPRAS', 'COMPRAR',
+  'SUMINISTRO', 'SUMINISTROS', 'SUMINISTRAR', 'DOTACION', 'DOTACIONES',
+] as const
+
+/**
+ * Verbos de trabajo sobre algo que ya existe. Basta UNO para que el objeto deje
+ * de ser «solo una compra»: un suministro CON instalación o mantenimiento es un
+ * trabajo, y quien lo lea decide.
+ */
+const VERBOS_DE_TRABAJO: readonly string[] = [
+  'MANTENIMIENTO', 'MANTENIMIENTOS', 'ADECUACION', 'ADECUACIONES',
+  'MEJORAMIENTO', 'MEJORAMIENTOS', 'CONSTRUCCION', 'CONSTRUCCIONES',
+  'INSTALACION', 'INSTALACIONES', 'REPARACION', 'REPARACIONES',
+  'MODERNIZACION', 'REMODELACION', 'REPOTENCIACION', 'MONTAJE', 'MONTAJES',
+  'OBRA', 'OBRAS', 'INTERVENTORIA',
+] as const
+
+/**
+ * El objeto COMPRA y no hace nada más. Es la frontera entre «equipos sueltos»
+ * —que salen, aunque el destino sea un centro de cómputo— y «trabajo sobre una
+ * instalación tecnológica», que pide lectura.
+ */
+export function esSoloUnaCompra(norm: string): boolean {
+  return primerIndice(norm, VERBOS_DE_COMPRA) >= 0
+    && primerIndice(norm, VERBOS_DE_TRABAJO) < 0
+}
 
 /**
  * CONECTORES SUBORDINANTES
@@ -655,7 +703,7 @@ export function leerObjeto(objeto: string | null | undefined): LecturaObjeto {
   //    de cómputo NOMBRADO COMO INSTALACIÓN nunca sale directo — NEG trabaja
   //    ahí (eléctrico, climatización, UPS, obra del cuarto). Equipos sueltos
   //    de cómputo sí salen: para eso la frase tiene que nombrar el centro.
-  if (primerIndice(norm, INSTALACIONES_TECNOLOGICAS) >= 0) {
+  if (primerIndice(norm, INSTALACIONES_TECNOLOGICAS) >= 0 && !esSoloUnaCompra(norm)) {
     return {
       veredicto: 'por_verificar',
       familia: familia.clave,

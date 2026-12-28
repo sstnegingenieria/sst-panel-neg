@@ -19,8 +19,9 @@ import { describe, it, expect } from 'vitest'
 import {
   avisoPorObjeto,
   FAMILIAS_AJENAS, ANCLAS_NEG, CONECTORES_SUBORDINANTES,
-  CLAVES_FAMILIAS_AJENAS, leerObjeto, objetoIlegible,
+  CLAVES_FAMILIAS_AJENAS, leerObjeto, objetoIlegible, esSoloUnaCompra,
 } from '../filtroObjeto'
+import { normalizarObjeto } from '../../../types/sigp/vocabularioNeg'
 
 describe('filtro por objeto · el caso que motivó el diseño', () => {
   it('«mantenimiento de ascensores» SALE', () => {
@@ -576,6 +577,40 @@ describe('filtro por objeto · el objeto EMPIEZA por obra de infraestructura', (
       + 'SUMINISTRO DE COMPUTADORES')
     expect(r.veredicto).toBe('por_verificar')
     expect(r.motivo).toContain('centro de cómputo o datacenter')
+  })
+
+  it('pero no cuando el objeto SOLO COMPRA: son equipos sueltos', () => {
+    // El caso real `STD-MC-CV-009-2026`: la instalación es el destino de una
+    // compra de repuestos, no el trabajo.
+    const r = leerObjeto('ADQUISICION DE REPUESTOS Y ACCESORIOS PARA EQUIPOS DE '
+      + 'COMPUTO E INFRAESTRUCTURA TECNOLOGICA DE LAS ENTIDADES DEL MUNICIPIO')
+    expect(r.veredicto).toBe('fuera_por_objeto')
+    expect(r.familia).toBe('computo')
+  })
+
+  it('un suministro pelado para un datacenter tampoco rescata', () => {
+    const r = leerObjeto('SUMINISTRO DE COMPUTADORES PARA EL DATA CENTER DE LA ENTIDAD')
+    expect(r.veredicto).toBe('fuera_por_objeto')
+  })
+
+  it('CLAVE: pero el TRABAJO sobre un centro de cómputo sí pide lectura', () => {
+    // Caso real del Radar vivo (`SDMUJER-MC-016-2026`), y la razón de que la
+    // regla mire el verbo y no la posición: el centro de cómputo va al final y
+    // el objeto es exactamente el trabajo de NEG.
+    const r = leerObjeto('Prestar el servicio de mantenimiento preventivo y '
+      + 'correctivo incluido repuestos, para el aire acondicionado instalado en '
+      + 'el Centro de Cómputo de la Sede Central')
+    expect(r.veredicto).toBe('por_verificar')
+    expect(r.motivo).toContain('centro de cómputo o datacenter')
+  })
+
+  it('un suministro CON instalación ya no es «solo una compra»', () => {
+    expect(esSoloUnaCompra(normalizarObjeto(
+      'ADQUISICION DE REPUESTOS PARA EQUIPOS DE COMPUTO'))).toBe(true)
+    expect(esSoloUnaCompra(normalizarObjeto(
+      'SUMINISTRO E INSTALACION DE EQUIPOS DE COMPUTO'))).toBe(false)
+    expect(esSoloUnaCompra(normalizarObjeto(
+      'MANTENIMIENTO DE EQUIPOS DE COMPUTO'))).toBe(false)
   })
 
   it('«infraestructura» a secas NO es ancla fuera de la apertura', () => {
