@@ -49,7 +49,7 @@ son código que ya está en `main` y solo espera el deploy.
 | 10 | **La guarda de ventana aguas arriba** | en `main`, **`a0b24a1`** (PR #251) — *necesita deploy* |
 | 11 | **Deploy del codebase `radar`** con #251 + #252 | **acto de Giovanny** — §3-bis, paso 3 |
 | 12 | **Acto de la marca** — `{ marca, solape_dias: 14 }` | **acto de Giovanny** — §3-bis, paso 4. Se hace a mano en la consola — §3-bis, paso 4 |
-| 13 | **Restitución del solape** — la escalera `4 → 14 → 24 → 34 → 45` | el primer escalón va junto al acto de texto — §3-ter |
+| 13 | ~~**Restitución del solape** — la escalera `4 → 14 → 24 → 34 → 45`~~ | **SIN EFECTO (27-dic-2026).** El solape se queda en 14 — ver §7-bis |
 | 14 | **Barrido del backlog** de las filas sin fecha | diseño pendiente; ver §6 |
 
 ---
@@ -66,7 +66,7 @@ son código que ya está en `main` y solo espera el deploy.
      ↓
   (primera cosecha: 111 documentos)
      ↓
-  acto de restitución  { solape_dias: 45 }
+  y ahí se queda: 14 es el solape definitivo  (§7-bis)
 ```
 
 **Los dos actos de Giovanny van en una sentada, y la razón no es técnica.**
@@ -503,10 +503,12 @@ cada corrida. `ultima_corrida`, `corridas` y `acumulado` tampoco: son suyos.
 
 > **Por qué 14 y no 45 de una vez.** Medido con la lógica real: saltar directo
 > a 45 crearía **396 documentos** contra un tope de 200 por corrida — la
-> corrida se detiene y no escribe nada. La escalera aprobada es
+> corrida se detiene y no escribe nada. La escalera que se aprobó entonces era
 > **4 → 14 → 24 → 34 → 45**, cuatro escalones, ninguno por encima de 115
-> documentos nuevos. Cada escalón necesita una corrida en medio para que lo
-> cubierto quede guardado.
+> documentos nuevos.
+>
+> **Esa escalera quedó sin efecto el 27-dic-2026: 14 es el valor definitivo.**
+> Ver §7-bis.
 
 ---
 
@@ -589,10 +591,34 @@ puede** bajar de ahí: harían falta ≥1.250 persistibles, seis veces el tope d
 verdad (5 no prueban nada) y el margen protege contra que los datos se muevan
 entre la medición y la corrida.
 
-**Y `solape_dias` vuelve a 45 después**, porque no es solo la primera ventana:
+~~**Y `solape_dias` vuelve a 45 después**, porque no es solo la primera ventana:
 es el solape permanente, y su valor de diseño es 45 porque el dataset completa
 los registros semanas después de publicarlos. Dejar 14 fijo debilitaría eso en
-silencio.
+silencio.~~ → **Revocado el 27-dic-2026. Ver §7-bis.**
+
+### §7-bis · El solape se queda en 14 (27-dic-2026)
+
+**Decisión de Giovanny.** Producción lleva 14 desde el primer día y nunca
+volvió a 45; el 27-dic se midió si eso costaba algo y la respuesta es que no:
+
+- **No falta nadie.** Del 16-nov al 12-dic no hay un solo proceso publicado,
+  todavía abierto y que pase las reglas de hoy que no esté en el Radar.
+- **Tampoco se baja.** La fuente llega 4 a 5 días tarde en su funcionamiento
+  normal (medido el mismo día), así que 8 o 1 empezarían a dejar huecos.
+- **Lo que 45 iba a cubrir ya tiene mejor herramienta.** El argumento de los 45
+  era que «el dataset completa los registros semanas después». Eso lo cubre
+  desde el 27-dic la **relectura por portafolio**: cada corrida vuelve a
+  preguntar por los procesos que están vivos en el Radar y ya salieron de la
+  ventana, sin filtro de fecha. Es más barato y más certero que volver a
+  cosechar un mes del país entero todos los días — y además ve lo que la
+  ventana nunca iba a ver: adendas que mueven el cierre y cancelaciones.
+- El valor por defecto del código (`DIAS_SOLAPE_DEFECTO`, `ESTADO_RADAR_INICIAL`)
+  pasó de 45 a 14 en la misma fecha, para que el código y producción digan lo
+  mismo.
+
+**Lo que esto NO cambia:** el campo sigue siendo configurable y la corrida sigue
+reportando con qué solape corrió. Si algún día hace falta un barrido hacia
+atrás, se sube a propósito, se corre y se vuelve a bajar.
 
 ### El caso que validó el radar en producción
 
