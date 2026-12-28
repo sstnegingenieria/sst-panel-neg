@@ -5,10 +5,24 @@
 // ESTE ACTO NO SE APLICA HASTA QUE GIOVANNY CONFIRME QUE NEG GANÓ LOS DOS.
 //
 // Dos procesos del histórico que figuran descartados pero que en SECOP aparecen
-// adjudicados. Se llena SOLO `oferta_ganador`, con la fuente: se escribe además
-// la traza `correccion_registro`, `actualizado_por` y `actualizado_en`, y nada
-// más. NO cambia `estado`, `motivo_descarte`, `ganador`, `activa` ni `migrado`:
-// los documentos se siguen viendo como descartados.
+// adjudicados a NEG. Quedan en `adjudicada`, que es lo que son:
+//   · `estado` → `adjudicada`
+//   · `motivo_descarte` → vacío (solo una descartada puede tener motivo)
+//   · `ganador` → NEG, con la razón social y el NIT LEÍDOS de
+//     `configuracion/empresa`, no escritos acá
+//   · `oferta_ganador` → el valor adjudicado según SECOP
+//   · `correccion_registro` → de qué estado y motivo venía, a cuál queda, y el
+//     aviso consultado
+//   · `actualizado_por`, `actualizado_en`
+//
+// Lo que NO se toca, y por qué:
+//   · `activa` ya está en falso y `adjudicada` también es inactiva, así que el
+//     valor correcto es el que ya tiene: escribirlo sería ruido.
+//   · `consecutivo` queda vacío. Los estados de resultado lo exigen SALVO en
+//     los migrados, y los dos lo son: no hay ningún número que inventar.
+//   · `migrado` no se cambia nunca.
+//   · `oferta_neg`, `ofertas_recibidas` y `manifestaciones` quedan vacíos: no
+//     se conocen, y rellenarlos sería registrar algo que nadie midió.
 //
 // Los documentos van fijados por identificador, nunca por número de proceso
 // («MC 033 DE 2024» lo usan al menos cuatro entidades).
@@ -21,8 +35,10 @@
 //       → respalda los dos documentos enteros y escribe los dos o ninguno.
 //   node scripts/sigp/corregir-ganados-historicos.mjs --llave <llave con escritura> \
 //        --revertir <respaldo.json>
-//       → devuelve los cuatro campos a como estaban en el respaldo. Si el campo
-//         no existía se borra; si existía vacío (null), vuelve a quedar en null.
+//       → devuelve los campos a como estaban en el respaldo. Si el campo no
+//         existía se borra; si existía vacío (null), vuelve a quedar en null.
+//         `adjudicada` no tiene salida desde la pantalla: esta es la única
+//         vuelta atrás.
 //   --emulador   ensayo local, sin llave (127.0.0.1:8080, o el puerto de
 //                FIRESTORE_EMULATOR_HOST)
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -31,7 +47,12 @@ import { createSign } from 'node:crypto'
 const PROYECTO = 'neg-sst-app'
 const DATASET = 'p6dx-8zbt'
 const FECHA_CONSULTA = '2026-12-27'
-const CAMPOS = ['oferta_ganador', 'correccion_registro', 'actualizado_por', 'actualizado_en']
+const CAMPOS = [
+  'estado', 'motivo_descarte', 'ganador', 'oferta_ganador',
+  'correccion_registro', 'actualizado_por', 'actualizado_en',
+]
+/** De dónde sale la identidad de NEG. No se escribe en este archivo. */
+const RUTA_EMPRESA = 'configuracion/empresa'
 
 const GANADOS = [
   {
@@ -140,6 +161,14 @@ console.log(`\n  ${EMULADOR ? '[EMULADOR] ' : ''}cuenta: ${cuenta}`)
 const leidos = []
 for (const g of GANADOS) leidos.push({ g, doc: await leer(g.id) })
 
+// La identidad de NEG se LEE; no se escribe en este archivo. Si falta el
+// documento o alguno de los dos campos, el acto no inventa nada.
+const empresa = await (async () => {
+  const r = await fetch(`${HOST}/v1/${BD}/documents/${RUTA_EMPRESA}`, { headers: H })
+  if (!r.ok) return null
+  return (await r.json()).fields ?? null
+})()
+
 if (HAY_REVERTIR) {
   const respaldo = JSON.parse(readFileSync(REVERTIR, 'utf8'))
   if (respaldo.emulador !== EMULADOR) {
@@ -156,7 +185,8 @@ if (HAY_REVERTIR) {
     // Si alguien lo editó después del acto, restituir el autor y la fecha
     // viejos borraría su rastro.
     if (Date.parse(doc.fields.actualizado_en?.timestampValue) !== Date.parse(traza.corrido_en?.timestampValue)
-      || Number(doc.fields.oferta_ganador?.integerValue) !== g.oferta) {
+      || Number(doc.fields.oferta_ganador?.integerValue) !== g.oferta
+      || doc.fields.estado?.stringValue !== 'adjudicada') {
       abortar(`${g.id} se modificó después de la corrección. No se escribió nada.`)
     }
     const previos = antes.get(nombreDe(g.id))
@@ -185,6 +215,20 @@ for (const { g, doc } of leidos) {
   if (f.estado?.stringValue !== 'descartada') {
     problemas.push(`${g.id}: el estado es "${f.estado?.stringValue}", no "descartada".`)
   }
+  // Invariante 6: los estados de resultado exigen consecutivo SALVO en los
+  // migrados. Si alguno dejara de serlo, este acto lo dejaría en `adjudicada`
+  // sin número, y eso no se arregla desde la pantalla.
+  if (f.migrado?.booleanValue !== true) {
+    problemas.push(`${g.id}: no está marcado como migrado; "adjudicada" le exigiría consecutivo.`)
+  }
+  // `adjudicada` también es inactiva. Si estuviera en true, habría que
+  // apagarla, y eso ya no sería este acto.
+  if (f.activa?.booleanValue !== false) {
+    problemas.push(`${g.id}: "activa" no está en falso.`)
+  }
+  if (f.ganador !== undefined && !('nullValue' in f.ganador)) {
+    problemas.push(`${g.id}: ya tiene ganador.`)
+  }
   // Los históricos traen el campo presente y en null: eso es «no tiene».
   if (f.oferta_ganador !== undefined && !('nullValue' in f.oferta_ganador)) {
     problemas.push(`${g.id}: ya tiene oferta_ganador.`)
@@ -199,9 +243,25 @@ for (const { g, doc } of leidos) {
 }
 if (problemas.length > 0) abortar(`No se escribió nada:\n    ${problemas.join('\n    ')}`)
 
-console.log(`\n  Encontrados en "descartada" y sin oferta_ganador: ${leidos.length}`)
-console.log('  Se escribiría:')
-for (const g of GANADOS) console.log(`    ${g.id} · oferta_ganador = ${g.oferta} · aviso ${g.aviso}`)
+const razon = empresa?.razon_social?.stringValue
+const nitNeg = empresa?.nit?.stringValue
+if (!razon || !nitNeg) {
+  abortar(`No se pudo leer la razón social y el NIT de ${RUTA_EMPRESA}. `
+    + 'El acto no los inventa: sin ese documento no se escribe nada.')
+}
+
+console.log(`\n  Encontrados en "descartada", migrados y sin ganador: ${leidos.length}`)
+console.log(`  Ganador que se escribiría, leído de ${RUTA_EMPRESA}:`)
+console.log(`    ${razon} · NIT ${nitNeg}`)
+console.log('  Se escribiría, por documento:')
+for (const { g, doc } of leidos) {
+  console.log(`    ${g.id}`)
+  console.log(`      estado:           descartada → adjudicada`)
+  console.log(`      motivo_descarte:  ${doc.fields.motivo_descarte?.stringValue ?? '(vacío)'} → (vacío)`)
+  console.log(`      ganador:          (vacío) → ${razon}`)
+  console.log(`      oferta_ganador:   (vacío) → ${g.oferta}`)
+  console.log(`      aviso consultado: ${g.aviso}`)
+}
 
 if (!APLICAR) {
   console.log('\n  DRY-RUN: no se escribió nada.\n')
@@ -220,6 +280,10 @@ await escribir(leidos.map(({ g, doc }) => ({
   update: {
     name: doc.name,
     fields: {
+      estado: s('adjudicada'),
+      // Invariante 1: fuera de `descartada` no puede quedar motivo.
+      motivo_descarte: { nullValue: null },
+      ganador: { mapValue: { fields: { nombre: s(razon), nit: s(nitNeg) } } },
       oferta_ganador: { integerValue: String(g.oferta) },
       correccion_registro: {
         mapValue: {
@@ -230,8 +294,12 @@ await escribir(leidos.map(({ g, doc }) => ({
             dataset: s(DATASET),
             aviso: s(g.aviso),
             fecha_consulta: s(FECHA_CONSULTA),
-            nota: s('Figura descartada, pero SECOP II la muestra adjudicada a NEG. '
-              + 'Solo se llena oferta_ganador; el estado no se cambia.'),
+            estado_anterior: s(doc.fields.estado?.stringValue ?? ''),
+            motivo_anterior: s(doc.fields.motivo_descarte?.stringValue ?? ''),
+            nota: s('Figuraba descartada por limitación a MiPyme, pero SECOP II '
+              + 'la muestra adjudicada a NEG. Se corrige a adjudicada con el '
+              + 'valor adjudicado de la fuente. El consecutivo queda vacío: es '
+              + 'un registro migrado y los migrados no lo exigen.'),
           },
         },
       },
