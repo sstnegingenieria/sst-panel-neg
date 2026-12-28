@@ -124,6 +124,46 @@ describe('republicados · la decisión', () => {
     expect(r.candidatos).toEqual(['descartado', 'vivo'])
   })
 
+  it('CLAVE: dos VIVOS que dicen lo mismo → se refresca uno y el otro queda señalado', () => {
+    // Lo que el relevo aceptó el 27-dic: refrescar uno de dos, pero solo
+    // cuando el objeto es idéntico en los dos, y con el otro señalado.
+    const i = indiceRepublicacion([
+      doc({ id: 'a', estado: 'detectada' }),
+      doc({ id: 'b', estado: 'en_preparacion' }),
+    ])
+    const r = resolverRepublicacion(i, nueva())
+    expect(r.decision).toBe('actualiza')
+    if (r.decision !== 'actualiza') return
+    expect(r.doc_id).toBe('a')
+    expect(r.duplicados).toEqual(['b'])
+  })
+
+  it('CLAVE: dos candidatos que NO dicen lo mismo van a verificar, no se elige uno', () => {
+    const i = indiceRepublicacion([
+      doc({ id: 'a', estado: 'detectada' }),
+      doc({ id: 'b', estado: 'detectada', objeto: 'SUMINISTRO DE PAPELERIA' }),
+    ])
+    const r = resolverRepublicacion(i, nueva())
+    expect(r.decision).toBe('por_verificar')
+    if (r.decision !== 'por_verificar') return
+    expect(r.motivo).toContain('no es el mismo en todos')
+    expect(r.candidatos).toEqual(['a', 'b'])
+  })
+
+  it('y con UN solo candidato de objeto distinto sigue naciendo marcado', () => {
+    // El matiz de los dos candidatos no revoca la regla de un solo candidato:
+    // ahí sí nace, con el cartel, porque perder un proceso vivo es peor.
+    const i = indiceRepublicacion([doc({ objeto: 'SUMINISTRO DE PAPELERIA' })])
+    expect(resolverRepublicacion(i, nueva()).decision).toBe('posible_duplicado')
+  })
+
+  it('un solo candidato vivo no señala a nadie', () => {
+    const i = indiceRepublicacion([doc({ id: 'solo', estado: 'detectada' })])
+    const r = resolverRepublicacion(i, nueva())
+    if (r.decision !== 'actualiza') throw new Error('debería actualizar')
+    expect(r.duplicados).toEqual([])
+  })
+
   it('los dos descartados: nace el nuevo una sola vez', () => {
     const i = indiceRepublicacion([
       doc({ id: 'a', estado: 'descartada', motivo_descarte: 'DUPLICADO' }),

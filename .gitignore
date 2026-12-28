@@ -24,3 +24,8 @@ firebase-export-*/
 # Datos comerciales de licitaciones (fuentes de importación) — precios y
 # procesos reales. NUNCA se commitean.
 _datos/
+
+# Respaldos de actos sobre datos de produccion: traen documentos completos
+# (entidades, precios, decisiones). Se guardan para poder revertir, NO para
+# viajar en el repo.
+_respaldos/

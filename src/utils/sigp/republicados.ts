@@ -84,6 +84,12 @@ export type Republicacion =
   | {
       readonly decision: 'actualiza'
       readonly doc_id: string
+      /**
+       * Los OTROS candidatos del mismo proceso, cuando hay más de uno. Son
+       * duplicados viejos de la bandeja: se señalan, no se fusionan ni se
+       * borran. Vacío en el caso normal, que es un solo candidato.
+       */
+      readonly duplicados: readonly string[]
       readonly candidatos: readonly string[]
     }
   /** El anterior ya salió de juego: nace el nuevo, enlazado al viejo. */
@@ -93,11 +99,22 @@ export type Republicacion =
       readonly aviso: string
       readonly candidatos: readonly string[]
     }
-  /** Mismo número, objeto distinto o más de un candidato: nace marcado. */
+  /** Mismo número y objeto distinto, con UN solo candidato: nace marcado. */
   | {
       readonly decision: 'posible_duplicado'
       readonly doc_id: string
       readonly aviso: string
+      readonly candidatos: readonly string[]
+    }
+  /**
+   * Varios candidatos y el objeto NO es el mismo en todos: no se decide sola.
+   * Ni crea ni actualiza — con más de un candidato y textos distintos no hay
+   * forma de afirmar cuál de ellos es este proceso, y elegir mal fusiona dos
+   * licitaciones, que es irreversible.
+   */
+  | {
+      readonly decision: 'por_verificar'
+      readonly motivo: string
       readonly candidatos: readonly string[]
     }
 
@@ -143,6 +160,17 @@ function mismoObjeto(a: string | null, b: string | null): boolean {
   return x !== '' && x === y
 }
 
+/**
+ * Todos los candidatos dicen el mismo objeto que la publicación nueva — y por
+ * lo tanto entre ellos también. Es la condición para poder decidir cuando hay
+ * más de uno: si uno solo difiere, no se sabe cuál de ellos es este proceso.
+ */
+function todosDicenLoMismo(
+  candidatos: readonly DocParaRepublicacion[], objeto: string | null,
+): boolean {
+  return candidatos.every(c => mismoObjeto(c.objeto, objeto))
+}
+
 function avisoDelAnterior(d: DocParaRepublicacion): string {
   const cuando = diaEnPalabras(d.salio_el)
   const fecha = cuando === null ? '' : ` el ${cuando}`
@@ -169,15 +197,34 @@ export function resolverRepublicacion(
   const ids = candidatos.map(c => c.id)
   if (candidatos.length === 0) return { decision: 'crea', candidatos: ids }
 
+  // ── MÁS DE UN CANDIDATO: el objeto tiene que ser idéntico en TODOS ─────────
+  // Refrescar uno de dos se acepta solo cuando los dos dicen lo mismo; ahí es
+  // seguro que son el mismo proceso y que el segundo es un duplicado viejo de
+  // la bandeja. Si los textos difieren, decidir sería adivinar cuál de ellos es
+  // este, así que lo mira una persona.
+  if (candidatos.length > 1 && !todosDicenLoMismo(candidatos, nueva.objeto)) {
+    return {
+      decision: 'por_verificar',
+      motivo: `hay ${candidatos.length} con esa entidad y ese número, y el objeto `
+        + 'no es el mismo en todos: hay que mirar cuál es',
+      candidatos: ids,
+    }
+  }
+
   const iguales = candidatos.filter(c => mismoObjeto(c.objeto, nueva.objeto))
   if (iguales.length > 0) {
     // Hay al menos uno que ES este proceso. Si alguno sigue vivo, el proceso ya
     // está en juego y no nace nada: «no puede haber duplicados» es una regla
-    // dura, y vale también cuando empatan dos (que entonces es un duplicado
-    // viejo de la bandeja, no uno nuevo que esta puerta deba crear).
+    // dura. Cuando empatan dos vivos se refresca uno y el otro queda SEÑALADO
+    // como posible duplicado — ni se fusiona ni se borra.
     const vivo = iguales.find(c => esLicitacionActiva(c.estado))
     if (vivo !== undefined) {
-      return { decision: 'actualiza', doc_id: vivo.id, candidatos: ids }
+      return {
+        decision: 'actualiza',
+        doc_id: vivo.id,
+        duplicados: iguales.filter(c => c.id !== vivo.id).map(c => c.id),
+        candidatos: ids,
+      }
     }
     // Todos salieron de juego: la entidad lo volvió a publicar y esta vez sí
     // nace, con el cartel que dice de dónde viene.

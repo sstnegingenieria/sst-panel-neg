@@ -627,11 +627,29 @@ export function planearLote(
       // El mismo proceso sigue vivo. La puerta no toca documentos que ya
       // existen —solo crea—, así que acá se queda en «ya estaba»: lo que la
       // regla pide (que no nazca un duplicado) se cumple igual.
+      //
+      // LOS DUPLICADOS VIEJOS LOS SEÑALA EL RADAR, no esta puerta. La regla es
+      // la misma; quien la ESCRIBE no: el radar pasa por la colección dos veces
+      // al día y la mantiene, mientras que la puerta solo crea lo que la
+      // persona confirmó. Que un lote del buscador modifique de paso un
+      // documento que nadie nombró es justo lo que no se quiere. Acá se dice en
+      // el renglón, que es lo que la persona ve antes de confirmar.
       renglones.push({
         destino: 'ya_estaba', fila, familia: null, es_interventoria: false,
-        motivo: 'coincide por entidad y número de proceso: el mismo proceso '
-          + 'sigue vivo en la bandeja',
+        motivo: rep.duplicados.length === 0
+          ? 'coincide por entidad y número de proceso: el mismo proceso sigue '
+            + 'vivo en la bandeja'
+          : `coincide por entidad y número de proceso, y hay ${rep.duplicados.length + 1} `
+            + 'con el mismo objeto en la bandeja: el radar señalará los repetidos',
         ya_estaba_en: rep.doc_id, campos_descartados,
+      })
+      continue
+    }
+    if (rep.decision === 'por_verificar') {
+      // Varios candidatos que no dicen lo mismo: no se crea ni se toca nada.
+      renglones.push({
+        destino: 'por_verificar', fila, ...VACIO,
+        motivo: rep.motivo, campos_descartados,
       })
       continue
     }

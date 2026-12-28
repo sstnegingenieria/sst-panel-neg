@@ -241,6 +241,44 @@ describe('puerta · los dos identificadores y el puente', () => {
     expect(p.renglones[0].ya_estaba_en).toBe('a')
   })
 
+  it('pero si los dos candidatos NO dicen lo mismo, va a verificar', () => {
+    // El matiz que el relevo aceptó: refrescar uno de dos se acepta solo
+    // cuando el objeto es idéntico. Si difieren, decide una persona.
+    const bandeja = indicePorNoticeUid([
+      {
+        id: 'a', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA',
+        url_proceso: null, objeto: OBJ, estado: 'detectada',
+      },
+      {
+        id: 'b', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA',
+        url_proceso: null, objeto: 'SUMINISTRO DE PAPELERIA', estado: 'detectada',
+      },
+    ])
+    const p = planearLote(lote([fila()]), bandeja)
+    expect(p.nuevos).toBe(0)
+    expect(p.ya_estaban).toBe(0)
+    expect(p.renglones[0].destino).toBe('por_verificar')
+    expect(p.renglones[0].motivo).toContain('no es el mismo en todos')
+  })
+
+  it('con dos iguales la puerta lo DICE, pero no toca el otro documento', () => {
+    // La puerta solo crea. Señalar el repetido es del radar, que mantiene la
+    // colección; acá se dice en el renglón, que es lo que la persona ve.
+    const bandeja = indicePorNoticeUid([
+      {
+        id: 'a', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA',
+        url_proceso: null, objeto: OBJ, estado: 'detectada',
+      },
+      {
+        id: 'b', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA',
+        url_proceso: null, objeto: OBJ, estado: 'en_preparacion',
+      },
+    ])
+    const p = planearLote(lote([fila()]), bandeja)
+    expect(p.renglones[0].motivo).toContain('el radar señalará los repetidos')
+    expect(p.renglones[0].ya_estaba_en).toBe('a')
+  })
+
   it('el NTC manda sobre el respaldo cuando los dos hablan', () => {
     const bandeja = indicePorNoticeUid([
       {
