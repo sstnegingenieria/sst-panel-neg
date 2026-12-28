@@ -11,7 +11,8 @@ import { createHash } from 'node:crypto'
 import FIXTURES from './fixtures/secop.p6dx-8zbt.json'
 import {
   GUARDA_VOLUMEN, evaluarVolumen, evaluarVentana, diasDeVentana,
-  CAMPOS_REFRESCABLES, CAMPOS_PROTEGIDOS,
+  CAMPOS_REFRESCABLES, CAMPOS_PROTEGIDOS, CAMPOS_DEL_PANEL, avisosDeLaFuente,
+  MAX_AVISOS_FUENTE,
   patchRadarSobreExistente, hayQueEscribir, planearEscritura, completarSiFalta,
   indiceAdopcion,
   preservandoLoDePersona,
@@ -640,9 +641,57 @@ describe('plan de escritura', () => {
       expect(plan.republicados.marcados).toHaveLength(1)
     })
 
+    it('CLAVE: dos VIVOS iguales → refresca uno y SEÑALA el otro', () => {
+      const r = unaFila()
+      const existentes = new Map([
+        ['viejo_a', elViejo(r.doc)],
+        ['viejo_b', elViejo(r.doc, { estado: 'en_preparacion' })],
+      ])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE)
+      expect(plan.crear).toEqual([])
+      expect(plan.republicados.actualizados.map(x => x.doc_id)).toEqual(['viejo_a'])
+      expect(plan.republicados.marcados.map(x => x.doc_id)).toEqual(['viejo_b'])
+      // El señalado recibe SOLO el cartel: nada más de ese documento se toca.
+      const señalado = plan.refrescar.find(x => x.doc_id === 'viejo_b')
+      expect(Object.keys(señalado!.patch as Record<string, unknown>)).toEqual(['republicacion'])
+      expect((señalado!.patch as Record<string, any>).republicacion.clase)
+        .toBe('posible_duplicado')
+    })
+
+    it('y no se le pisa el cartel a quien ya tenía uno', () => {
+      const r = unaFila()
+      const existentes = new Map([
+        ['viejo_a', elViejo(r.doc)],
+        ['viejo_b', elViejo(r.doc, {
+          estado: 'en_preparacion',
+          republicacion: { de: 'otro', clase: 'posible_duplicado', texto: 'ya estaba dicho' },
+        })],
+      ])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE)
+      expect(plan.republicados.marcados).toEqual([])
+      expect(plan.refrescar.some(x => x.doc_id === 'viejo_b')).toBe(false)
+    })
+
+    it('CLAVE: dos candidatos que no dicen lo mismo NO crean y NO tocan nada', () => {
+      const r = unaFila()
+      const existentes = new Map([
+        ['viejo_a', elViejo(r.doc)],
+        ['viejo_b', elViejo(r.doc, { objeto: 'SUMINISTRO DE PAPELERIA PARA LA VIGENCIA' })],
+      ])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE)
+      expect(plan.crear).toEqual([])
+      expect(plan.refrescar).toEqual([])
+      expect(plan.republicados.actualizados).toEqual([])
+      expect(plan.republicados.por_verificar).toHaveLength(1)
+      expect(plan.republicados.por_verificar[0].doc_ids).toEqual(['viejo_a', 'viejo_b'])
+    })
+
     it('el cartel es historia: el refresco no lo toca', () => {
-      expect(CAMPOS_PROTEGIDOS).toContain('republicacion')
+      // Ni refrescable ni protegido: el origen no lo produce, así que tampoco
+      // se COMPARA contra él (ver `CAMPOS_DEL_PANEL`).
+      expect(CAMPOS_DEL_PANEL).toContain('republicacion')
       expect(CAMPOS_REFRESCABLES).not.toContain('republicacion')
+      expect(CAMPOS_PROTEGIDOS).not.toContain('republicacion')
     })
 
     it('sin nada parecido, nace limpio y sin cartel', () => {
@@ -650,7 +699,8 @@ describe('plan de escritura', () => {
       const plan = planearEscritura([r], new Map(), ANTES_DE_TODO_CIERRE)
       expect(plan.crear).toHaveLength(1)
       expect(plan.crear[0].doc.republicacion).toBeUndefined()
-      expect(plan.republicados).toEqual({ actualizados: [], nacidos: [], marcados: [] })
+      expect(plan.republicados).toEqual(
+        { actualizados: [], nacidos: [], marcados: [], por_verificar: [] })
     })
 
     it('un documento del BOTÓN no entra por acá: lo cubre la adopción', () => {
@@ -689,8 +739,13 @@ describe('plan de escritura', () => {
     const cancelado = { ...r, doc: { ...r.doc, estado_fuente: 'cancelado' as const } }
     const plan = planearEscritura([cancelado], existentes, ANTES_DE_TODO_CIERRE)
     expect(plan.refrescar).toHaveLength(1)
-    expect(plan.refrescar[0].cambios).toEqual(['estado_fuente'])
+    // El día en que se vio el estado nuevo viaja junto: es lo que le da fecha
+    // a la frase «Cancelado en SECOP · visto el …».
+    expect(plan.refrescar[0].cambios).toEqual(['estado_fuente', 'estado_fuente_visto_en'])
     expect(plan.refrescar[0].patch.estado_fuente).toBe('cancelado')
+    expect(plan.refrescar[0].patch.estado_fuente_visto_en).toBe(ANTES_DE_TODO_CIERRE)
+    // Este está en `detectada`: no es de nadie, así que NO se le avisa a nadie.
+    expect(plan.refrescar[0].patch).not.toHaveProperty('avisos_fuente')
     // Y NO se cuenta como cambio material: no se está pisando nada protegido.
     expect(plan.cambios_materiales).toEqual([])
   })
@@ -717,7 +772,155 @@ describe('plan de escritura', () => {
     const cancelado = { ...r, doc: { ...r.doc, estado_fuente: 'cancelado' as const } }
     const plan = planearEscritura([cancelado], existentes, ANTES_DE_TODO_CIERRE)
     expect(plan.refrescar[0].patch).not.toHaveProperty('estado')
-    expect(plan.refrescar[0].cambios).toEqual(['estado_fuente'])
+    // PERO SÍ SE AVISA: el proceso ya es de alguien —NEG presentó la oferta—,
+    // así que el hecho de la fuente queda escrito al lado de la decisión.
+    expect(plan.refrescar[0].cambios).toEqual([
+      'estado_fuente', 'estado_fuente_visto_en', 'avisos_fuente (cancelado_en_secop)',
+    ])
+    const avisos = plan.refrescar[0].patch.avisos_fuente!
+    expect(avisos).toHaveLength(1)
+    expect(avisos[0].texto).toContain('Cancelado en SECOP')
+    expect(avisos[0].texto).toContain('tu decisión sigue en pie')
+    expect(avisos[0].atendido_por).toBeNull()
+  })
+
+  /**
+   * LO QUE LA FUENTE CAMBIÓ Y ALGUIEN TIENE QUE VER (27-dic-2026). Medido
+   * contra producción: 16 cancelados que el Radar mostraba vivos y 11 con el
+   * cierre en otro día. Ver `avisosDeLaFuente`.
+   */
+  describe('avisos de la fuente', () => {
+    const HOY = '2026-12-28'
+    const base = (extra: Record<string, unknown>) =>
+      ({ estado: 'en_preparacion', ...extra }) as unknown as Partial<LicitacionDetectada>
+    const conCierre = (iso: string | null): Record<string, unknown> => ({
+      cronograma: {
+        publicacion: null, manifestacion: null, sorteo: null, adjudicacion: null,
+        cierre: iso,
+      },
+    })
+    const comoFila = (v: Record<string, unknown>) => v as unknown as LicitacionDetectada
+
+    it('CLAVE: a quien NO es de nadie no se le avisa', () => {
+      // Un `detectada` cancelado sale de los trabajables y queda consultable:
+      // eso se ve sin avisar. El aviso es para lo que ya es de alguien.
+      const avisos = avisosDeLaFuente(
+        base({ estado: 'detectada', estado_fuente: 'abierto' }),
+        { estado_fuente: 'cancelado' } as unknown as LicitacionDetectada, HOY)
+      expect(avisos).toEqual([])
+    })
+
+    it('a un descartado tampoco: ya salió de juego', () => {
+      const avisos = avisosDeLaFuente(
+        base({ estado: 'descartada', estado_fuente: 'abierto' }),
+        { estado_fuente: 'cancelado' } as unknown as LicitacionDetectada, HOY)
+      expect(avisos).toEqual([])
+    })
+
+    it('cancelado en SECOP: avisa, con el día en que se VIO', () => {
+      const avisos = avisosDeLaFuente(
+        base({ estado_fuente: 'abierto' }),
+        { estado_fuente: 'cancelado' } as unknown as LicitacionDetectada, HOY)
+      expect(avisos).toHaveLength(1)
+      expect(avisos[0].clase).toBe('cancelado_en_secop')
+      expect(avisos[0].texto).toBe(
+        'Cancelado en SECOP · visto el 28 de diciembre de 2026. '
+        + 'No se cierra solo: tu decisión sigue en pie')
+      expect(avisos[0].visto_el).toBe(HOY)
+    })
+
+    it('y no lo repite en cada corrida: avisa cuando CAMBIA', () => {
+      const avisos = avisosDeLaFuente(
+        base({ estado_fuente: 'cancelado' }),
+        { estado_fuente: 'cancelado' } as unknown as LicitacionDetectada, HOY)
+      expect(avisos).toEqual([])
+    })
+
+    it('suspendido también cuenta: la fuente lo detuvo igual', () => {
+      const avisos = avisosDeLaFuente(
+        base({ estado_fuente: 'abierto' }),
+        { estado_fuente: 'suspendido' } as unknown as LicitacionDetectada, HOY)
+      expect(avisos[0].texto).toContain('Suspendido en SECOP')
+    })
+
+    it('CLAVE: el cierre que se movió lo dice con las dos fechas', () => {
+      const avisos = avisosDeLaFuente(
+        base(conCierre('2027-01-20')), comoFila(conCierre('2027-01-27')), HOY)
+      expect(avisos).toHaveLength(1)
+      expect(avisos[0].clase).toBe('cierre_movido')
+      expect(avisos[0].texto).toBe('El cierre cambió: del 20 de enero de 2027 al 27 de enero de 2027')
+    })
+
+    it('la misma fecha con otra HORA no es un cierre movido', () => {
+      const avisos = avisosDeLaFuente(
+        base(conCierre('2027-01-20T09:00:00.000Z')),
+        comoFila(conCierre('2027-01-20T16:30:00.000Z')), HOY)
+      expect(avisos).toEqual([])
+    })
+
+    it('un cierre que antes no existía no es un cambio: es un hueco que se llena', () => {
+      const avisos = avisosDeLaFuente(
+        base(conCierre(null)), comoFila(conCierre('2027-01-20')), HOY)
+      expect(avisos).toEqual([])
+    })
+
+    it('y si la fuente deja de traer el cierre, tampoco se inventa un aviso', () => {
+      const avisos = avisosDeLaFuente(
+        base(conCierre('2027-01-20')), comoFila(conCierre(null)), HOY)
+      expect(avisos).toEqual([])
+    })
+
+    it('los dos hechos a la vez salen como dos avisos', () => {
+      const avisos = avisosDeLaFuente(
+        base({ estado_fuente: 'abierto', ...conCierre('2027-01-20') }),
+        { ...conCierre('2027-01-27'), estado_fuente: 'cancelado' } as unknown as LicitacionDetectada,
+        HOY)
+      expect(avisos.map(a => a.clase)).toEqual(['cancelado_en_secop', 'cierre_movido'])
+    })
+
+    it('los avisos se APILAN y los viejos no se pisan', () => {
+      const rep = reporte()
+      const [r] = rep.registros.filter(x => !bajoElPiso(x.doc.presupuesto_oficial))
+      const viejo = {
+        clase: 'cierre_movido' as const, texto: 'algo de noviembre',
+        visto_el: '2026-11-10', atendido_por: 'karen', atendido_en: null,
+      }
+      const existentes = new Map([[r.meta.doc_id, {
+        ...r.doc, estado: 'manifestada', estado_fuente: 'abierto', avisos_fuente: [viejo],
+      } as unknown as Partial<LicitacionDetectada>]])
+      const cancelado = { ...r, doc: { ...r.doc, estado_fuente: 'cancelado' as const } }
+      const plan = planearEscritura([cancelado], existentes, ANTES_DE_TODO_CIERRE)
+      const avisos = plan.refrescar[0].patch.avisos_fuente!
+      expect(avisos).toHaveLength(2)
+      expect(avisos[0].clase).toBe('cancelado_en_secop')
+      // El de noviembre sigue entero, con quien lo atendió.
+      expect(avisos[1]).toEqual(viejo)
+    })
+
+    it('no crecen sin límite', () => {
+      expect(MAX_AVISOS_FUENTE).toBe(10)
+      const rep = reporte()
+      const [r] = rep.registros.filter(x => !bajoElPiso(x.doc.presupuesto_oficial))
+      const muchos = Array.from({ length: 12 }, (_, i) => ({
+        clase: 'cierre_movido' as const, texto: `viejo ${i}`,
+        visto_el: '2026-11-10', atendido_por: null, atendido_en: null,
+      }))
+      const existentes = new Map([[r.meta.doc_id, {
+        ...r.doc, estado: 'presentada', estado_fuente: 'abierto', avisos_fuente: muchos,
+      } as unknown as Partial<LicitacionDetectada>]])
+      const cancelado = { ...r, doc: { ...r.doc, estado_fuente: 'cancelado' as const } }
+      const plan = planearEscritura([cancelado], existentes, ANTES_DE_TODO_CIERRE)
+      expect(plan.refrescar[0].patch.avisos_fuente).toHaveLength(10)
+    })
+
+    it('sin el día de la corrida, el patch no trae nada del panel', () => {
+      // Los callers que solo comparan campos no tienen que inventarse una fecha.
+      const p = patchRadarSobreExistente(
+        base({ estado_fuente: 'abierto' }),
+        { estado_fuente: 'cancelado' } as unknown as LicitacionDetectada)
+      expect(p.patch).not.toHaveProperty('avisos_fuente')
+      expect(p.patch).not.toHaveProperty('estado_fuente_visto_en')
+    })
   })
 
   // ── Los filtros deciden el NACIMIENTO, no la VIDA (v1.2, 4-dic-2026) ───

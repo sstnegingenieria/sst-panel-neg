@@ -54,6 +54,7 @@ import {
   FILTROS_ASIGNACION, FILTRO_ASIGNACION_LABEL,
   repartirPorPrioridad, esPrioritarioPara, TEXTO_ASIGNACION,
   repartirVencidas, pideVerificarManifestacion, enRevisionDeGerencia, cierreIsoDe,
+  fraseCanceladoEnSecop, conAvisosSinAtender,
   sinOfertasAun,
   fechaEnPalabras, TEXTO_ALCANZABLE, fechaQueGobierna,
 } from '../../utils/sigp/bandejaLicitaciones'
@@ -103,7 +104,8 @@ export default function Licitaciones() {
   // `null` = nadie eligió todavía: se decide cuando cargan los datos.
   const [seccionElegida, setSeccion] = useState<SeccionBandeja | null>(() => {
     const s = searchParams.get('seccion') as SeccionBandeja | null
-    if (s === 'vencidas') return s
+    // Las dos que NO son pestaña y se alcanzan por enlace.
+    if (s === 'vencidas' || s === 'canceladas') return s
     return s !== null && SECCIONES_BANDEJA.includes(s) ? s : null
   })
   const cambiarSeccion = (s: SeccionBandeja) => {
@@ -135,6 +137,7 @@ export default function Licitaciones() {
   // cola alcanza a ver no cambia porque alguien escriba en el buscador.
   const cobertura = useMemo(() => avisoDeCobertura(licitaciones, hoy), [licitaciones, hoy])
   const conteos = useMemo(() => contarSecciones(licitaciones, hoy), [licitaciones, hoy])
+  const avisosFuente = useMemo(() => conAvisosSinAtender(licitaciones), [licitaciones])
 
   // Con Activas vacía se abre en Radar, que es donde está el trabajo. Se decide
   // UNA vez: admitir el primero no debe cambiar la pantalla bajo los pies.
@@ -197,6 +200,16 @@ export default function Licitaciones() {
     ? nacieronVencidas : null
   const cerradas = useMemo(
     () => (seccion === 'cerradas' ? [...filtradas].sort(ordenarPorCierre) : []),
+    [filtradas, seccion],
+  )
+  // Lo que la ENTIDAD canceló y nadie de NEG había tomado: salió de la cola y
+  // queda consultable. Lo más reciente primero —el interés es "¿qué se cayó
+  // esta semana?"—, que es justo al revés del orden por cierre de las demás.
+  const canceladas = useMemo(
+    () => (seccion === 'canceladas'
+      ? [...filtradas].sort((a, b) => (b.estado_fuente_visto_en ?? '')
+          .localeCompare(a.estado_fuente_visto_en ?? ''))
+      : []),
     [filtradas, seccion],
   )
 
@@ -468,7 +481,8 @@ export default function Licitaciones() {
           Alcance OPERATIVO, no frontera de confidencialidad: los cinco roles
           del módulo siguen pudiendo LEER todo (`coincideAsignacion` lo
           explica). Sirve para trabajar sobre lo propio, no para ocultar. */}
-      <div className={seccion === 'vencidas' ? 'hidden' : 'flex flex-wrap items-center gap-2'}>
+      <div className={seccion === 'vencidas' || seccion === 'canceladas'
+        ? 'hidden' : 'flex flex-wrap items-center gap-2'}>
         <span className="text-sm text-gray-600">Asignación:</span>
         {FILTROS_ASIGNACION.map(f => {
           const n = licitaciones.filter(
@@ -492,6 +506,37 @@ export default function Licitaciones() {
             omisión. La aclaración va UNA vez, acá, y no repetida por fila. */}
         <p className="w-full text-xs text-gray-500">{TEXTO_ASIGNACION.aclaracion}</p>
       </div>
+
+      {/* ═══════ LO QUE LA FUENTE CAMBIÓ Y ALGUIEN TIENE QUE VER ═══════
+          Va ARRIBA DE TODO y en todas las secciones, no dentro de una pestaña:
+          son hechos sobre procesos que YA son de alguien —la entidad canceló,
+          el cierre se movió por adenda— y el panel no los resuelve solo. Sin
+          filtrar por asignación: así lo ve el responsable Y gerencia. Se
+          silencia uno por uno desde el detalle, con nombre y fecha. */}
+      {avisosFuente.length > 0 && (
+        <div className="p-3 rounded-lg bg-red-50 border border-red-200 space-y-1">
+          <p className="text-sm font-semibold text-red-800">
+            {avisosFuente.length === 1
+              ? 'Un proceso cambió en SECOP'
+              : `${avisosFuente.length} procesos cambiaron en SECOP`}
+            {' '}y nadie lo ha dado por visto
+          </p>
+          {avisosFuente.slice(0, 6).map(({ licitacion: l, avisos }) => (
+            <p key={l.id} className="text-xs text-red-700">
+              <Link to={`/licitaciones/${l.id}`} className="font-medium underline hover:no-underline">
+                {l.numero_proceso}
+              </Link>
+              {' — '}{avisos.map(a => a.texto).join(' · ')}
+            </p>
+          ))}
+          {avisosFuente.length > 6 && (
+            <p className="text-xs text-red-700">
+              y {avisosFuente.length - 6} más. Están en sus procesos, con el
+              aviso adentro.
+            </p>
+          )}
+        </div>
+      )}
 
       {error && (
         <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{error}</div>
@@ -658,6 +703,20 @@ export default function Licitaciones() {
             </p>
           )}
 
+          {/* Lo que la entidad canceló. NO es pestaña —no hay nada que hacer
+              con ello— pero sí es consultable: la pregunta "¿y este proceso
+              que estaba acá?" tiene que tener respuesta. Lo ve todo el que
+              trabaja la bandeja, no solo gerencia: el que iba a estudiarlo es
+              el primero que necesita saber que se cayó. */}
+          {conteos.canceladas > 0 && (
+            <p className="text-xs">
+              <button onClick={() => cambiarSeccion('canceladas')}
+                className="text-gray-600 font-medium hover:underline">
+                Cancelados en SECOP: {conteos.canceladas} →
+              </button>
+            </p>
+          )}
+
           {hayEnRadar === 0 && <Vacio texto="No hay procesos vigentes sin revisar." />}
 
           {[...radar.sinFecha, ...radar.vigentes].map(l => (
@@ -777,6 +836,27 @@ export default function Licitaciones() {
           {cerradas.length === 0
             ? <Vacio texto="Aquí verás los procesos trabajados en el panel cuando se conozca su resultado." />
             : cerradas.map(l => <Fila key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia} puedeGestionar={puedeGestionar} uidQueMira={user?.uid} />)}
+        </div>
+      )}
+
+      {/* ═════════════ CANCELADOS EN SECOP (no es pestaña) ═════════════ */}
+      {seccion === 'canceladas' && !cargando && (
+        <div className="space-y-2">
+          <p className="text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded px-2.5 py-1.5">
+            La entidad los canceló o los suspendió en SECOP y nadie de NEG los
+            había tomado, así que salieron de la cola. Quedan acá para poder
+            consultarlos. La fecha es el día en que el radar lo vio: el dato
+            abierto no publica cuándo se canceló.
+          </p>
+          {canceladas.length === 0
+            ? <Vacio texto="No hay procesos cancelados en la fuente." />
+            : canceladas.map(l => (
+              <div key={l.id} className="space-y-0.5">
+                <Fila l={l} hoy={hoy} horasUtilesDia={horasUtilesDia}
+                  puedeGestionar={false} uidQueMira={user?.uid} />
+                <p className="text-xs text-gray-500 pl-2">{fraseCanceladoEnSecop(l)}</p>
+              </div>
+            ))}
         </div>
       )}
 

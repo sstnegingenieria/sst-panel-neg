@@ -45,10 +45,14 @@ import { bajoElPisoDeZona, valorPorConfirmar, zonaDe, pisoDeZona } from './semaf
 import { noticeUidDeUrl, claveEntidadReferencia } from './puertaLote'
 // La regla de republicados es la MISMA que usa el botón. Vive aparte para que
 // no haya dos criterios de «esto ya está» que puedan divergir.
-import { indiceRepublicacion, resolverRepublicacion } from './republicados'
+import { indiceRepublicacion, resolverRepublicacion, diaEnPalabras } from './republicados'
 import { fmtMoney } from './formato'
-import { SENAL_LABEL, esLicitacionActiva } from '../../types/sigp/licitacion'
-import type { MotivoDescarte } from '../../types/sigp/licitacion'
+import {
+  SENAL_LABEL, esLicitacionActiva, ESTADOS_QUE_AVISAN, ESTADOS_FUENTE_DETENIDOS,
+} from '../../types/sigp/licitacion'
+import type {
+  MotivoDescarte, AvisoFuente, EstadoFuenteSecop,
+} from '../../types/sigp/licitacion'
 import type {
   CronogramaLicitacion, EstadoLicitacion, Licitacion, SenalClasificacion,
 } from '../../types/sigp/licitacion'
@@ -265,9 +269,6 @@ export const CAMPOS_PROTEGIDOS = [
   // de los que entraron por clase sin texto se trabajó?" dejaría de tener
   // respuesta, que es justamente para lo que existe el campo.
   'radar',
-  // `republicacion` es el cartel del nacimiento: de qué documento viene este.
-  // Historia, como `radar` — y por eso tampoco se refresca.
-  'republicacion',
   'consecutivo', 'id_secop', 'origen', 'numero_proceso', 'modalidad',
   'semaforo', 'semaforo_motivos', 'semaforo_version', 'override_manual',
   'estado', 'motivo_descarte', 'oferta_neg', 'manifestaciones',
@@ -275,12 +276,30 @@ export const CAMPOS_PROTEGIDOS = [
 ] as const
 
 /**
+ * ── TERCER GRUPO: LO QUE EL ORIGEN NO PRODUCE (27-dic-2026) ─────────────────
+ *
+ * Campos que VIVEN en el documento pero que el dato abierto no sabe: el cartel
+ * de re-publicación, los avisos de la fuente y el día en que se vio el estado
+ * de la fuente. Los escribe un camino propio del radar, uno por campo.
+ *
+ * Ni refrescables ni protegidos, y la diferencia importa: `nuevo` SIEMPRE los
+ * trae en `undefined`, así que meterlos entre los protegidos haría que cada
+ * refresco de cada documento que los tenga reportara un cambio material que no
+ * existe — exactamente el defecto que se acaba de arreglar en el `cronograma`.
+ * Acá no se comparan contra nada.
+ */
+export const CAMPOS_DEL_PANEL = [
+  'republicacion', 'avisos_fuente', 'estado_fuente_visto_en',
+] as const
+
+/**
  * Exhaustividad EN TIEMPO DE COMPILACIÓN: cada campo del documento del radar
- * es refrescable o protegido. Si mañana el documento gana un campo y nadie
- * dice en qué grupo va, este `const` no compila y el error lo NOMBRA.
+ * es refrescable, protegido o del panel. Si mañana el documento gana un campo y
+ * nadie dice en qué grupo va, este `const` no compila y el error lo NOMBRA.
  */
 type CampoDoc = keyof LicitacionDetectada
-type Clasificados = typeof CAMPOS_REFRESCABLES[number] | typeof CAMPOS_PROTEGIDOS[number]
+type Clasificados = typeof CAMPOS_REFRESCABLES[number]
+  | typeof CAMPOS_PROTEGIDOS[number] | typeof CAMPOS_DEL_PANEL[number]
 type SinClasificar = Exclude<CampoDoc, Clasificados>
 const _TODOS_LOS_CAMPOS: [SinClasificar] extends [never] ? true
   : ['campos del documento sin clasificar como refrescables o protegidos:', SinClasificar] = true
@@ -485,9 +504,95 @@ export function completarSiFalta(
  * documentos idénticos cada día cuesta dinero, ensucia la auditoría y además
  * dispara los triggers de todo el mundo.
  */
+/** Cuántos avisos se guardan por documento. Los viejos se caen por el final. */
+export const MAX_AVISOS_FUENTE = 10
+
+/** El día de una fecha guardada, en `AAAA-MM-DD`, o `null`. */
+function diaDe(v: unknown): string | null {
+  const iso = isoDeFecha(v)
+  return iso === null ? null : iso.slice(0, 10)
+}
+
+/**
+ * LO QUE LA FUENTE CAMBIÓ Y ALGUIEN TIENE QUE VER.
+ *
+ * Dos hechos, medidos contra producción el 27-dic-2026 sobre los procesos que
+ * la ventana ya no alcanzaba (ver `portafoliosParaRefrescar`):
+ *
+ *  · **Cancelado en SECOP** — 16 procesos aparecían cancelados en la fuente y
+ *    el Radar los seguía mostrando vivos.
+ *  · **El cierre se movió** — 11 tenían en SECOP un día de cierre distinto al
+ *    guardado. Una adenda que mueve el cierre, sin esto, no se veía.
+ *
+ * Solo se avisa sobre `ESTADOS_QUE_AVISAN`, que son los procesos que ya son de
+ * alguien. En los demás el hecho se refleja y ya: un `detectada` cancelado sale
+ * de los trabajables y queda consultable, y eso se ve sin avisar a nadie.
+ *
+ * Es PURA: devuelve los avisos NUEVOS, no el arreglo final. No escribe, no
+ * cambia el estado y no cierra nada — cerrar es de una persona.
+ */
+export function avisosDeLaFuente(
+  existente: Readonly<Partial<LicitacionDetectada>>,
+  nuevo: Readonly<LicitacionDetectada>,
+  hoy: string,
+): AvisoFuente[] {
+  const estado = existente.estado
+  if (estado === undefined || !ESTADOS_QUE_AVISAN.includes(estado)) return []
+  const avisos: AvisoFuente[] = []
+
+  // 1 · La entidad canceló (o suspendió) el proceso.
+  const antesDetenido = existente.estado_fuente != null
+    && ESTADOS_FUENTE_DETENIDOS.includes(existente.estado_fuente)
+  const ahoraDetenido = nuevo.estado_fuente != null
+    && ESTADOS_FUENTE_DETENIDOS.includes(nuevo.estado_fuente)
+  if (ahoraDetenido && !antesDetenido) {
+    const cuando = diaEnPalabras(hoy)
+    const visto = cuando === null ? '' : ` · visto el ${cuando}`
+    avisos.push({
+      clase: 'cancelado_en_secop',
+      texto: `${FRASE_CORTA_FUENTE[nuevo.estado_fuente as EstadoFuenteSecop]}${visto}`
+        + '. No se cierra solo: tu decisión sigue en pie',
+      visto_el: hoy,
+      atendido_por: null,
+      atendido_en: null,
+    })
+  }
+
+  // 2 · El cierre se movió. Se compara el DÍA: una hora distinta del mismo día
+  //     no cambia nada de lo que hay que hacer.
+  const deDia = diaDe(existente.cronograma?.cierre)
+  const aDia = diaDe(nuevo.cronograma?.cierre)
+  if (deDia !== null && aDia !== null && deDia !== aDia) {
+    const de = diaEnPalabras(deDia) ?? deDia
+    const a = diaEnPalabras(aDia) ?? aDia
+    avisos.push({
+      clase: 'cierre_movido',
+      texto: `El cierre cambió: del ${de} al ${a}`,
+      visto_el: hoy,
+      atendido_por: null,
+      atendido_en: null,
+    })
+  }
+  return avisos
+}
+
+/** Lo que dice la fuente, en corto, para armar el aviso. */
+const FRASE_CORTA_FUENTE: Record<EstadoFuenteSecop, string> = {
+  cancelado: 'Cancelado en SECOP',
+  suspendido: 'Suspendido en SECOP',
+  seleccionado: '', publicado: '', evaluacion: '', borrador: '',
+  abierto: '', aprobado: '', en_aprobacion: '',
+}
+
 export function patchRadarSobreExistente(
   existente: Readonly<Partial<LicitacionDetectada>>,
   nuevo: Readonly<LicitacionDetectada>,
+  /**
+   * El día de la corrida. Cuando se pasa, el patch incluye además los avisos de
+   * la fuente y el día en que se vio el `estado_fuente`. Es opcional para que
+   * los callers que solo comparan campos no tengan que inventarse una fecha.
+   */
+  hoy?: string,
 ): PatchRadar {
   const patch: Partial<LicitacionDetectada> = {}
   const cambios: string[] = []
@@ -524,6 +629,24 @@ export function patchRadarSobreExistente(
     const base = relleno ? relleno.valor : antes
     if (!igual(sinSellos(campo, base), sinSellos(campo, ahora))) {
       cambios_materiales.push(campo)
+    }
+  }
+
+  // ── Los campos del panel, que el origen no produce ────────────────────────
+  if (hoy !== undefined) {
+    // El día en que se vio este `estado_fuente`. Se escribe cuando el estado de
+    // la fuente CAMBIA, no en cada corrida: si no, diría «visto hoy» siempre.
+    if (nuevo.estado_fuente != null && existente.estado_fuente !== nuevo.estado_fuente) {
+      patch.estado_fuente_visto_en = hoy
+      cambios.push('estado_fuente_visto_en')
+    }
+    const nuevos = avisosDeLaFuente(existente, nuevo, hoy)
+    if (nuevos.length > 0) {
+      // APPEND-ONLY y el más reciente primero. Lo que ya estaba no se toca: un
+      // aviso atendido en noviembre sigue diciendo quién lo atendió.
+      patch.avisos_fuente = [...nuevos, ...(existente.avisos_fuente ?? [])]
+        .slice(0, MAX_AVISOS_FUENTE)
+      cambios.push(`avisos_fuente (${nuevos.map(a => a.clase).join(', ')})`)
     }
   }
   return { patch, cambios, cambios_materiales }
@@ -720,6 +843,11 @@ export interface Republicados {
   nacidos: { doc_id: string; de: string; aviso: string }[]
   /** Mismo número, otro objeto: nació marcado para que alguien mire. */
   marcados: { doc_id: string; de: string; aviso: string }[]
+  /**
+   * Varios candidatos que no dicen lo mismo: no se creó ni se tocó nada, y lo
+   * mira una persona. Mismo criterio que `adopciones.dudosas`.
+   */
+  por_verificar: { numero_proceso: string; motivo: string; doc_ids: string[] }[]
 }
 
 /**
@@ -1254,7 +1382,7 @@ export function planearEscritura(
       refrescados: 0, sin_cambio: 0, no_creados: 0, por_senal: senalesEnCero(),
     },
     adopciones: { adoptados: [], dudosas: [] },
-    republicados: { actualizados: [], nacidos: [], marcados: [] },
+    republicados: { actualizados: [], nacidos: [], marcados: [], por_verificar: [] },
   }
   // El cruce de republicados mira SOLO los documentos que el radar creó: los
   // que vinieron del botón ya los cubre la adopción inversa, por el NTC, que es
@@ -1298,7 +1426,7 @@ export function planearEscritura(
         if (adoptado !== undefined) {
           resueltos.add(ad.doc_id)
           plan.adopciones.adoptados.push({ doc_id: ad.doc_id, por: ad.por })
-          const pa = patchRadarSobreExistente(adoptado, r.doc)
+          const pa = patchRadarSobreExistente(adoptado, r.doc, hoyIso)
           if (pa.cambios_materiales.length > 0) {
             plan.cambios_materiales.push({ doc_id: ad.doc_id, campos: pa.cambios_materiales })
           }
@@ -1323,7 +1451,7 @@ export function planearEscritura(
           resueltos.add(rep.doc_id)
           plan.republicados.actualizados.push(
             { doc_id: rep.doc_id, numero_proceso: r.doc.numero_proceso })
-          const pr = patchRadarSobreExistente(anterior, r.doc)
+          const pr = patchRadarSobreExistente(anterior, r.doc, hoyIso)
           if (pr.cambios_materiales.length > 0) {
             plan.cambios_materiales.push({ doc_id: rep.doc_id, campos: pr.cambios_materiales })
           }
@@ -1339,8 +1467,43 @@ export function planearEscritura(
           const cambios = mueveId ? [...pr.cambios, 'id_secop (republicado)'] : pr.cambios
           if (cambios.length > 0) plan.refrescar.push({ doc_id: rep.doc_id, patch, cambios })
           else plan.sin_cambio++
+          // LOS REPETIDOS SE SEÑALAN, no se fusionan ni se borran: hay más de
+          // un documento del mismo proceso en la bandeja, todos con el mismo
+          // objeto, y el que queda al mando es el que se acaba de refrescar.
+          // Fusionarlos mezclaría dos historias y es irreversible; borrarlos
+          // perdería lo que alguien hubiera escrito en el otro.
+          for (const otro of rep.duplicados) {
+            if (existentes.get(otro)?.republicacion != null) continue
+            plan.republicados.marcados.push({
+              doc_id: otro, de: rep.doc_id,
+              aviso: `Posible duplicado de ${r.doc.numero_proceso}`,
+            })
+            plan.refrescar.push({
+              doc_id: otro,
+              patch: {
+                republicacion: {
+                  de: rep.doc_id,
+                  clase: 'posible_duplicado',
+                  texto: `Posible duplicado de ${r.doc.numero_proceso}`,
+                },
+              },
+              cambios: ['republicacion (repetido en la bandeja)'],
+            })
+            resueltos.add(otro)
+          }
           continue
         }
+      }
+      if (rep.decision === 'por_verificar') {
+        // Varios candidatos que no dicen lo mismo: ni se crea ni se toca nada.
+        // Es el mismo criterio de `adopciones.dudosas` — ante la duda, una
+        // persona. Lo que no se puede hacer es elegir uno al azar.
+        plan.republicados.por_verificar.push({
+          numero_proceso: r.doc.numero_proceso,
+          motivo: rep.motivo,
+          doc_ids: [...rep.candidatos],
+        })
+        continue
       }
       const republicacion = rep.decision === 'crea' || rep.decision === 'actualiza'
         ? null
@@ -1385,7 +1548,7 @@ export function planearEscritura(
       else plan.republicados.marcados.push(nota)
       continue
     }
-    const p = patchRadarSobreExistente(actual, r.doc)
+    const p = patchRadarSobreExistente(actual, r.doc, hoyIso)
     if (p.cambios_materiales.length > 0) {
       plan.cambios_materiales.push({ doc_id, campos: p.cambios_materiales })
     }
@@ -1400,7 +1563,7 @@ export function planearEscritura(
     resueltos.add(doc_id)
     const actual = existentes.get(doc_id)
     if (!actual) { plan.refresco_fuera_de_filtro.no_creados++; continue }
-    const p = patchRadarSobreExistente(actual, r.doc)
+    const p = patchRadarSobreExistente(actual, r.doc, hoyIso)
     if (p.cambios_materiales.length > 0) {
       plan.cambios_materiales.push({ doc_id, campos: p.cambios_materiales })
     }

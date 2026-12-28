@@ -18,7 +18,12 @@ import {
   ESTADOS_FUENTE_DETENIDOS, esDelRadar, esLicitacionTerminal,
   ESTADOS_TRAS_PORTERO, tieneAsignacionFormal,
 } from '../../types/sigp/licitacion'
+import { avisosSinAtender } from '../../types/sigp/licitacion'
+import type { AvisoFuente } from '../../types/sigp/licitacion'
 import { evaluarVentana, isoLocal } from './ventanaLicitacion'
+// La misma frase de fecha que usa el cartel de re-publicación: una sola forma
+// de escribir un día en palabras en todo el módulo.
+import { diaEnPalabras } from './republicados'
 import { sinRecibirOfertas } from './faseSecop'
 import type { SinOfertas } from './faseSecop'
 import { ETIQUETA_FUERA_DE_ZONA, esZonaPrincipal } from './semaforo'
@@ -42,6 +47,15 @@ export type SeccionBandeja =
    * llega por un enlace y solo lo ve gerencia (ver `repartirVencidas`).
    */
   | 'vencidas'
+  /**
+   * La ENTIDAD lo canceló (o lo suspendió) y nadie de NEG lo había tomado.
+   * Tampoco es pestaña: sale de los trabajables y queda CONSULTABLE por un
+   * enlace, con la frase que dice desde cuándo se sabe (27-dic-2026).
+   *
+   * No se descarta solo: `descartada` exige un motivo del vocabulario cerrado y
+   * elegirlo es de una persona. Mientras tanto el proceso no estorba la cola.
+   */
+  | 'canceladas'
 
 /**
  * Las pestañas QUE SE PINTAN. El radar va PRIMERO: es la cola de entrada, lo
@@ -85,6 +99,7 @@ export const SECCION_LABEL: Record<SeccionBandeja, string> = {
   cerradas: 'Cerradas',
   fuera_de_bandeja: 'Fuera de la bandeja (no se muestra)',
   vencidas: 'Se vencieron',
+  canceladas: 'Cancelados en SECOP',
 }
 
 /** Tope por defecto si `configuracion/licitaciones` no existe todavía. */
@@ -131,12 +146,58 @@ export function seccionDe(
   // Los de `codigo_en_secundarios` entran al Radar NORMAL: la señal sigue en el
   // dato, pero no parte la cola en dos (ver `SECCION_LABEL`).
   if (l.estado === 'detectada' && esDelRadar(l)) {
+    // ── CANCELADO EN SECOP, antes que vencido (27-dic-2026) ─────────────────
+    // Un proceso que la entidad canceló no es trabajable, y el motivo por el
+    // que salió de la cola importa: «lo cancelaron» explica más que «nadie lo
+    // tomó», y además es cierto aunque todavía no se hubiera vencido. Medido:
+    // 16 en producción seguían en la cola como si estuvieran vivos.
+    if (canceladoEnLaFuente(l)) return 'canceladas'
     // Lo vencido sale del Radar y de su contador: el Radar es lo que todavía
     // se puede alcanzar. No se borra ni cambia de estado: cambia de vista.
     return l.cronograma && fechaDeVencimiento({ ...l, cronograma: l.cronograma }, hoy) !== null
       ? 'vencidas' : 'radar'
   }
   return 'activas'
+}
+
+/** La fuente dice que este proceso está detenido (cancelado o suspendido). */
+export function canceladoEnLaFuente(
+  l: Partial<Pick<Licitacion, 'estado_fuente'>>,
+): boolean {
+  return l.estado_fuente != null && ESTADOS_FUENTE_DETENIDOS.includes(l.estado_fuente)
+}
+
+/**
+ * «Cancelado en SECOP · visto el 28 de diciembre de 2026», para la fila y el
+ * detalle. Dice «visto el» y no «cancelado el» porque es la verdad: el dato
+ * abierto no trae la fecha de la cancelación —verificado contra las 21 filas
+ * canceladas del 27-dic-2026—, solo el estado. Sin fecha guardada, la frase va
+ * sin ella antes que con un «el undefined».
+ */
+export function fraseCanceladoEnSecop(
+  l: Partial<Pick<Licitacion, 'estado_fuente' | 'estado_fuente_visto_en'>>,
+): string {
+  if (!canceladoEnLaFuente(l)) return ''
+  const que = l.estado_fuente === 'suspendido' ? 'Suspendido' : 'Cancelado'
+  const cuando = diaEnPalabras(l.estado_fuente_visto_en)
+  return cuando === null
+    ? `${que} en SECOP` : `${que} en SECOP · visto el ${cuando}`
+}
+
+/**
+ * LOS PROCESOS CON AVISOS DE LA FUENTE SIN ATENDER, el más reciente primero.
+ *
+ * No filtra por asignación A PROPÓSITO: el aviso es «visible y a gerencia», y
+ * gerencia no tiene procesos asignados. Filtrar por responsable dejaría
+ * justamente a quien tiene que enterarse sin ver nada.
+ */
+export function conAvisosSinAtender(
+  ls: LicitacionConId[],
+): { licitacion: LicitacionConId; avisos: readonly AvisoFuente[] }[] {
+  return ls
+    .map(l => ({ licitacion: l, avisos: avisosSinAtender(l) }))
+    .filter(x => x.avisos.length > 0)
+    .sort((a, b) => (b.avisos[0].visto_el).localeCompare(a.avisos[0].visto_el))
 }
 
 export type DatosSinOfertas = Pick<Licitacion, 'cronograma'>
@@ -1487,14 +1548,15 @@ export function esPrioritarioPara(
  * Conteo por sección, para los pills con contador.
  *
  * Incluye `fuera_de_bandeja`, que NO se pinta: el conteo es total a propósito
- * —la suma de las cinco entradas es la colección entera— y eso es lo que
- * permite verificar que al sacar lo anterior al panel no se perdió nada.
+ * —la suma de las entradas es la colección entera— y eso es lo que permite
+ * verificar que al sacar lo anterior al panel no se perdió nada.
  */
 export function contarSecciones(
   ls: LicitacionConId[], hoy: string = isoLocal(new Date()),
 ): Record<SeccionBandeja, number> {
   const out: Record<SeccionBandeja, number> = {
-    radar: 0, activas: 0, descartadas: 0, cerradas: 0, fuera_de_bandeja: 0, vencidas: 0,
+    radar: 0, activas: 0, descartadas: 0, cerradas: 0, fuera_de_bandeja: 0,
+    vencidas: 0, canceladas: 0,
   }
   for (const l of ls) out[seccionDe(l, hoy)]++
   return out

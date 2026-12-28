@@ -10,6 +10,7 @@ import {
   consecutivoConsistente, transicionConsecutivoValida, exigeConsecutivo,
   pctNeg, pctGanador,
   patchAvanzarLicitacion, patchDescartarLicitacion, patchReabrirLicitacion,
+  patchAtenderAvisoFuente, avisosSinAtender,
   patchOverrideSemaforo, patchRecalcularSemaforo,
   patchPresentarLicitacion, patchCerrarConResultado,
   datosPresentacionCompletos, datosResultadoCompletos,
@@ -25,6 +26,7 @@ import {
 } from '../licitacion'
 import { puedePresentar } from '../../../utils/sigp/cumplimiento'
 import type { EstadoRequisito } from '../requisito'
+import type { AvisoFuente } from '../licitacion'
 import { ROL_LABEL, type Rol } from '../roles'
 import { ROLES_CIERRA_REVISION_GERENCIA } from '../permisos'
 
@@ -1423,5 +1425,52 @@ describe('revisión de gerencia — NO se cierra sin justificación Y sin gerenc
     expect(patchMarcarRevisadaGerencia(
       { revision_gerencia: just.revision_gerencia },
       { uid: ' ', rol: 'gerencia_general' }, AHORA)).toBeNull()
+  })
+})
+
+
+/**
+ * DAR POR VISTO un aviso de la fuente (27-dic-2026). El aviso no resuelve nada
+ * solo: lo apaga una persona, con su nombre y la fecha.
+ */
+describe('atender un aviso de la fuente', () => {
+  const aviso = (extra: Partial<AvisoFuente> = {}): AvisoFuente => ({
+    clase: 'cancelado_en_secop', texto: 'Cancelado en SECOP',
+    visto_el: '2026-12-28', atendido_por: null, atendido_en: null, ...extra,
+  })
+
+  it('CLAVE: escribe quién y cuándo, y NO toca nada más del proceso', () => {
+    const l = { avisos_fuente: [aviso(), aviso({ clase: 'cierre_movido', texto: 'otro' })] }
+    const patch = patchAtenderAvisoFuente(l, 0, ACTOR, AHORA)!
+    expect(patch.avisos_fuente[0].atendido_por).toBe('uid-karen')
+    expect(patch.avisos_fuente[0].atendido_en).toBe(AHORA)
+    // El texto y la fecha del hecho viajan intactos.
+    expect(patch.avisos_fuente[0].texto).toBe('Cancelado en SECOP')
+    expect(patch.avisos_fuente[0].visto_el).toBe('2026-12-28')
+    // El otro aviso queda como estaba: se atiende de a uno.
+    expect(patch.avisos_fuente[1].atendido_por).toBeNull()
+    // Y el patch NO lleva estado ni nada del proceso.
+    expect(Object.keys(patch).sort()).toEqual(
+      ['actualizado_en', 'actualizado_por', 'avisos_fuente'])
+  })
+
+  it('RECHAZO: a uno ya atendido no se le pisa el nombre', () => {
+    const l = { avisos_fuente: [aviso({ atendido_por: 'uid-otro', atendido_en: AHORA })] }
+    expect(patchAtenderAvisoFuente(l, 0, ACTOR, AHORA)).toBeNull()
+  })
+
+  it('RECHAZO: índice que no existe, lista vacía o sin actor', () => {
+    expect(patchAtenderAvisoFuente({ avisos_fuente: [aviso()] }, 5, ACTOR, AHORA)).toBeNull()
+    expect(patchAtenderAvisoFuente({ avisos_fuente: [] }, 0, ACTOR, AHORA)).toBeNull()
+    expect(patchAtenderAvisoFuente({ avisos_fuente: null }, 0, ACTOR, AHORA)).toBeNull()
+    expect(patchAtenderAvisoFuente({ avisos_fuente: [aviso()] }, 0, { uid: ' ' }, AHORA)).toBeNull()
+  })
+
+  it('«sin atender» es la pregunta de la bandeja', () => {
+    expect(avisosSinAtender({ avisos_fuente: [
+      aviso(), aviso({ atendido_por: 'uid-otro' }),
+    ] })).toHaveLength(1)
+    expect(avisosSinAtender({ avisos_fuente: null })).toEqual([])
+    expect(avisosSinAtender({})).toEqual([])
   })
 })

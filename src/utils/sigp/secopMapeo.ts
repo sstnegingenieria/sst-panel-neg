@@ -130,7 +130,7 @@
  *     cronograma queda con las dos fechas, sin corregir ninguna a mano.
  */
 import type {
-  AvisoRepublicacion,
+  AvisoFuente, AvisoRepublicacion,
   GanadorLicitacion, ModalidadLicitacion, MotivoSemaforo, OrigenFecha,
   EstadoFuenteSecop, ProcedenciaRadar, SenalClasificacion, Semaforo,
 } from '../../types/sigp/licitacion'
@@ -1594,6 +1594,14 @@ export interface LicitacionDetectada {
    * `republicados.ts`.
    */
   republicacion?: AvisoRepublicacion | null
+  /**
+   * LOS AVISOS DE LA FUENTE y el día en que se vio su estado. Tampoco los
+   * produce el mapeo: salen de COMPARAR la fila nueva con el documento que ya
+   * estaba, que es algo que solo el plan de escritura puede hacer. Ver
+   * `CAMPOS_DEL_PANEL` y `avisosDeLaFuente`.
+   */
+  avisos_fuente?: AvisoFuente[] | null
+  estado_fuente_visto_en?: string | null
 }
 
 /** Metadatos del acto de ingesta — para el reporte y el triage, no para el doc. */

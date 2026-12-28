@@ -698,6 +698,25 @@ export interface Licitacion {
    */
   republicacion?: AvisoRepublicacion | null
 
+  /**
+   * Lo que la FUENTE cambió y alguien tiene que ver, en orden: el más reciente
+   * primero. Lo escribe la corrida del radar; se guardan los últimos
+   * `MAX_AVISOS_FUENTE` y los viejos se caen por el final.
+   *
+   * Solo se escriben sobre procesos de `ESTADOS_QUE_AVISAN`: en los demás el
+   * hecho se refleja sin avisar a nadie (un `detectada` cancelado sale de los
+   * trabajables y queda consultable, y eso ya se ve).
+   */
+  avisos_fuente?: AvisoFuente[] | null
+
+  /**
+   * El día (`AAAA-MM-DD`) en que una corrida vio por primera vez el
+   * `estado_fuente` que el documento tiene hoy. NO es el día en que la entidad
+   * cambió el estado: el dato abierto no lo dice. Sirve para la frase
+   * «Cancelado en SECOP · visto el …» y por eso se llama así.
+   */
+  estado_fuente_visto_en?: string | null
+
   // ── Estado del proceso ──
   estado: EstadoLicitacion
   motivo_descarte: MotivoDescarte | null
@@ -743,6 +762,13 @@ export interface Licitacion {
    * pantalla. Ausente = no es de prueba.
    */
   de_prueba?: boolean
+
+  /**
+   * POR QUÉ es de prueba, en palabras: «prueba», «duplicado de la
+   * consolidación del 9-dic». Lo escribe el mismo acto que pone `de_prueba`.
+   * Sin él la marca dice que algo no cuenta, pero no por qué no cuenta.
+   */
+  de_prueba_motivo?: string | null
 
   /**
    * Decisión MANUAL sobre la capacidad semanal (1.4). `null` = la licitación
@@ -843,6 +869,84 @@ export interface AvisoRepublicacion {
   readonly de: string
   readonly clase: 'republicado' | 'posible_duplicado'
   readonly texto: string
+}
+
+// ── Lo que la FUENTE cambió en un proceso que ya es de alguien (27-dic-2026) ──
+
+/**
+ * Estados en los que el proceso YA ES DE ALGUIEN: alguien lo admitió y está
+ * trabajándolo o ya se comprometió. Un hecho de la fuente —que la entidad
+ * cancele, que el cierre se mueva— no se puede aplicar en silencio sobre uno de
+ * estos: se avisa, y decide una persona.
+ *
+ * ── POR QUÉ SON CUATRO Y NO DOS ─────────────────────────────────────────────
+ * La instrucción nombró «admitido o en preparación», que en este panel son
+ * `en_evaluacion` (admitir pasa a ese estado) y `en_preparacion`. Se incluyen
+ * además `manifestada` y `presentada` porque están MÁS adelante en el mismo
+ * camino: si NEG ya manifestó o ya presentó la oferta, que la entidad cancele
+ * importa más, no menos. Dejarlas fuera sería avisar al que está estudiando y
+ * callarle al que ya se comprometió.
+ *
+ * Fuera quedan: `detectada` (no es de nadie todavía — ese sale de los
+ * trabajables y queda consultable), `descartada` (ya salió de juego) y los
+ * terminales (ya terminó).
+ */
+export const ESTADOS_QUE_AVISAN: readonly EstadoLicitacion[] = [
+  'en_evaluacion', 'en_preparacion', 'manifestada', 'presentada',
+]
+
+/** Qué pasó en la fuente. Vocabulario cerrado: lo que no se cuenta no se mide. */
+export type ClaseAvisoFuente = 'cancelado_en_secop' | 'cierre_movido'
+
+/**
+ * UN AVISO DE LA FUENTE. Lo escribe la corrida del radar, nunca una persona, y
+ * no cambia nada del proceso: es un hecho puesto al lado de una decisión de NEG
+ * que sigue en pie.
+ */
+export interface AvisoFuente {
+  readonly clase: ClaseAvisoFuente
+  /** La frase, ya armada. Lo que se lee en la pantalla y en el correo. */
+  readonly texto: string
+  /**
+   * El día en que la CORRIDA lo vio (`AAAA-MM-DD`), no el día en que pasó: el
+   * dato abierto no dice cuándo se canceló un proceso —se verificó contra las
+   * 21 filas canceladas del 27-dic-2026: `fecha_de_ultima_publicaci` viene
+   * siempre igual a la de publicación—. Por eso la frase dice «visto el».
+   */
+  readonly visto_el: string
+  /** Quién lo dio por visto, y cuándo. `null` mientras nadie lo atienda. */
+  readonly atendido_por?: string | null
+  readonly atendido_en?: Timestamp | null
+}
+
+/**
+ * DAR POR VISTO un aviso de la fuente. No cambia nada del proceso: solo escribe
+ * quién se enteró y cuándo. Por índice, porque es lo que la pantalla tiene a la
+ * mano y el arreglo es append-only con el más reciente primero.
+ *
+ * Devuelve `null` —y la pantalla no escribe— si el índice no existe, si ese
+ * aviso ya estaba atendido (nadie pisa el nombre del que se enteró primero) o
+ * si no hay actor. El arreglo se reescribe COMPLETO porque Firestore no tiene
+ * update por posición; lo demás de cada aviso viaja intacto.
+ */
+export function patchAtenderAvisoFuente(
+  l: Pick<Licitacion, 'avisos_fuente'>,
+  indice: number, actor: ActorLicitacion, ahora: Timestamp,
+) {
+  if (!actor.uid.trim()) return null
+  const avisos = l.avisos_fuente ?? []
+  const aviso = avisos[indice]
+  if (aviso === undefined || aviso.atendido_por != null) return null
+  const siguiente = avisos.map((a, i) => i === indice
+    ? { ...a, atendido_por: actor.uid, atendido_en: ahora } : a)
+  return { avisos_fuente: siguiente, ...sello(actor, ahora) }
+}
+
+/** ¿Queda algún aviso sin atender? Es la pregunta de la bandeja y de gerencia. */
+export function avisosSinAtender(
+  l: Pick<Licitacion, 'avisos_fuente'>,
+): readonly AvisoFuente[] {
+  return (l.avisos_fuente ?? []).filter(a => a.atendido_por == null)
 }
 
 export const MOTIVO_DESCARTE_LABEL: Record<MotivoDescarte, string> = {
