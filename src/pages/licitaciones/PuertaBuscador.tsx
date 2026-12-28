@@ -294,6 +294,16 @@ export default function PuertaBuscador() {
             renglones={plan.renglones.map((r, i) => ({ r, i }))
               .filter(({ r }) => r.destino === 'excluido')}
           />
+          {/* EL RASTRO TODAVÍA NO SE GUARDA. Mientras la regla de la colección
+              de turnos no esté desplegada, estos motivos viven solo en esta
+              pantalla y se pierden al cerrarla. Decirlo es más honesto que
+              dejar creer que quedó registrado: quien cierre esta pantalla
+              sabiendo esto puede anotar aparte lo que le llamó la atención. */}
+          <p className="mt-2 text-xs text-gray-500">
+            Estos motivos se ven solo acá: el rastro de lo excluido todavía no se
+            guarda. Si alguno le llama la atención, anótelo antes de cerrar.
+          </p>
+
           <Tabla
             titulo="Ilegibles"
             ayuda="Filas que llegaron rotas. Se cuentan para que no desaparezcan sin dejar número."
