@@ -323,6 +323,18 @@ export default function LicitacionDetalle() {
             ⚠ {avisoPorObjeto(lic.objeto)}
           </p>
         )}
+        {/* EL CARTEL DE RE-PUBLICACIÓN, enlazado al documento anterior. No es
+            una alarma: es el dato de que la entidad ya había publicado esto y
+            de dónde viene. Queda siempre —también si el proceso ya se
+            descartó— porque es historia del nacimiento. */}
+        {lic.republicacion && (
+          <p className="mt-2 px-2 py-1 rounded text-xs bg-amber-50 text-amber-800
+                        border border-amber-200">
+            ⚠ {lic.republicacion.texto}.{' '}
+            <Link to={`/licitaciones/${lic.republicacion.de}`}
+              className="underline hover:no-underline">Ver el anterior</Link>
+          </p>
+        )}
         <p className="text-xs text-gray-500 mt-1">
           {lic.entidad.nombre || 'Entidad sin registrar'}
           {lic.entidad.orden ? ` · ${lic.entidad.orden}` : ''}

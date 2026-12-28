@@ -116,6 +116,10 @@ export function construirLicitacionDePuerta(
     },
     revisado_por: null,
     revisado_en: null,
+    // El cartel de re-publicación, cuando este aviso repite un número que ya
+    // está en la bandeja. Lo decidió `planearLote` con la misma regla del
+    // radar; acá solo viaja al documento. Sin cartel, la clave no se escribe.
+    ...(n.renglon.republicacion ? { republicacion: n.renglon.republicacion } : {}),
     url_proceso: f.url_ficha ?? '',
     entidad: {
       nombre: f.entidad,

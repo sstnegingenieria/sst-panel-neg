@@ -62,14 +62,19 @@ export default function PuertaBuscador() {
   const turnoAcusado = useRef<string | null>(null)
 
   // El índice de lo que YA está. Se arma una vez por carga: es lo único que la
-  // puerta necesita de la bandeja, y pedir el documento entero de 459
-  // licitaciones para comparar tres campos sería caro sin motivo.
+  // puerta necesita de la bandeja. `objeto` y `estado` entran porque la regla
+  // de republicados los necesita para saber si el proceso sigue vivo.
   const bandeja = useMemo(() => indicePorNoticeUid(
     licitaciones.map((l): DocExistente => ({
       id: l.id,
       numero_proceso: l.numero_proceso ?? '',
       entidad: l.entidad?.nombre ?? '',
       url_proceso: l.url_proceso ?? null,
+      objeto: l.objeto ?? null,
+      estado: l.estado,
+      motivo_descarte: l.motivo_descarte ?? null,
+      // Cuándo se tocó por última vez: en un descartado es cuándo salió.
+      salio_el: (l.revisado_en ?? l.actualizado_en)?.toDate?.().toISOString() ?? null,
     })),
   ), [licitaciones])
 
@@ -530,6 +535,17 @@ function Tabla({ titulo, ayuda, renglones, admitibles, admitidos, alAdmitir }: {
                 </div>
                 {r.motivo !== null && (
                   <p className="text-xs text-gray-600 mt-1">{r.motivo}</p>
+                )}
+                {/* El cartel de re-publicación, ANTES de confirmar: este aviso
+                    repite un número que ya está en la bandeja, y quien
+                    confirma tiene que poder ver cuál. */}
+                {r.republicacion != null && (
+                  <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200
+                                rounded px-2 py-1 mt-1">
+                    ⚠ {r.republicacion.texto}.{' '}
+                    <Link to={`/licitaciones/${r.republicacion.de}`}
+                      className="underline hover:no-underline">Ver el anterior ↗</Link>
+                  </p>
                 )}
                 {r.ya_estaba_en !== null && (
                   <Link

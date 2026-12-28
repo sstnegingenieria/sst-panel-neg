@@ -75,7 +75,13 @@
  */
 
 import { leerObjeto, type VeredictoObjeto } from './filtroObjeto'
-import { normalizarObjeto } from '../../types/sigp/vocabularioNeg'
+import {
+  claveEntidadReferencia, indiceRepublicacion, resolverRepublicacion,
+  type IndiceRepublicacion,
+} from './republicados'
+import type {
+  AvisoRepublicacion, EstadoLicitacion, MotivoDescarte,
+} from '../../types/sigp/licitacion'
 import { PISO_POR_ZONA_COP, pisoDeZona, bajoElPisoDeZona, zonaDe } from './semaforo'
 import { zonaDelProceso } from './zonaTexto'
 
@@ -255,6 +261,12 @@ export interface Renglon {
    * tomó de la entidad» y alguien lo pueda desmentir.
    */
   readonly departamento?: string | null
+  /**
+   * El cartel de republicado, cuando esta fila repite un número que ya está.
+   * Viaja con el renglón para que la pantalla lo muestre ANTES de confirmar y
+   * para que se escriba en el documento que nazca. Ausente = nació limpio.
+   */
+  readonly republicacion?: AvisoRepublicacion | null
 }
 
 export interface PlanLote {
@@ -452,12 +464,24 @@ export function fichasDelMensaje(d: Record<string, unknown>): FichasLeidas {
 // DUPLICADOS
 // ───────────────────────────────────────────────────────────────────────────
 
-/** Lo que la puerta necesita saber de un documento que ya está en la bandeja. */
+/**
+ * Lo que la puerta necesita saber de un documento que ya está en la bandeja.
+ *
+ * `objeto` y `estado` entraron con la regla de republicados (27-dic-2026): sin
+ * ellos no se puede distinguir «el mismo proceso sigue vivo» de «la entidad lo
+ * volvió a publicar porque el anterior se descartó», que es justo lo que
+ * decide si nace o no.
+ */
 export interface DocExistente {
   readonly id: string
   readonly numero_proceso: string
   readonly entidad: string
   readonly url_proceso: string | null
+  readonly objeto: string | null
+  readonly estado: EstadoLicitacion
+  readonly motivo_descarte?: MotivoDescarte | null
+  /** Cuándo salió de juego, en ISO. Solo para la frase del aviso. */
+  readonly salio_el?: string | null
 }
 
 /** El `CO1.NTC` que vive dentro de una `url_proceso` del radar, o `null`. */
@@ -468,31 +492,16 @@ export function noticeUidDeUrl(url: string | null | undefined): string | null {
 }
 
 /**
- * Clave de respaldo: entidad normalizada + número de proceso sin el sufijo de
- * fase. Se usa SOLO cuando el `notice_uid` no alcanza, y nunca para decidir
- * sola — un empate por esta clave va a «Por verificar» con los dos a la vista.
- *
- * ⚠ LA PUNTUACIÓN DEL NÚMERO NO ES IDENTIDAD. En el Radar vivo hay dos
- * documentos de la misma entidad y el mismo objeto cuyos números son
- * `C_O.IP_001_2026` y `C_O.IP_001_2026.`: un punto final de más. La clave los
- * junta porque `normalizarObjeto` convierte toda puntuación en espacio y
- * recorta los extremos, así que `X`, `X.` y `X ` dan la MISMA clave. El
- * `.replace` de abajo es redundante a propósito: deja la propiedad escrita
- * donde se lee la clave, en vez de depender de un detalle de otra función.
- *
- * (Esos dos documentos NO se juntaron por esta vía: nacieron los dos del
- * radar, con identificadores distintos de SECOP, y el radar no se cruza
- * consigo mismo por número. Eso quedó como pregunta en el resumen del
- * 27-dic-2026, con los pares medidos.)
+ * La clave de respaldo vive ahora en `republicados.ts`, que es quien la usa
+ * para decidir. Se re-exporta desde acá porque la puerta fue su primera dueña
+ * y el resto del repositorio la importa de este archivo.
  */
-export function claveEntidadReferencia(entidad: string, referencia: string): string {
-  const numero = normalizarObjeto(referencia).replace(/[^A-Z0-9ÑÜ]+$/, '')
-  return `${normalizarObjeto(entidad)}|${numero}`
-}
+export { claveEntidadReferencia } from './republicados'
 
 export interface IndiceBandeja {
   readonly porNoticeUid: ReadonlyMap<string, string>
-  readonly porEntidadReferencia: ReadonlyMap<string, string[]>
+  /** Por entidad+número, con el documento entero: lo usa la regla de republicados. */
+  readonly republicacion: IndiceRepublicacion
 }
 
 /**
@@ -502,18 +511,13 @@ export interface IndiceBandeja {
  */
 export function indicePorNoticeUid(docs: readonly DocExistente[]): IndiceBandeja {
   const porNoticeUid = new Map<string, string>()
-  const porEntidadReferencia = new Map<string, string[]>()
   for (const d of docs) {
     const ntc = noticeUidDeUrl(d.url_proceso)
     // El PRIMERO gana: si dos docs comparten NTC eso ya es un duplicado de la
     // bandeja, y resolverlo no es trabajo de la puerta.
     if (ntc !== null && !porNoticeUid.has(ntc)) porNoticeUid.set(ntc, d.id)
-    const k = claveEntidadReferencia(d.entidad, d.numero_proceso)
-    const previos = porEntidadReferencia.get(k)
-    if (previos) previos.push(d.id)
-    else porEntidadReferencia.set(k, [d.id])
   }
-  return { porNoticeUid, porEntidadReferencia }
+  return { porNoticeUid, republicacion: indiceRepublicacion(docs) }
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -611,28 +615,29 @@ export function planearLote(
         continue
       }
     }
-    const candidatos = bandeja.porEntidadReferencia.get(
-      claveEntidadReferencia(fila.entidad, fila.referencia_sin_fase)) ?? []
-    if (candidatos.length === 1) {
+    // 2.b REPUBLICADOS: la misma entidad, el mismo número. Qué se hace con eso
+    //     lo decide `resolverRepublicacion` —la misma regla que el radar—, y
+    //     depende de si el anterior sigue vivo. Ver `republicados.ts`.
+    const rep = resolverRepublicacion(bandeja.republicacion, {
+      entidad: fila.entidad,
+      numero_proceso: fila.referencia_sin_fase,
+      objeto: fila.objeto,
+    })
+    if (rep.decision === 'actualiza') {
+      // El mismo proceso sigue vivo. La puerta no toca documentos que ya
+      // existen —solo crea—, así que acá se queda en «ya estaba»: lo que la
+      // regla pide (que no nazca un duplicado) se cumple igual.
       renglones.push({
         destino: 'ya_estaba', fila, familia: null, es_interventoria: false,
-        motivo: 'coincide por entidad y número de proceso',
-        ya_estaba_en: candidatos[0], campos_descartados,
+        motivo: 'coincide por entidad y número de proceso: el mismo proceso '
+          + 'sigue vivo en la bandeja',
+        ya_estaba_en: rep.doc_id, campos_descartados,
       })
       continue
     }
-    if (candidatos.length > 1) {
-      // Dos o más candidatos: la clave de respaldo no decide sola. A la
-      // persona, con los dos a la vista — es la orden explícita de la
-      // instrucción para las dudas.
-      renglones.push({
-        destino: 'por_verificar', fila, familia: null, es_interventoria: false,
-        motivo: `hay ${candidatos.length} procesos parecidos en la bandeja: `
-          + 'compárelos antes de crear',
-        ya_estaba_en: candidatos[0], campos_descartados,
-      })
-      continue
-    }
+    const republicacion: AvisoRepublicacion | null = rep.decision === 'crea'
+      ? null
+      : { de: rep.doc_id, clase: rep.decision, texto: rep.aviso }
 
     // 3. Sin identificador no se puede saber si es nuevo.
     if (fila.notice_uid === null) {
@@ -654,7 +659,7 @@ export function planearLote(
       renglones.push({
         destino: destinoObjeto[l.veredicto], fila, familia: l.familia,
         es_interventoria: l.es_interventoria, motivo: l.motivo,
-        ya_estaba_en: null, campos_descartados,
+        ya_estaba_en: null, campos_descartados, republicacion,
       })
       continue
     }
@@ -675,6 +680,7 @@ export function planearLote(
     const comun = {
       fila, familia: null, es_interventoria: l.es_interventoria,
       ya_estaba_en: null, campos_descartados, departamento: zona.departamento,
+      republicacion,
     }
 
     if (fila.cuantia_cop !== null && zona.departamento !== null) {
@@ -726,6 +732,7 @@ export function planearLote(
       destino: 'nace', fila, familia: l.familia,
       es_interventoria: l.es_interventoria, motivo: null,
       ya_estaba_en: null, campos_descartados, departamento: zona.departamento,
+      republicacion,
     })
   }
 

@@ -688,6 +688,16 @@ export interface Licitacion {
    */
   revision_gerencia?: RevisionGerencia | null
 
+  /**
+   * Este proceso es la RE-PUBLICACIÓN de uno que ya estaba, o se le parece
+   * tanto que hay que mirarlo. Ausente o `null` = nació limpio.
+   *
+   * Lo escribe quien crea el documento —el radar o el botón— una sola vez, con
+   * la regla de `utils/sigp/republicados.ts`. Nunca se refresca: es historia
+   * del nacimiento, igual que `radar`.
+   */
+  republicacion?: AvisoRepublicacion | null
+
   // ── Estado del proceso ──
   estado: EstadoLicitacion
   motivo_descarte: MotivoDescarte | null
@@ -820,6 +830,19 @@ export const ESTADO_LICITACION_LABEL: Record<EstadoLicitacion, string> = {
   rechazada: 'Rechazada',
   revocada: 'Revocada',
   desierta: 'Desierta',
+}
+
+/**
+ * El cartel de una re-publicación, enlazado al documento anterior.
+ *
+ * `de` es el doc id del anterior para que la pantalla lo pueda abrir; `texto`
+ * es la frase ya armada, porque quien la arma es quien tiene a la vista el
+ * motivo y la fecha con que salió el anterior.
+ */
+export interface AvisoRepublicacion {
+  readonly de: string
+  readonly clase: 'republicado' | 'posible_duplicado'
+  readonly texto: string
 }
 
 export const MOTIVO_DESCARTE_LABEL: Record<MotivoDescarte, string> = {

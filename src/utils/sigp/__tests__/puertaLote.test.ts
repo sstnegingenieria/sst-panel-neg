@@ -25,6 +25,9 @@ const BANDEJA_VACIA = indicePorNoticeUid([])
  */
 const SIN_LUGAR = 'FONDO ROTATORIO DE LA REGISTRADURIA NACIONAL DEL ESTADO CIVIL'
 
+/** El objeto de la fila sana. Los documentos que SON ese proceso lo repiten. */
+const OBJ = 'MANTENIMIENTO DE LA CUBIERTA DE LA SEDE ADMINISTRATIVA'
+
 /** Una fila sana, para torcerle una cosa a la vez. */
 function fila(extra: Record<string, unknown> = {}) {
   return {
@@ -172,6 +175,7 @@ describe('puerta · los dos identificadores y el puente', () => {
       entidad: 'ALCALDIA DE CHIA',
       url_proceso: 'https://community.secop.gov.co/Public/Tendering/'
         + 'OpportunityDetail/Index?noticeUID=CO1.NTC.11408169',
+      objeto: OBJ, estado: 'detectada',
     }])
     const p = planearLote(lote([fila()]), bandeja)
     expect(p.ya_estaban).toBe(1)
@@ -185,6 +189,7 @@ describe('puerta · los dos identificadores y el puente', () => {
     const bandeja = indicePorNoticeUid([{
       id: 'secop_viejo', numero_proceso: 'MC-100-2026',
       entidad: 'Alcaldía de Chía', url_proceso: null,
+      objeto: OBJ, estado: 'detectada',
     }])
     const p = planearLote(lote([fila()]), bandeja)
     expect(p.ya_estaban).toBe(1)
@@ -209,24 +214,31 @@ describe('puerta · los dos identificadores y el puente', () => {
   it('y el cruce de la bandeja los reconoce como el mismo', () => {
     const bandeja = indicePorNoticeUid([{
       id: 'viejo', numero_proceso: 'MC-100-2026.', entidad: 'ALCALDIA DE CHIA',
-      url_proceso: null,
+      url_proceso: null, objeto: OBJ, estado: 'detectada',
     }])
     const p = planearLote(lote([fila()]), bandeja)
     expect(p.ya_estaban).toBe(1)
     expect(p.renglones[0].ya_estaba_en).toBe('viejo')
   })
 
-  it('DOS candidatos por la clave de respaldo NO deciden: van a verificar', () => {
-    // La clave es aproximada por construcción. Cuando empata con más de uno,
-    // elegir sería adivinar: la instrucción manda mostrarlos a la persona.
+  it('DOS candidatos vivos del mismo proceso tampoco hacen nacer un tercero', () => {
+    // Que la bandeja ya tenga un duplicado viejo no es razón para crear otro:
+    // «no puede haber duplicados» (27-dic-2026) vale también acá. Antes este
+    // caso iba a «Por verificar»; la regla de republicados lo reemplaza.
     const bandeja = indicePorNoticeUid([
-      { id: 'a', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA', url_proceso: null },
-      { id: 'b', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA', url_proceso: null },
+      {
+        id: 'a', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA',
+        url_proceso: null, objeto: OBJ, estado: 'detectada',
+      },
+      {
+        id: 'b', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA',
+        url_proceso: null, objeto: OBJ, estado: 'detectada',
+      },
     ])
     const p = planearLote(lote([fila()]), bandeja)
-    expect(p.por_verificar).toBe(1)
-    expect(p.ya_estaban).toBe(0)
-    expect(p.renglones[0].motivo).toContain('2 procesos parecidos')
+    expect(p.ya_estaban).toBe(1)
+    expect(p.nuevos).toBe(0)
+    expect(p.renglones[0].ya_estaba_en).toBe('a')
   })
 
   it('el NTC manda sobre el respaldo cuando los dos hablan', () => {
@@ -234,8 +246,12 @@ describe('puerta · los dos identificadores y el puente', () => {
       {
         id: 'el_bueno', numero_proceso: 'OTRO-999', entidad: 'OTRA ENTIDAD',
         url_proceso: '?noticeUID=CO1.NTC.11408169',
+        objeto: OBJ, estado: 'detectada',
       },
-      { id: 'el_otro', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA', url_proceso: null },
+      {
+        id: 'el_otro', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA',
+        url_proceso: null, objeto: OBJ, estado: 'detectada',
+      },
     ])
     const p = planearLote(lote([fila()]), bandeja)
     expect(p.renglones[0].ya_estaba_en).toBe('el_bueno')
@@ -462,6 +478,7 @@ describe('puerta · el plan, fila por fila', () => {
     const bandeja = indicePorNoticeUid([{
       id: 'ya', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA',
       url_proceso: '?noticeUID=CO1.NTC.11408169',
+      objeto: 'MANTENIMIENTO DE ASCENSORES', estado: 'detectada',
     }])
     const p = planearLote(lote([
       fila({ descripcion: 'MANTENIMIENTO DE ASCENSORES' }),
@@ -535,6 +552,7 @@ describe('puerta · la frase que ve la persona', () => {
       Array.from({ length: 5 }, (_, i): DocExistente => ({
         id: `ya_${i}`, numero_proceso: `YA-${i}-2026`, entidad: 'ENTIDAD YA',
         url_proceso: `?noticeUID=CO1.NTC.${900 + i}`,
+        objeto: OBJ, estado: 'detectada',
       })),
     )
     const filas: unknown[] = []

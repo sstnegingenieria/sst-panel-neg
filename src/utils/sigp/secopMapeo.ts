@@ -130,6 +130,7 @@
  *     cronograma queda con las dos fechas, sin corregir ninguna a mano.
  */
 import type {
+  AvisoRepublicacion,
   GanadorLicitacion, ModalidadLicitacion, MotivoSemaforo, OrigenFecha,
   EstadoFuenteSecop, ProcedenciaRadar, SenalClasificacion, Semaforo,
 } from '../../types/sigp/licitacion'
@@ -1586,6 +1587,13 @@ export interface LicitacionDetectada {
   estado_fuente: EstadoFuenteSecop | null
   /** Fase de la fila leída; refrescable (ver `faseSecop.ts`). */
   fase_actual: string | null
+  /**
+   * EL CARTEL DE RE-PUBLICACIÓN. Ausente en lo que nace limpio, que es casi
+   * todo. No lo pone el MAPEO —que no sabe qué hay en la colección— sino el
+   * plan de escritura, al reconocer que esta entidad ya tiene ese número. Ver
+   * `republicados.ts`.
+   */
+  republicacion?: AvisoRepublicacion | null
 }
 
 /** Metadatos del acto de ingesta — para el reporte y el triage, no para el doc. */
