@@ -46,6 +46,11 @@ duplicados, no decide y no escribe en ninguna base de datos.** El panel valida y
   "iniciado_en_iso": "2026-01-15T08:00:00-05:00",
   "terminado_en_iso": "2026-01-15T08:03:10-05:00",
   "palabras_usadas": ["mantenimiento", "…"],   // las que se alcanzaron a lanzar
+  "cobertura": [                               // hasta dónde quedó CADA palabra
+    { "palabra": "mantenimiento", "desde_iso": "2026-01-10T00:00:00-05:00",
+      "completa": true, "procesos": 7 }
+  ],
+  "sin_novedades": false,                      // respondió bien y no había nada nuevo
   "procesos": [ /* Proceso */ ],
   "avisos": [ /* Aviso */ ],
   "limites_aplicados": {
@@ -58,12 +63,37 @@ duplicados, no decide y no escribe en ninguna base de datos.** El panel valida y
 }
 ```
 
+### `cobertura` — la fecha es POR PALABRA
+
+Las palabras rotativas no se buscan todas en cada turno. Con una sola fecha de
+turno, una palabra buscada el lunes y otra vez el jueves arrancaba desde el
+miércoles, y lo publicado entre el lunes y el miércoles para esa palabra no lo
+veía nadie — un hueco que crecía con cada vuelta de la rotación.
+
+Por eso el lote dice hasta dónde quedó CADA palabra. **Solo avanza la fecha de
+las palabras con `completa: true`**: una palabra cortada por captcha, por el
+tope de «ver más» o porque el turno se detuvo antes de llegar a ella conserva su
+fecha vieja y la próxima vez vuelve a cubrir ese tramo. Una palabra que el turno
+nunca alcanzó NO aparece en la lista — ausencia es lo mismo que no avanzar.
+
+Una palabra `vacio` queda COMPLETA: la página respondió y dijo que no hay nada.
+
+### `sin_novedades` — un turno tranquilo no es una falla
+
+`true` cuando la página respondió bien y TODAS las palabras dijeron «no hay
+resultados». Es el resultado normal de un sábado o de un turno hecho dos horas
+después del anterior: el panel lo muestra en gris, no en rojo. El motivo
+`turno_en_cero` ya no existe.
+
+Lo que sí es falla es no reconocer la estructura, y eso sigue viajando en
+`motivo: "estructura_cambiada"` con `ok: false`.
+
 ### `ok` / `motivo`
 
 | `ok` | `motivo` | `procesos` | qué hace el panel |
 |---|---|---|---|
 | `true` | `null` | ≥ 1 | importar |
-| `false` | `"turno_en_cero"` | `[]` | **mensaje rojo y no escribir nada** |
+| `true` | `null` + `sin_novedades: true` | `[]` | **mensaje GRIS «sin procesos nuevos»**; no hay nada que importar |
 | `false` | `"captcha"` | lo leído antes (puede ser `[]`) | avisar; importar lo leído |
 | `false` | `"estructura_cambiada"` | lo leído antes | avisar; mostrar `ids_faltantes`; importar lo leído |
 | `false` | `"sin_respuesta"` | lo leído antes | avisar; importar lo leído |

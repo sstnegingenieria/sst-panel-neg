@@ -82,6 +82,17 @@ describe('background', () => {
     expect(local.datos.ultimo_turno_iso).toBe(lote.iniciado_en_iso);
   });
 
+  // El hueco de las palabras rotativas: la cobertura se guarda por palabra y
+  // solo avanza la de las completas.
+  it('el acuse guarda la cobertura de CADA palabra completa', () => {
+    const lote = alPanel.at(-1);
+    expect(lote.cobertura.length).toBeGreaterThan(0);
+    const esperado = Object.fromEntries(
+      lote.cobertura.filter((c) => c.completa).map((c) => [c.palabra, lote.iniciado_en_iso]),
+    );
+    expect(local.datos.desde_por_palabra).toEqual(esperado);
+  });
+
   it('máximo 8 fichas por turno, sumando pedidos, y solo ids del lote', async () => {
     const turno_id = alPanel.at(-1).turno_id;
     const pedir = (lista) => delPanel({ type: 'NEG_SABUESO_PEDIR_FICHAS_V1', turno_id, ids: lista });
@@ -102,5 +113,25 @@ describe('background', () => {
     expect(cargas).toEqual([]);
     vi.setSystemTime(new Date('2026-12-28T08:00:00-05:00'));
     expect((await turno()).ok).toBe(true);
+  });
+
+  it('una palabra INCOMPLETA conserva su fecha vieja', async () => {
+    // Quedan más páginas por ver: esa palabra no se cubrió entera, así que su
+    // fecha no avanza y la próxima vez vuelve a buscar el mismo tramo.
+    const antes = structuredClone(local.datos.desde_por_palabra);
+    const previa = respuestas.leerPagina;
+    respuestas.leerPagina = () => ({ ...previa(), hayVerMas: true });
+    try {
+      await turno();
+      const lote = alPanel.at(-1);
+      const incompletas = lote.cobertura.filter((c) => !c.completa).map((c) => c.palabra);
+      expect(incompletas.length).toBeGreaterThan(0);
+      await delPanel({ type: 'NEG_SABUESO_ACUSE_V1', turno_id: lote.turno_id });
+      for (const p of incompletas) {
+        expect(local.datos.desde_por_palabra[p]).toBe(antes[p]);
+      }
+    } finally {
+      respuestas.leerPagina = previa;
+    }
   });
 });

@@ -136,7 +136,9 @@ async function iniciarTurno(tabId) {
   try {
     const ahora = new Date();
     const hoy = aIsoColombia(ahora).slice(0, 10);
-    const g = await chrome.storage.local.get(['dia', 'turnos', 'rotacion', 'ultimo_turno_iso', 'config_palabras']);
+    const g = await chrome.storage.local.get([
+      'dia', 'turnos', 'rotacion', 'ultimo_turno_iso', 'config_palabras', 'desde_por_palabra',
+    ]);
     const turnos = g.dia === hoy ? g.turnos : 0;
     if (turnos >= LIMITES.MAX_TURNOS_DIA) return { ok: false, motivo: 'limite_turnos_dia' };
 
@@ -144,6 +146,10 @@ async function iniciarTurno(tabId) {
     // El turno se cuenta al empezar, aunque falle: así un fallo no invita a insistir.
     await chrome.storage.local.set({ dia: hoy, turnos: turnos + 1, rotacion: siguienteIndice });
 
+    // Respaldo para una palabra que nunca se ha buscado. `ultimo_turno_iso` se
+    // conserva porque es lo que tienen las instalaciones que ya venían
+    // andando: sin él, la primera vuelta tras actualizar volvería a barrer la
+    // ventana entera para cada palabra.
     const desde = g.ultimo_turno_iso
       ? new Date(g.ultimo_turno_iso)
       : new Date(ahora.getTime() - DIAS_PRIMER_TURNO * 86400000);
@@ -152,6 +158,7 @@ async function iniciarTurno(tabId) {
       pagina: paginaDeSecop(tabId),
       palabras,
       desde,
+      desdePorPalabra: g.desde_por_palabra ?? {},
       dormir,
       turnoId: crypto.randomUUID(),
       progreso: (p) => avisarPestana(tabId, { tipo: 'progreso', ...p }),
@@ -218,7 +225,20 @@ async function delPanel(m, tabId) {
     const { lote_pendiente } = await chrome.storage.session.get('lote_pendiente');
     if (!lote_pendiente || lote_pendiente.turno_id !== m.turno_id) return;
     // La ventana solo avanza cuando el panel confirma un turno completo.
-    if (lote_pendiente.ok) await chrome.storage.local.set({ ultimo_turno_iso: lote_pendiente.iniciado_en_iso });
+    if (lote_pendiente.ok) {
+      // La cobertura avanza PALABRA POR PALABRA, y solo las completas. Una
+      // palabra cortada por captcha o por el tope conserva su fecha vieja: la
+      // próxima vez vuelve a cubrir ese tramo. Ver el bloque de `turno.js`.
+      const { desde_por_palabra: previo } = await chrome.storage.local.get('desde_por_palabra');
+      const cobertura = { ...(previo ?? {}) };
+      for (const c of lote_pendiente.cobertura ?? []) {
+        if (c.completa) cobertura[c.palabra] = lote_pendiente.iniciado_en_iso;
+      }
+      await chrome.storage.local.set({
+        ultimo_turno_iso: lote_pendiente.iniciado_en_iso,
+        desde_por_palabra: cobertura,
+      });
+    }
     await chrome.storage.session.remove('lote_pendiente');
   } else if (m?.type === TIPOS.CONFIG) {
     const config = {};

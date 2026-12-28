@@ -6,7 +6,6 @@ import { aIsoColombia, fechaParaBuscador } from './texto.js';
 
 export const MENSAJES = Object.freeze({
   captcha: 'Apareció un captcha. La búsqueda se detuvo; no se intentó resolverlo.',
-  turno_en_cero: 'Ninguna palabra devolvió resultados. Revise la búsqueda a mano: no se envió nada.',
   estructura_cambiada: 'La página de SECOP cambió de estructura. No se siguió a ciegas.',
   sin_respuesta: 'SECOP no respondió a tiempo. La búsqueda se detuvo sin reintentar.',
   error_pagina: 'No se pudo leer la pestaña de SECOP. La búsqueda se detuvo.',
@@ -27,14 +26,37 @@ class Alto extends Error {
  *   preparar -> { captcha, faltantes }
  *   buscar   -> { estado: 'filas'|'vacio'|'captcha'|'pendiente'|'estructura', faltantes, procesos, filasIrregulares, hayVerMas }
  *   verMas   -> { estado: 'filas'|'captcha'|'pendiente', procesos, filasIrregulares, hayVerMas }
- * @param desde   Date del último turno confirmado (o inicio de la ventana).
+ * @param desde   Date de respaldo: desde cuándo buscar una palabra que nunca
+ *                se ha buscado (o cuando no hay nada guardado).
+ * @param desdePorPalabra  { [palabra]: iso } — hasta dónde se cubrió CADA
+ *                palabra. Ver el bloque de abajo.
  */
+// ── POR QUÉ LA FECHA ES POR PALABRA Y NO DEL TURNO (27-dic-2026) ────────────
+//
+// Las palabras rotativas no se buscan todas en cada turno: el turno usa las
+// fijas más unas pocas rotativas, y la rotación avanza. Con UNA sola fecha de
+// turno, una palabra buscada el lunes y otra vez el jueves arrancaba desde el
+// miércoles — y lo publicado entre el lunes y el miércoles para esa palabra no
+// lo vio nadie, nunca, sin que nada avisara. El hueco crecía con cada vuelta
+// de la rotación.
+//
+// Así que la cobertura se guarda POR PALABRA, y solo avanza la de las palabras
+// que quedaron COMPLETAS en este turno. Una palabra cortada por captcha, por
+// el tope de «ver más» o porque el turno se detuvo antes de llegar a ella
+// conserva su fecha vieja: la próxima vez vuelve a cubrir ese tramo. Preferir
+// buscar dos veces lo mismo antes que dejar de buscarlo una.
 export async function ejecutarTurno({
   pagina, palabras, desde, dormir, ahora = () => new Date(), turnoId, progreso = () => {},
+  desdePorPalabra = {},
 }) {
   const inicio = ahora();
-  const desdeTexto = fechaParaBuscador(desde);
   const lista = palabras.slice(0, LIMITES.MAX_PALABRAS_TURNO);
+  /** Desde cuándo le toca a ESTA palabra. Sin registro, la ventana de respaldo. */
+  const desdeDe = (palabra) => {
+    const iso = desdePorPalabra?.[palabra];
+    const d = typeof iso === 'string' ? new Date(iso) : null;
+    return d !== null && !Number.isNaN(d.getTime()) ? d : desde;
+  };
   const porPalabra = [];
   const usadas = [];
   const avisos = [];
@@ -57,14 +79,24 @@ export async function ejecutarTurno({
       if (i > 0) await dormir(LIMITES.PAUSA_ENTRE_BUSQUEDAS_MS);
       progreso({ palabra, numero: i + 1, total: lista.length });
       usadas.push(palabra);
-      const acumulado = { palabra, procesos: [] };
+      const desdePalabra = desdeDe(palabra);
+      // `completa` arranca en false a propósito: si el turno se cae a la mitad
+      // de esta palabra, lo que queda guardado es «no se cubrió».
+      const acumulado = {
+        palabra, procesos: [], desde_iso: aIsoColombia(desdePalabra),
+        completa: false, vacia: false,
+      };
       porPalabra.push(acumulado);
 
-      let r = await pagina.buscar(palabra, desdeTexto);
+      let r = await pagina.buscar(palabra, fechaParaBuscador(desdePalabra));
       if (r.procesos) acumulado.procesos = r.procesos;
       revisar(r);
       if (r.estado === 'pendiente') throw new Alto('sin_respuesta', { palabra });
       if (r.estado === 'vacio') {
+        // La página respondió BIEN y dijo que no hay nada. Eso es cobertura
+        // completa hasta hoy, no una falla.
+        acumulado.completa = true;
+        acumulado.vacia = true;
         avisos.push({ codigo: 'palabra_sin_resultados', palabra });
         continue;
       }
@@ -72,7 +104,7 @@ export async function ejecutarTurno({
       const masAntigua = () => acumulado.procesos.map((p) => p.publicacion_iso).filter(Boolean).sort()[0] ?? null;
       const alcanzo = () => {
         const f = masAntigua();
-        return f !== null && Date.parse(f) <= desde.getTime();
+        return f !== null && Date.parse(f) <= desdePalabra.getTime();
       };
 
       let clics = 0;
@@ -90,7 +122,11 @@ export async function ejecutarTurno({
         }
       }
       if ((r.hayVerMas || fallo) && !alcanzo()) {
+        // Quedó un hueco: la palabra NO se cubrió hasta su fecha. Su cobertura
+        // no avanza, y la próxima vez vuelve a empezar desde la misma.
         avisos.push({ codigo: 'hueco', hueco: true, palabra, fecha_mas_antigua_iso: masAntigua() });
+      } else {
+        acumulado.completa = true;
       }
     }
   } catch (e) {
@@ -99,7 +135,22 @@ export async function ejecutarTurno({
   }
 
   const procesos = porPalabra.flatMap((p) => p.procesos);
-  if (!motivo && procesos.length === 0) motivo = 'turno_en_cero';
+  // ── UN TURNO SIN NOVEDADES NO ES UNA FALLA (27-dic-2026) ─────────────────
+  //
+  // Antes, cero resultados era el motivo `turno_en_cero` y el turno salía
+  // `ok: false`: se pintaba rojo como un captcha, y la cobertura no avanzaba
+  // —así que al día siguiente volvía a barrer lo mismo para volver a no
+  // encontrar nada—. Pero que no haya procesos nuevos es el resultado NORMAL
+  // de un sábado o de un turno a las dos horas del anterior.
+  //
+  // La diferencia que importa: si la página RESPONDIÓ y dijo «no hay
+  // resultados», no pasó nada malo. Lo que sí es falla es no reconocer la
+  // estructura, y eso lo detectan `faltantes` y `filasIrregulares`, que son
+  // otra cosa y siguen siendo rojo.
+  const sinNovedades = motivo === null
+    && procesos.length === 0
+    && porPalabra.length > 0
+    && porPalabra.every((p) => p.vacia);
   const sinId = procesos.filter((p) => p.sin_identificador).length;
   if (sinId) avisos.push({ codigo: 'sin_identificador', cantidad: sinId });
 
@@ -110,6 +161,18 @@ export async function ejecutarTurno({
     iniciado_en_iso: aIsoColombia(inicio),
     terminado_en_iso: aIsoColombia(ahora()),
     palabras_usadas: usadas,
+    /**
+     * Hasta dónde quedó cubierta CADA palabra de este turno. El panel y el
+     * background leen `completa` para decidir qué fecha avanza.
+     */
+    cobertura: porPalabra.map((p) => ({
+      palabra: p.palabra,
+      desde_iso: p.desde_iso,
+      completa: p.completa,
+      procesos: p.procesos.length,
+    })),
+    /** La página respondió bien y no había nada nuevo. No es una falla. */
+    sin_novedades: sinNovedades,
     procesos,
     avisos,
     limites_aplicados: { ...LIMITES },

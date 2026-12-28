@@ -8,7 +8,9 @@ const desde = new Date('2026-01-01T00:00:00-05:00');
 const fila = (iso = '2026-01-10T10:00:00-05:00') => ({ publicacion_iso: iso, sin_identificador: false });
 const conFilas = (hayVerMas, procesos = [fila()]) => ({ estado: 'filas', procesos, hayVerMas });
 
-async function correr({ buscar, verMas, preparar, palabras = ['a', 'b', 'c'] } = {}) {
+async function correr({
+  buscar, verMas, preparar, palabras = ['a', 'b', 'c'], desdePorPalabra = {},
+} = {}) {
   const registro = { buscar: [], verMas: 0, pausas: [], enVuelo: 0, maxEnVuelo: 0 };
   const uno = async (r) => {
     registro.maxEnVuelo = Math.max(registro.maxEnVuelo, ++registro.enVuelo);
@@ -19,9 +21,9 @@ async function correr({ buscar, verMas, preparar, palabras = ['a', 'b', 'c'] } =
   const lote = await ejecutarTurno({
     pagina: {
       preparar: preparar ?? (async () => ({ captcha: false, faltantes: [] })),
-      buscar: (p) => {
+      buscar: (p, d) => {
         registro.buscar.push(p);
-        return uno(buscar ? buscar(p) : conFilas(false));
+        return uno(buscar ? buscar(p, d) : conFilas(false));
       },
       verMas: () => {
         registro.verMas++;
@@ -30,6 +32,7 @@ async function correr({ buscar, verMas, preparar, palabras = ['a', 'b', 'c'] } =
     },
     palabras,
     desde,
+    desdePorPalabra,
     dormir: async (ms) => registro.pausas.push(ms),
     turnoId: 't1',
   });
@@ -86,11 +89,57 @@ describe('fallas', () => {
     expect(registro.buscar).toEqual([]);
     expect(lote.motivo).toBe('captcha');
   });
-  it('todo en cero es falla; una sola palabra en cero no', async () => {
+  // Hasta el 27-dic-2026 «todo en cero» era el motivo `turno_en_cero` y el
+  // turno salía rojo como un captcha. Un sábado sin publicaciones no es una
+  // falla: la página respondió y dijo que no hay nada.
+  it('todo en cero NO es falla: es un turno sin novedades', async () => {
     const cero = await correr({ buscar: () => ({ estado: 'vacio' }) });
-    expect(cero.lote).toMatchObject({ ok: false, motivo: 'turno_en_cero', procesos: [] });
+    expect(cero.lote).toMatchObject({ ok: true, motivo: null, sin_novedades: true, procesos: [] });
     const una = await correr({ buscar: (p) => (p === 'a' ? { estado: 'vacio' } : conFilas(false)) });
-    expect(una.lote).toMatchObject({ ok: true, motivo: null });
+    expect(una.lote).toMatchObject({ ok: true, motivo: null, sin_novedades: false });
+  });
+
+  it('lo que SÍ es falla es no reconocer la estructura, y sigue en rojo', async () => {
+    const { lote } = await correr({ buscar: () => ({ estado: 'estructura', faltantes: ['tabla'] }) });
+    expect(lote.ok).toBe(false);
+    expect(lote.motivo).toBe('estructura_cambiada');
+    expect(lote.sin_novedades).toBe(false);
+  });
+
+  // ── Cobertura POR PALABRA (el hueco de las rotativas) ──────────────────
+  describe('cobertura por palabra', () => {
+    it('cada palabra se busca DESDE SU PROPIA fecha', async () => {
+      const vistas = [];
+      await correr({
+        desdePorPalabra: { a: '2026-12-01T00:00:00-05:00' },
+        buscar: (p, d) => { vistas.push([p, d]); return conFilas(false); },
+      });
+      // 'a' tiene registro propio; 'b' cae en la ventana de respaldo.
+      expect(vistas[0][0]).toBe('a');
+      expect(vistas[0][1]).not.toBe(vistas[1][1]);
+    });
+
+    it('una palabra vacía queda COMPLETA: la página respondió', async () => {
+      const { lote } = await correr({ buscar: () => ({ estado: 'vacio' }) });
+      expect(lote.cobertura.every((c) => c.completa)).toBe(true);
+    });
+
+    it('una palabra con HUECO no queda completa: su fecha no debe avanzar', async () => {
+      // Quedan más páginas por ver y no se alcanzó la fecha: el tramo no se
+      // cubrió entero, así que la próxima vez hay que volver a buscarlo.
+      const { lote } = await correr({ buscar: () => conFilas(true) });
+      const conHueco = lote.cobertura.filter((c) => !c.completa);
+      expect(conHueco.length).toBeGreaterThan(0);
+    });
+
+    it('la palabra que el turno nunca alcanzó no aparece en la cobertura', async () => {
+      // Ausencia = no avanza. Es la misma garantía, dicha sin un campo más.
+      const { lote } = await correr({
+        buscar: (p) => (p === 'a' ? { estado: 'captcha' } : conFilas(false)),
+      });
+      expect(lote.cobertura.map((c) => c.palabra)).toEqual(['a']);
+      expect(lote.cobertura[0].completa).toBe(false);
+    });
   });
   it('campos faltantes: estructura_cambiada con los ids', async () => {
     const { lote, registro } = await correr({
