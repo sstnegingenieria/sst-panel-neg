@@ -209,13 +209,15 @@ describe('filtro por objeto · objeto ilegible → por verificar, nunca fuera', 
 describe('filtro por objeto · las familias de la instrucción están todas', () => {
   // La instrucción nombró quince familias. Si alguien borra una, este test lo
   // dice; si agrega otra, hay que agregarla aquí a conciencia.
+  // `mobiliario` se agregó el 27-dic-2026 por el caso `MIN 18-26` (ver el
+  // bloque de esa entrada en `filtroObjeto.ts`).
   const esperadas = [
     'ascensores', 'extintores', 'aire_acondicionado', 'vehiculos', 'computo',
-    'aseo', 'vigilancia', 'seguros', 'alimentos', 'combustible',
+    'mobiliario', 'aseo', 'vigilancia', 'seguros', 'alimentos', 'combustible',
     'vias', 'acueducto', 'alcantarillado', 'planta_tratamiento',
   ]
 
-  it('están las catorce claves, sin sobras ni faltas', () => {
+  it('están las quince claves, sin sobras ni faltas', () => {
     expect([...CLAVES_FAMILIAS_AJENAS].sort()).toEqual([...esperadas].sort())
   })
 
@@ -226,6 +228,7 @@ describe('filtro por objeto · las familias de la instrucción están todas', ()
       aire_acondicionado: 'MANTENIMIENTO DE AIRE ACONDICIONADO',
       vehiculos: 'MANTENIMIENTO DE VEHICULOS',
       computo: 'SUMINISTRO DE COMPUTADORES',
+      mobiliario: 'SUMINISTRO DE ESTANTERIA METALICA PARA EL ARCHIVO',
       aseo: 'SERVICIO DE ASEO',
       vigilancia: 'SERVICIO DE VIGILANCIA',
       seguros: 'CONTRATACION DE SEGUROS GENERALES',
@@ -367,5 +370,37 @@ describe('filtro por objeto · lo que corrigió la medición contra el radar viv
     expect(leerObjeto(
       'MANTENIMIENTO PREVENTIVO Y CORRECTIVO DE LOS SISTEMAS DE AIRES ACONDICIONADOS',
     ).veredicto).toBe('fuera_por_objeto')
+  })
+})
+
+// ── EL MOTIVO FALSO DE `MIN 18-26` (27-dic-2026) ─────────────────────────
+//
+// Un motivo falso es peor que ninguno: quien revisa la bandeja aprende a
+// confiar en esa frase, y el día que diga «cómputo» sobre una obra eléctrica
+// nadie va a ir a mirar.
+describe('filtro por objeto · el caso MIN 18-26', () => {
+  const OBJETO = 'Prestar el servicio de mantenimiento preventivo y correctivo '
+    + 'a las estanterías de los centros de Computadores para Educar.'
+
+  it('queda fuera por los MUEBLES, no por los computadores', () => {
+    const r = leerObjeto(OBJETO)
+    expect(r.veredicto).toBe('fuera_por_objeto')
+    expect(r.familia).toBe('mobiliario')
+    expect(r.motivo).toContain('mobiliario')
+    // Lo único de cómputo en esa frase es el nombre de la entidad.
+    expect(r.motivo).not.toContain('cómputo')
+  })
+
+  it('un proceso que SÍ es de cómputo sigue saliendo por cómputo', () => {
+    const r = leerObjeto('MANTENIMIENTO DE LOS EQUIPOS DE COMPUTO DE LA SEDE')
+    expect(r.familia).toBe('computo')
+  })
+
+  it('una estantería DE PASO en una obra nuestra no excluye', () => {
+    // El conector sigue mandando: la estantería va de paso.
+    const r = leerObjeto('ADECUACION DE LA SEDE ADMINISTRATIVA, INCLUYE '
+      + 'SUMINISTRO DE ESTANTERIA PARA EL ARCHIVO')
+    expect(r.veredicto).toBe('adentro')
+    expect(r.familia).toBe('mobiliario')
   })
 })

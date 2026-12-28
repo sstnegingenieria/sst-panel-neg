@@ -12,6 +12,7 @@ import {
   MAX_FILAS_LOTE, noticeUidValido, urlFichaDe, validarFila, noticeUidDeUrl,
   claveEntidadReferencia, indicePorNoticeUid, planearLote,
   PISO_MINIMO_COP, PISO_MAXIMO_COP,
+  desdeDelLote,
   type DocExistente, type LoteCrudo,
 } from '../puertaLote'
 import { PISO_POR_ZONA_COP } from '../semaforo'
@@ -455,5 +456,55 @@ describe('puerta · la frase que ve la persona', () => {
     expect(p.nuevos + p.ya_estaban + p.excluidos + p.por_verificar + p.malformadas)
       .toBe(p.renglones.length)
     expect(p.renglones.length).toBeLessThanOrEqual(p.leidos)
+  })
+})
+
+// ── UN TURNO TRANQUILO NO ES UN TURNO ROTO (27-dic-2026) ──────────────────
+//
+// Antes, los tres casos se veían igual: un ámbar que confesaba no saber. Si
+// todo se ve igual, un buscador roto pasa por un sábado sin publicaciones.
+describe('turno sin novedades, turno roto y turno mudo', () => {
+  const COBERTURA = [
+    { palabra: 'mantenimiento', desde_iso: '2026-12-20T08:00:00-05:00', completa: true },
+    { palabra: 'acueducto', desde_iso: '2026-12-13T08:00:00-05:00', completa: true },
+  ]
+
+  it('cero filas CON la bandera: sin novedades, y con la fecha cubierta', () => {
+    const p = planearLote(
+      lote([], { sin_novedades: true, cobertura: COBERTURA }), BANDEJA_VACIA)
+    expect(p.rechazado).toBe(false)
+    expect(p.sin_novedades).toBe(true)
+    expect(p.falla).toBeNull()
+    // La MÁS ATRÁS, que es desde donde se miró todo.
+    expect(p.cubierto_desde_iso).toBe('2026-12-13T08:00:00-05:00')
+  })
+
+  it('cero filas por estructura cambiada: NO es sin novedades', () => {
+    const p = planearLote(
+      lote([], { ok: false, motivo: 'estructura_cambiada' }), BANDEJA_VACIA)
+    expect(p.sin_novedades).toBe(false)
+    expect(p.falla).toBe('estructura_cambiada')
+  })
+
+  it('cero filas sin ninguna señal: se queda en «no se sabe»', () => {
+    // Una extensión vieja, o un lote recortado. Decir «no sé» es correcto
+    // cuando de verdad no se sabe — por eso la bandera no se infiere.
+    const p = planearLote(lote([]), BANDEJA_VACIA)
+    expect(p.sin_novedades).toBe(false)
+    expect(p.falla).toBeNull()
+    expect(p.cubierto_desde_iso).toBeNull()
+  })
+
+  it('la bandera con filas adentro se ignora: gana el dato', () => {
+    const p = planearLote(lote([fila()], { sin_novedades: true }), BANDEJA_VACIA)
+    expect(p.leidos).toBe(1)
+    expect(p.sin_novedades).toBe(false)
+  })
+
+  it('desdeDelLote aguanta una cobertura con basura adentro', () => {
+    expect(desdeDelLote({ cobertura: 'no es una lista' })).toBeNull()
+    expect(desdeDelLote({ cobertura: [null, 7, { desde_iso: 5 }] })).toBeNull()
+    expect(desdeDelLote({ cobertura: [{ desde_iso: '2026-01-02T00:00:00-05:00' }] }))
+      .toBe('2026-01-02T00:00:00-05:00')
   })
 })

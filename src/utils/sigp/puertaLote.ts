@@ -135,6 +135,10 @@ export interface LoteCrudo {
   readonly motivo?: unknown
   readonly palabras_usadas?: unknown
   readonly avisos?: unknown
+  /** La página respondió bien y no había nada nuevo. No es una falla. */
+  readonly sin_novedades?: unknown
+  /** Hasta dónde quedó cubierta cada palabra del turno. */
+  readonly cobertura?: unknown
 }
 
 /** Lo que una fila es, después de validarla. Todo ya del tipo correcto. */
@@ -188,6 +192,47 @@ export interface PlanLote {
   readonly motivo_rechazo: string | null
   /** La frase de la pantalla, ya armada: una sola fuente. */
   readonly resumen: string
+  /**
+   * ── TURNO TRANQUILO ≠ TURNO ROTO (27-dic-2026) ──────────────────────────
+   *
+   * Un turno en cero se mostraba en ámbar con una frase que confesaba no
+   * saber: «puede ser que no haya nada nuevo, o que el buscador haya
+   * cambiado». Vivir con esa duda dos veces por día es no tener aviso: si
+   * todo se ve igual, un buscador roto pasa por un sábado tranquilo.
+   *
+   * La extensión ya distingue las dos cosas. `sin_novedades` es true solo
+   * cuando la página RESPONDIÓ y dijo que no hay resultados — gris, nada que
+   * mirar. `falla` trae el motivo cuando algo salió mal, y
+   * `estructura_cambiada` es el que pinta rojo: no se reconoció la página y
+   * no se siguió a ciegas.
+   *
+   * Un cero sin ninguna de las dos señales (una extensión vieja, un lote
+   * recortado) conserva el ámbar de antes: decir «no sé» es correcto cuando
+   * de verdad no se sabe.
+   */
+  readonly sin_novedades: boolean
+  /** Motivo de falla del turno, tal como lo mandó la extensión. */
+  readonly falla: string | null
+  /** La fecha más atrás que este turno alcanzó a cubrir, de su cobertura. */
+  readonly cubierto_desde_iso: string | null
+}
+
+/**
+ * La fecha más ANTIGUA que el turno cubrió, leída de la cobertura por palabra.
+ *
+ * Es la que se le dice a la persona en «Sin procesos nuevos desde …»: la más
+ * atrás es la única honesta, porque es desde donde se miró TODO. Decir la más
+ * reciente insinuaría que de ahí para atrás ya se revisó, y para las palabras
+ * rotativas eso no es cierto.
+ */
+export function desdeDelLote(lote: LoteCrudo): string | null {
+  if (!Array.isArray(lote.cobertura)) return null
+  const fechas = lote.cobertura
+    .map(c => (c !== null && typeof c === 'object'
+      ? (c as Record<string, unknown>).desde_iso : null))
+    .filter((d): d is string => typeof d === 'string' && d !== '')
+    .sort()
+  return fechas[0] ?? null
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -514,6 +559,11 @@ export function planearLote(
     turno_id, ...p, renglones,
     rechazado: false, motivo_rechazo: null,
     resumen: frase(p),
+    // Solo es «sin novedades» si además no llegó NINGUNA fila: un lote con
+    // filas y la bandera puesta sería una contradicción, y acá gana el dato.
+    sin_novedades: lote.sin_novedades === true && crudas.length === 0,
+    falla: texto(lote.motivo, 80) || null,
+    cubierto_desde_iso: desdeDelLote(lote),
   }
 }
 
@@ -523,5 +573,6 @@ function rechazo(turno_id: string, motivo: string): PlanLote {
     por_verificar: 0, malformadas: 0, renglones: [],
     rechazado: true, motivo_rechazo: motivo,
     resumen: `No se recibió nada: ${motivo}`,
+    sin_novedades: false, falla: null, cubierto_desde_iso: null,
   }
 }

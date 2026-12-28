@@ -135,6 +135,35 @@ export const FAMILIAS_AJENAS: readonly FamiliaAjena[] = [
     ],
   },
   {
+    clave: 'mobiliario',
+    nombre: 'mobiliario y estantería',
+    // ── EL CASO `MIN 18-26` (medición del 27-dic-2026) ──────────────────
+    //
+    // «Prestar el servicio de mantenimiento preventivo y correctivo a las
+    // ESTANTERÍAS de los centros de Computadores para Educar.»
+    //
+    // Salía excluido con el motivo «cómputo e impresoras», y era FALSO: lo
+    // único de cómputo en esa frase es el NOMBRE DE LA ENTIDAD. El proceso
+    // sí queda fuera —arreglar estanterías no es nuestro oficio— pero por
+    // los muebles, no por los computadores.
+    //
+    // Importa más de lo que parece: un motivo falso es peor que ninguno.
+    // Quien revisa la bandeja aprende a confiar en esa frase, y el día que
+    // diga «cómputo» sobre una obra eléctrica nadie va a ir a mirar.
+    // `ESTANTERIA` va ANTES que `COMPUTADORES` en el texto, y la familia que
+    // gana es la que aparece primero — por eso con esta entrada el motivo
+    // sale correcto sin tocar nada más.
+    //
+    // ⚠ LA CAUSA DE FONDO SIGUE VIVA: el nombre de la entidad viaja dentro
+    // del objeto y el filtro lo lee como si fuera el trabajo. Acá queda
+    // tapado por el orden de las palabras, no resuelto. Ver la pregunta
+    // abierta en el resumen del 27-dic-2026.
+    terminos: [
+      'ESTANTERIA', 'ESTANTERIAS', 'ESTANTE', 'ESTANTES',
+      'MOBILIARIO', 'MUEBLES DE OFICINA', 'ARCHIVADOR', 'ARCHIVADORES',
+    ],
+  },
+  {
     clave: 'aseo',
     nombre: 'aseo y cafetería',
     // `ASEO` sola es segura con frontera de palabra (no casa en `PASEO`).

@@ -29,6 +29,7 @@ import {
   type PlanLote, type Renglon, type DocExistente,
 } from '../../utils/sigp/puertaLote'
 import { construirLicitacionDePuerta, docIdPuerta } from '../../utils/sigp/puertaEscritura'
+import { fechaEnPalabras } from '../../utils/sigp/bandejaLicitaciones'
 
 /** Los dos únicos `type` que esta pantalla reconoce. Nada más se mira. */
 const TIPO_LOTE = 'NEG_SABUESO_LOTE_V1'
@@ -206,11 +207,33 @@ export default function PuertaBuscador() {
               {plan.resumen}
             </p>
             <p className="text-xs text-gray-500 mt-1">Turno {plan.turno_id}</p>
-            {plan.leidos === 0 && (
+            {/* Tres lecturas distintas de un turno en cero, y cada una dice
+                lo suyo: gris = tranquilo, rojo = roto, ámbar = no se sabe.
+                Ver el bloque de `sin_novedades` en `puertaLote.ts`. */}
+            {plan.leidos === 0 && plan.sin_novedades && (
+              <p className="text-sm text-gray-600 bg-gray-50 border border-gray-200
+                rounded px-3 py-2 mt-3">
+                Sin procesos nuevos{plan.cubierto_desde_iso !== null
+                  && ` desde el ${fechaEnPalabras(plan.cubierto_desde_iso.slice(0, 10))}`}. El buscador
+                respondió bien: no hay nada que revisar.
+              </p>
+            )}
+            {plan.leidos === 0 && !plan.sin_novedades
+              && plan.falla === 'estructura_cambiada' && (
+              <p className="text-sm text-red-800 bg-red-50 border border-red-200
+                rounded px-3 py-2 mt-3">
+                No se reconoció la página de SECOP y la búsqueda se detuvo — no se
+                siguió a ciegas. Esto no es un turno tranquilo: hay que mirarlo.
+              </p>
+            )}
+            {plan.leidos === 0 && !plan.sin_novedades
+              && plan.falla !== 'estructura_cambiada' && (
               <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200
                 rounded px-3 py-2 mt-3">
-                El turno volvió en cero. Puede ser que no haya nada nuevo, o que
-                el buscador haya cambiado: si se repite, hay que mirarlo.
+                El turno volvió en cero y no dijo por qué
+                {plan.falla !== null && ` (${plan.falla})`}. Puede ser que no haya
+                nada nuevo, o que el buscador haya cambiado: si se repite, hay que
+                mirarlo.
               </p>
             )}
           </div>
