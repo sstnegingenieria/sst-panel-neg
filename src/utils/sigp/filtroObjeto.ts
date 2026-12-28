@@ -326,7 +326,58 @@ export const INSTALACIONES_TECNOLOGICAS: readonly string[] = [
   'DATACENTER', 'DATA CENTER', 'CENTRO DE COMPUTO', 'CENTROS DE COMPUTO',
   'CENTRO DE DATOS', 'CENTROS DE DATOS',
   'CENTRO DE CABLEADO', 'CENTROS DE CABLEADO',
+  // La infraestructura TECNOLÓGICA sigue esta misma regla, no la de la
+  // apertura de obra: es un cuarto de equipos, y el trabajo de NEG ahí es
+  // eléctrico, de climatización y de obra civil. Nunca sale directo.
+  'INFRAESTRUCTURA TECNOLOGICA', 'INFRAESTRUCTURAS TECNOLOGICAS',
 ] as const
+
+/**
+ * LA APERTURA DE OBRA: con qué EMPIEZA el objeto
+ *
+ * «REALIZAR LA ADECUACIÓN, MEJORAMIENTO DE INFRAESTRUCTURA, ENTREGA E
+ * INSTALACIÓN DE MOBILIARIO PARA LAS NUEVAS SEDES»: NEG participó en ese
+ * proceso. Salía FUERA por los muebles, y era un error de los caros — el
+ * trabajo principal son las dos primeras palabras.
+ *
+ * El criterio es la POSICIÓN: cuando el objeto ABRE con una intervención de
+ * NEG sobre infraestructura y la familia ajena aparece después, hay suficiente
+ * duda para que alguien lea el alcance. No entra directo —la lista de muebles
+ * puede ser el grueso del contrato— pero tampoco se descarta solo.
+ *
+ * `INFRAESTRUCTURA` a secas NO se vuelve ancla (una decisión explícita del
+ * 27-dic-2026): fuera de esta apertura la palabra no rescata nada. Y la
+ * apertura tampoco rescata cuando la infraestructura es de las que NEG no
+ * persigue —vial, acueducto, alcantarillado, agua potable—: ahí la palabra
+ * «mejoramiento» no cambia de qué trata la obra.
+ */
+export const APERTURAS_DE_OBRA: readonly string[] = [
+  'ADECUACION', 'ADECUACIONES', 'MEJORAMIENTO', 'MEJORAMIENTOS',
+  'MANTENIMIENTO', 'MANTENIMIENTOS', 'CONSTRUCCION', 'CONSTRUCCIONES',
+] as const
+
+/** El sustantivo que la apertura tiene que tocar para que cuente. */
+const INFRAESTRUCTURA: readonly string[] = [
+  'INFRAESTRUCTURA', 'INFRAESTRUCTURAS',
+] as const
+
+/**
+ * Infraestructuras que NEG no persigue. Nombradas junto a la apertura, el
+ * objeto sale igual: lo que decide es de qué es la obra, no el verbo.
+ */
+const INFRAESTRUCTURA_AJENA: readonly string[] = [
+  'VIAL', 'VIALES', 'ACUEDUCTO', 'ACUEDUCTOS', 'ALCANTARILLADO',
+  'ALCANTARILLADOS', 'AGUA POTABLE',
+] as const
+
+/**
+ * Cuántas palabras cuentan como «el principio» del objeto. Tres de cada cuatro
+ * objetos abren con un verbo de trámite («REALIZAR LA…», «CONTRATAR EL
+ * SERVICIO DE…») antes de decir qué se hace; con menos margen la regla no
+ * reconocería el caso que vino a resolver, y con mucho más dejaría de ser una
+ * regla de apertura.
+ */
+const PALABRAS_DE_APERTURA = 8
 
 /**
  * CONECTORES SUBORDINANTES
@@ -408,6 +459,45 @@ function primerIndiceDespues(
     }
   }
   return menor
+}
+
+/**
+ * Número de palabra (1 = la primera) donde empieza `indice`, medido sobre el
+ * mismo texto con espacios en los extremos que usan los índices de arriba.
+ */
+function numeroDePalabra(norm: string, indice: number): number {
+  if (indice < 0) return -1
+  return ` ${norm} `.slice(0, indice + 1).split(' ').filter(t => t !== '').length + 1
+}
+
+/** Cuántas palabras después del sustantivo cuentan como su calificativo. */
+const PALABRAS_DEL_CALIFICATIVO = 4
+
+/**
+ * ¿El objeto ABRE con una intervención de NEG sobre infraestructura, y la
+ * familia ajena viene después? Ver el bloque de `APERTURAS_DE_OBRA`.
+ */
+function abreConObraDeInfraestructura(norm: string, idxFamilia: number): boolean {
+  const idxVerbo = primerIndice(norm, APERTURAS_DE_OBRA)
+  if (idxVerbo < 0 || numeroDePalabra(norm, idxVerbo) > PALABRAS_DE_APERTURA) return false
+
+  // El sustantivo tiene que venir después del verbo y antes de lo ajeno: «…
+  // mejoramiento de INFRAESTRUCTURA … mobiliario», no al revés.
+  const idxInfra = primerIndiceDespues(norm, INFRAESTRUCTURA, idxVerbo)
+  if (idxInfra < 0 || idxInfra > idxFamilia) return false
+
+  // ¿De QUÉ infraestructura habla? Dos formas de que sea ajena: pegada al
+  // sustantivo («infraestructura VIAL», «infraestructura DE AGUA POTABLE») o
+  // nombrada en la apertura misma, antes de la familia que se está juzgando
+  // —ahí la familia ajena ES el acueducto y el `<=` lo incluye a propósito—.
+  const idxCerca = primerIndiceDespues(norm, INFRAESTRUCTURA_AJENA, idxInfra)
+  if (idxCerca >= 0
+      && numeroDePalabra(norm, idxCerca) - numeroDePalabra(norm, idxInfra)
+         <= PALABRAS_DEL_CALIFICATIVO) {
+    return false
+  }
+  const idxAjena = primerIndice(norm, INFRAESTRUCTURA_AJENA)
+  return !(idxAjena >= 0 && idxAjena <= idxFamilia)
 }
 
 /** El menor índice entre varias frases, o -1 si ninguna aparece. */
@@ -575,6 +665,18 @@ export function leerObjeto(objeto: string | null | undefined): LecturaObjeto {
     }
   }
 
+  // 5. Y la última: el objeto ABRE con obra de NEG sobre infraestructura y lo
+  //    ajeno vino después. El trabajo principal está en las primeras palabras.
+  if (abreConObraDeInfraestructura(norm, idxFamilia)) {
+    return {
+      veredicto: 'por_verificar',
+      familia: familia.clave,
+      motivo: `empieza por obra de infraestructura y después habla de ${familia.nombre}: hay que leer el alcance`,
+      es_interventoria: false,
+      ilegible: false,
+    }
+  }
+
   return {
     veredicto: 'fuera_por_objeto',
     familia: familia.clave,
@@ -607,16 +709,30 @@ export function leerObjeto(objeto: string | null | undefined): LecturaObjeto {
  * proceso cerrado o descartado ya no se puede descartar, así que el aviso
  * ahí sería ruido sobre historia.
  *
- * Solo avisa sobre `fuera_por_objeto`. Los «por verificar» son otra cosa —
- * una duda que pide leer el alcance, no una sospecha de estar fuera— y la
- * frase que la instrucción fijó habla de descartar.
+ * Hay DOS frases, porque son dos cosas distintas:
+ *
+ *  - `fuera_por_objeto`: con el criterio de hoy no habría nacido. La frase
+ *    nombra el descarte, porque eso es lo que correspondería hacer.
+ *  - `por_verificar`: no es sospecha de estar fuera, es una duda que pide leer
+ *    el alcance. Avisarla con la frase del descarte sería empujar a descartar
+ *    lo que justamente hay que mirar.
+ *
+ * Un objeto ilegible no deja aviso: no hay familia que nombrar, y «revisa el
+ * alcance» sin decir qué revisar no ayuda a nadie.
  */
-export function avisoFueraDeOficio(objeto: string | null | undefined): string | null {
+export function avisoPorObjeto(objeto: string | null | undefined): string | null {
   const lectura = leerObjeto(objeto)
-  if (lectura.veredicto !== 'fuera_por_objeto' || lectura.familia === null) return null
+  if (lectura.familia === null) return null
   const familia = FAMILIAS_AJENAS.find(f => f.clave === lectura.familia)
-  return `Posible fuera de oficio: ${familia?.nombre ?? lectura.familia}. `
-    + 'Si no es de NEG, descártalo con ese motivo'
+  const nombre = familia?.nombre ?? lectura.familia
+  if (lectura.veredicto === 'fuera_por_objeto') {
+    return `Posible fuera de oficio: ${nombre}. `
+      + 'Si no es de NEG, descártalo con ese motivo'
+  }
+  if (lectura.veredicto === 'por_verificar') {
+    return `Revisa el alcance: menciona ${nombre}`
+  }
+  return null
 }
 
 /** Todas las claves de familia, para inicializar conteos sin olvidar ninguna. */

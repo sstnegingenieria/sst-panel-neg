@@ -35,7 +35,7 @@ import {
   patchRegistrarManifestacion, esLicitacionActiva,
 } from '../../types/sigp/licitacion'
 import { avisarLimitacionMipyme, probabilidadSorteo } from '../../utils/sigp/semaforo'
-import { avisoFueraDeOficio } from '../../utils/sigp/filtroObjeto'
+import { avisoPorObjeto } from '../../utils/sigp/filtroObjeto'
 import { anioDeHoy } from '../../utils/sigp/secopMapeo'
 import type { MotivoDescarte, ProcedenciaRadar } from '../../types/sigp/licitacion'
 import ModalDescartar from '../../components/sigp/licitaciones/ModalDescartar'
@@ -1084,10 +1084,10 @@ function Fila({
           traído estos procesos, y los documentos NO se reescriben —ni el
           estado, ni la admisión, ni la asignación—. Solo en los vivos: lo
           cerrado o descartado ya no se puede descartar. */}
-      {esLicitacionActiva(l.estado) && avisoFueraDeOficio(l.objeto) && (
+      {esLicitacionActiva(l.estado) && avisoPorObjeto(l.objeto) && (
         <p className="mt-1 px-2 py-0.5 rounded text-[11px] bg-amber-50 text-amber-800
                       border border-amber-200">
-          ⚠ {avisoFueraDeOficio(l.objeto)}
+          ⚠ {avisoPorObjeto(l.objeto)}
         </p>
       )}
 

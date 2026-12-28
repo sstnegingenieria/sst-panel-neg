@@ -40,7 +40,7 @@ import {
 } from '../../types/sigp/licitacion'
 import type { DatosCumplimiento, EstadoLicitacion, Licitacion } from '../../types/sigp/licitacion'
 import { avisarLimitacionMipyme, probabilidadSorteo } from '../../utils/sigp/semaforo'
-import { avisoFueraDeOficio } from '../../utils/sigp/filtroObjeto'
+import { avisoPorObjeto } from '../../utils/sigp/filtroObjeto'
 import { anioDeHoy } from '../../utils/sigp/secopMapeo'
 import {
   manifestacionCerrada, faltaFechaManifestacion,
@@ -317,10 +317,10 @@ export default function LicitacionDetalle() {
             criterio del filtro se afinó después de que el Radar ya hubiera
             traído estos procesos, y los documentos NO se reescriben. Solo en
             los vivos: lo cerrado o descartado ya no se puede descartar. */}
-        {esLicitacionActiva(lic.estado) && avisoFueraDeOficio(lic.objeto) && (
+        {esLicitacionActiva(lic.estado) && avisoPorObjeto(lic.objeto) && (
           <p className="mt-2 px-2 py-1 rounded text-xs bg-amber-50 text-amber-800
                         border border-amber-200">
-            ⚠ {avisoFueraDeOficio(lic.objeto)}
+            ⚠ {avisoPorObjeto(lic.objeto)}
           </p>
         )}
         <p className="text-xs text-gray-500 mt-1">

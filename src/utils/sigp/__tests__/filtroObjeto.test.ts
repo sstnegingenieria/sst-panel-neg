@@ -17,7 +17,7 @@
 
 import { describe, it, expect } from 'vitest'
 import {
-  avisoFueraDeOficio,
+  avisoPorObjeto,
   FAMILIAS_AJENAS, ANCLAS_NEG, CONECTORES_SUBORDINANTES,
   CLAVES_FAMILIAS_AJENAS, leerObjeto, objetoIlegible,
 } from '../filtroObjeto'
@@ -501,12 +501,12 @@ describe('filtro por objeto · el caso MIN 18-26', () => {
   })
 })
 
-describe('filtro por objeto · el aviso «posible fuera de oficio»', () => {
+describe('filtro por objeto · el aviso derivado al leer', () => {
   // Derivado al leer, como el de mipymes: no se escribe en el documento. La
   // pantalla lo muestra solo en los vivos; esta función no sabe de estados.
 
   it('da la frase exacta con el nombre de la familia', () => {
-    const aviso = avisoFueraDeOficio(
+    const aviso = avisoPorObjeto(
       'CONSTRUCCION DEL SISTEMA DE ACUEDUCTO DE LA VEREDA',
     )
     expect(aviso).toBe(
@@ -515,20 +515,93 @@ describe('filtro por objeto · el aviso «posible fuera de oficio»', () => {
   })
 
   it('no avisa sobre lo que entra', () => {
-    expect(avisoFueraDeOficio('MANTENIMIENTO LOCATIVO DE LA SEDE')).toBeNull()
+    expect(avisoPorObjeto('MANTENIMIENTO LOCATIVO DE LA SEDE')).toBeNull()
   })
 
-  it('no avisa sobre un «por verificar»: la duda no es una sospecha', () => {
-    // La frase habla de descartar, y acá lo que toca es leer el alcance.
+  it('un «por verificar» avisa con OTRA frase: revisar no es descartar', () => {
+    // La frase del descarte empujaría a descartar justo lo que hay que leer.
     const obj = 'MANTENIMIENTO DE LA INFRAESTRUCTURA TECNOLOGICA DE LOS '
       + 'CENTROS DE COMPUTO DE LA FAC'
     expect(leerObjeto(obj).veredicto).toBe('por_verificar')
-    expect(avisoFueraDeOficio(obj)).toBeNull()
+    expect(avisoPorObjeto(obj)).toBe('Revisa el alcance: menciona cómputo e impresoras')
+  })
+
+  it('la frase del ejemplo de la instrucción, con ascensores', () => {
+    const obj = 'MANTENIMIENTO DE LOS ASCENSORES INSTALADOS EN LA TORRE DE '
+      + 'CONTROL DEL AEROPUERTO'
+    expect(leerObjeto(obj).veredicto).toBe('por_verificar')
+    expect(avisoPorObjeto(obj)).toBe('Revisa el alcance: menciona ascensores')
   })
 
   it('un objeto ilegible no avisa nada', () => {
     for (const v of ['', '   ', null, undefined, 'LICITACION PUBLICA']) {
-      expect(avisoFueraDeOficio(v)).toBeNull()
+      expect(avisoPorObjeto(v)).toBeNull()
     }
+  })
+})
+
+describe('filtro por objeto · el objeto EMPIEZA por obra de infraestructura', () => {
+  // El caso que destapó la regla: NEG participó en este proceso y el filtro lo
+  // sacaba por los muebles del final.
+
+  it('el caso real: adecuación y mejoramiento de infraestructura, y después mobiliario', () => {
+    const r = leerObjeto(
+      'REALIZAR LA ADECUACIÓN, MEJORAMIENTO DE INFRAESTRUCTURA, ENTREGA E '
+      + 'INSTALACIÓN DE MOBILIARIO PARA LAS NUEVAS SEDES DE LA UAEMC '
+      + '(TUNJA, IBAGUÉ, PROVIDENCIA Y ARMENIA)',
+    )
+    expect(r.veredicto).toBe('por_verificar')
+    expect(r.familia).toBe('mobiliario')
+    expect(r.motivo).toContain('empieza por obra de infraestructura')
+  })
+
+  it('sirve con los cuatro verbos', () => {
+    for (const v of ['ADECUACION', 'MEJORAMIENTO', 'MANTENIMIENTO', 'CONSTRUCCION']) {
+      const r = leerObjeto(`${v} DE LA INFRAESTRUCTURA DEL MUNICIPIO Y DOTACION `
+        + 'DE MOBILIARIO ESCOLAR')
+      expect(r.veredicto, v).toBe('por_verificar')
+    }
+  })
+
+  it('la infraestructura VIAL, de acueducto, alcantarillado o agua potable sale igual', () => {
+    for (const q of ['VIAL', 'DE ACUEDUCTO', 'DE ALCANTARILLADO', 'DE AGUA POTABLE']) {
+      const r = leerObjeto(`MEJORAMIENTO DE LA INFRAESTRUCTURA ${q} DEL MUNICIPIO, `
+        + 'INCLUYE SUMINISTRO DE MOBILIARIO')
+      expect(r.veredicto, q).toBe('fuera_por_objeto')
+    }
+  })
+
+  it('la tecnológica sigue la regla del datacenter: no sale directo', () => {
+    const r = leerObjeto('MEJORAMIENTO DE LA INFRAESTRUCTURA TECNOLOGICA: '
+      + 'SUMINISTRO DE COMPUTADORES')
+    expect(r.veredicto).toBe('por_verificar')
+    expect(r.motivo).toContain('centro de cómputo o datacenter')
+  })
+
+  it('«infraestructura» a secas NO es ancla fuera de la apertura', () => {
+    // Nombrada DESPUÉS de la familia no rescata nada: si lo hiciera, bastaría
+    // con que un pliego dijera «infraestructura» en cualquier parte.
+    const r = leerObjeto('SUMINISTRO E INSTALACION DE ASCENSORES PARA LA '
+      + 'INFRAESTRUCTURA DE LA ENTIDAD')
+    expect(r.veredicto).toBe('fuera_por_objeto')
+    expect(r.familia).toBe('ascensores')
+  })
+
+  it('el verbo tiene que estar al PRINCIPIO, no en la mitad de la frase', () => {
+    // Acá el trabajo es el aseo; el mantenimiento de infraestructura aparece
+    // como una cláusula más, nueve palabras adentro.
+    const r = leerObjeto('PRESTACION DEL SERVICIO INTEGRAL DE ASEO Y CAFETERIA '
+      + 'CON PERSONAL PARA EL MANTENIMIENTO DE LA INFRAESTRUCTURA')
+    expect(r.veredicto).toBe('fuera_por_objeto')
+    expect(r.familia).toBe('aseo')
+  })
+
+  it('la familia tiene que venir DESPUÉS de la infraestructura', () => {
+    // «vehículos … mantenimiento de infraestructura» es un contrato de
+    // vehículos con una cláusula de obra, no al revés.
+    const r = leerObjeto('MANTENIMIENTO PREVENTIVO DE VEHICULOS Y DE LA '
+      + 'INFRAESTRUCTURA DE LA SEDE')
+    expect(r.veredicto).toBe('fuera_por_objeto')
+    expect(r.familia).toBe('vehiculos')
   })
 })
