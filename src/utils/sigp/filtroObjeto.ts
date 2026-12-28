@@ -584,6 +584,41 @@ export function leerObjeto(objeto: string | null | undefined): LecturaObjeto {
   }
 }
 
+/**
+ * ── AVISO «POSIBLE FUERA DE OFICIO» (C del 27-dic-2026) ──────────────────
+ *
+ * El criterio del filtro cambió DESPUÉS de que el Radar ya hubiera traído
+ * cientos de procesos, y 36 de los vivos no habrían nacido con el criterio
+ * nuevo. La pregunta era qué hacer con ellos.
+ *
+ * NO se escribe en los documentos. Ni el estado, ni la admisión, ni la
+ * asignación se tocan: el filtro decide qué NACE, y reescribir hacia atrás
+ * lo ya decidido por una persona sería sobreescribir una decisión humana con
+ * un criterio que no existía cuando la tomó.
+ *
+ * Lo que sí se puede hacer es avisarlo AL LEER, igual que el aviso de
+ * limitación a MiPymes: derivado del `objeto` que ya está en el documento,
+ * calculado en pantalla, sin guardar nada y sin documentos que migrar. Si el
+ * proceso de verdad no es de NEG, quien lo mira lo descarta con ese motivo —
+ * y ahí sí queda una decisión, tomada por una persona.
+ *
+ * Devuelve la frase, o `null` cuando no hay nada que avisar. La pantalla
+ * decide DÓNDE mostrarla y, sobre todo, en cuáles: solo en los vivos. Un
+ * proceso cerrado o descartado ya no se puede descartar, así que el aviso
+ * ahí sería ruido sobre historia.
+ *
+ * Solo avisa sobre `fuera_por_objeto`. Los «por verificar» son otra cosa —
+ * una duda que pide leer el alcance, no una sospecha de estar fuera— y la
+ * frase que la instrucción fijó habla de descartar.
+ */
+export function avisoFueraDeOficio(objeto: string | null | undefined): string | null {
+  const lectura = leerObjeto(objeto)
+  if (lectura.veredicto !== 'fuera_por_objeto' || lectura.familia === null) return null
+  const familia = FAMILIAS_AJENAS.find(f => f.clave === lectura.familia)
+  return `Posible fuera de oficio: ${familia?.nombre ?? lectura.familia}. `
+    + 'Si no es de NEG, descártalo con ese motivo'
+}
+
 /** Todas las claves de familia, para inicializar conteos sin olvidar ninguna. */
 export const CLAVES_FAMILIAS_AJENAS: readonly string[] =
   FAMILIAS_AJENAS.map(f => f.clave)

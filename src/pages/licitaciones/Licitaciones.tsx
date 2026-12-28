@@ -32,9 +32,10 @@ import {
   ORIGEN_FECHA_LABEL,
   lexicoParticipo, patchAvanzarLicitacion, patchDescartarLicitacion,
   patchCronogramaManual, tieneAsignacionFormal, patchAsignarResponsable,
-  patchRegistrarManifestacion,
+  patchRegistrarManifestacion, esLicitacionActiva,
 } from '../../types/sigp/licitacion'
 import { avisarLimitacionMipyme, probabilidadSorteo } from '../../utils/sigp/semaforo'
+import { avisoFueraDeOficio } from '../../utils/sigp/filtroObjeto'
 import { anioDeHoy } from '../../utils/sigp/secopMapeo'
 import type { MotivoDescarte, ProcedenciaRadar } from '../../types/sigp/licitacion'
 import ModalDescartar from '../../components/sigp/licitaciones/ModalDescartar'
@@ -1077,6 +1078,18 @@ function Fila({
         {l.entidad.ciudad ? ` · ${l.entidad.ciudad}` : ''}
         {l.presupuesto_oficial > 0 ? ` · ${fmtMoney(l.presupuesto_oficial)}` : ''}
       </p>
+
+      {/* Aviso DERIVADO al leer (27-dic-2026), igual que el de mipymes: el
+          criterio del filtro se afinó después de que el Radar ya hubiera
+          traído estos procesos, y los documentos NO se reescriben —ni el
+          estado, ni la admisión, ni la asignación—. Solo en los vivos: lo
+          cerrado o descartado ya no se puede descartar. */}
+      {esLicitacionActiva(l.estado) && avisoFueraDeOficio(l.objeto) && (
+        <p className="mt-1 px-2 py-0.5 rounded text-[11px] bg-amber-50 text-amber-800
+                      border border-amber-200">
+          ⚠ {avisoFueraDeOficio(l.objeto)}
+        </p>
+      )}
 
       {/* Fuera de la zona principal (4-dic-2026): se MUESTRA, no se filtra.
           Boyacá y Antioquia entran al radar porque NEG tiene cuadrilla y ya

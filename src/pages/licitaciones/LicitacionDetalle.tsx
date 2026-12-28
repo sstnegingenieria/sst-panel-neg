@@ -36,9 +36,11 @@ import {
   patchRegistrarManifestacion, patchJustificarRevisionGerencia,
   patchMarcarRevisadaGerencia,
   patchAsignarResponsable, tieneAsignacionFormal, esLicitacionTerminal,
+  esLicitacionActiva,
 } from '../../types/sigp/licitacion'
 import type { DatosCumplimiento, EstadoLicitacion, Licitacion } from '../../types/sigp/licitacion'
 import { avisarLimitacionMipyme, probabilidadSorteo } from '../../utils/sigp/semaforo'
+import { avisoFueraDeOficio } from '../../utils/sigp/filtroObjeto'
 import { anioDeHoy } from '../../utils/sigp/secopMapeo'
 import {
   manifestacionCerrada, faltaFechaManifestacion,
@@ -311,6 +313,16 @@ export default function LicitacionDetalle() {
           )}
         </div>
         <p className="mt-2 text-sm text-gray-800">{lic.objeto || '—'}</p>
+        {/* Aviso DERIVADO al leer (27-dic-2026), igual que el de mipymes: el
+            criterio del filtro se afinó después de que el Radar ya hubiera
+            traído estos procesos, y los documentos NO se reescriben. Solo en
+            los vivos: lo cerrado o descartado ya no se puede descartar. */}
+        {esLicitacionActiva(lic.estado) && avisoFueraDeOficio(lic.objeto) && (
+          <p className="mt-2 px-2 py-1 rounded text-xs bg-amber-50 text-amber-800
+                        border border-amber-200">
+            ⚠ {avisoFueraDeOficio(lic.objeto)}
+          </p>
+        )}
         <p className="text-xs text-gray-500 mt-1">
           {lic.entidad.nombre || 'Entidad sin registrar'}
           {lic.entidad.orden ? ` · ${lic.entidad.orden}` : ''}

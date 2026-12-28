@@ -17,6 +17,7 @@
 
 import { describe, it, expect } from 'vitest'
 import {
+  avisoFueraDeOficio,
   FAMILIAS_AJENAS, ANCLAS_NEG, CONECTORES_SUBORDINANTES,
   CLAVES_FAMILIAS_AJENAS, leerObjeto, objetoIlegible,
 } from '../filtroObjeto'
@@ -497,5 +498,37 @@ describe('filtro por objeto · el caso MIN 18-26', () => {
       + 'SUMINISTRO DE ESTANTERIA PARA EL ARCHIVO')
     expect(r.veredicto).toBe('adentro')
     expect(r.familia).toBe('mobiliario')
+  })
+})
+
+describe('filtro por objeto · el aviso «posible fuera de oficio»', () => {
+  // Derivado al leer, como el de mipymes: no se escribe en el documento. La
+  // pantalla lo muestra solo en los vivos; esta función no sabe de estados.
+
+  it('da la frase exacta con el nombre de la familia', () => {
+    const aviso = avisoFueraDeOficio(
+      'CONSTRUCCION DEL SISTEMA DE ACUEDUCTO DE LA VEREDA',
+    )
+    expect(aviso).toBe(
+      'Posible fuera de oficio: acueducto. Si no es de NEG, descártalo con ese motivo',
+    )
+  })
+
+  it('no avisa sobre lo que entra', () => {
+    expect(avisoFueraDeOficio('MANTENIMIENTO LOCATIVO DE LA SEDE')).toBeNull()
+  })
+
+  it('no avisa sobre un «por verificar»: la duda no es una sospecha', () => {
+    // La frase habla de descartar, y acá lo que toca es leer el alcance.
+    const obj = 'MANTENIMIENTO DE LA INFRAESTRUCTURA TECNOLOGICA DE LOS '
+      + 'CENTROS DE COMPUTO DE LA FAC'
+    expect(leerObjeto(obj).veredicto).toBe('por_verificar')
+    expect(avisoFueraDeOficio(obj)).toBeNull()
+  })
+
+  it('un objeto ilegible no avisa nada', () => {
+    for (const v of ['', '   ', null, undefined, 'LICITACION PUBLICA']) {
+      expect(avisoFueraDeOficio(v)).toBeNull()
+    }
   })
 })
