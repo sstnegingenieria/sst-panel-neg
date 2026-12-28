@@ -36,8 +36,10 @@ async function cargar(tabId, url) {
   let listo;
   const fin = new Promise((resolve, reject) => {
     const reloj = setTimeout(() => reject(new Error('la pestaña no terminó de cargar')), LIMITES.MAX_ESPERA_RESULTADOS_MS);
-    listo = (id, info) => {
-      if (id === tabId && info.status === 'complete') {
+    listo = (id, info, pestana) => {
+      // Una pestaña recién creada puede avisar que terminó de cargar el vacío
+      // antes de navegar: ese aviso no cuenta.
+      if (id === tabId && info.status === 'complete' && pestana?.url !== 'about:blank') {
         clearTimeout(reloj);
         resolve();
       }
@@ -130,7 +132,7 @@ async function enviarAlPanel(mensaje, { activar = true, destino = null } = {}) {
   }
 }
 
-async function iniciarTurno(tabId) {
+async function iniciarTurno(abrirPestana) {
   if (ocupado) return { ok: false, motivo: 'ocupado' };
   ocupado = true;
   try {
@@ -142,6 +144,7 @@ async function iniciarTurno(tabId) {
     const turnos = g.dia === hoy ? g.turnos : 0;
     if (turnos >= LIMITES.MAX_TURNOS_DIA) return { ok: false, motivo: 'limite_turnos_dia' };
 
+    const tabId = await abrirPestana();
     const { palabras, siguienteIndice } = palabrasDelTurno(g.config_palabras, g.rotacion ?? 0);
     // El turno se cuenta al empezar, aunque falle: así un fallo no invita a insistir.
     await chrome.storage.local.set({ dia: hoy, turnos: turnos + 1, rotacion: siguienteIndice });
@@ -173,6 +176,35 @@ async function iniciarTurno(tabId) {
     return { ok: lote.ok, motivo: lote.motivo, procesos: lote.procesos.length };
   } finally {
     ocupado = false;
+  }
+}
+
+/** Corre un turno y deja el resultado donde el botón de la página lo pueda leer. */
+async function turnoConResultado(abrirPestana) {
+  let tabId;
+  const r = await iniciarTurno(async () => (tabId = await abrirPestana()))
+    .catch(() => ({ ok: false, motivo: 'error_pagina' }));
+  const respuesta = { ...r, texto: r.motivo ? MENSAJES[r.motivo] : null };
+  await chrome.storage.session.set({ ultimo_resultado: { ...respuesta, en: Date.now() } });
+  // La pestaña se recargó al empezar el turno: se avisa al botón nuevo.
+  if (tabId !== undefined) avisarPestana(tabId, { tipo: 'fin', ...respuesta });
+  return respuesta;
+}
+
+/** Botón de la barra del navegador: abre el buscador y corre el turno. */
+async function desdeLaBarra(pestana) {
+  // Un segundo clic no abre otra pestaña: la actividad en curso sigue en la suya.
+  if (ocupado) return;
+  // Si ya está en el buscador se usa esa pestaña; cualquier otra no se toca.
+  const enBuscador = pestana?.url?.startsWith(URL_BUSCADOR.split('?')[0]) ? pestana.id : undefined;
+  const r = await turnoConResultado(
+    async () => enBuscador ?? (await chrome.tabs.create({ url: 'about:blank', active: true })).id,
+  );
+  // Sin cupo no se abrió nada: hay que abrir la página para que la persona lea
+  // por qué (content-buscador.js muestra el último resultado al cargar).
+  if (r.motivo === 'limite_turnos_dia') {
+    if (enBuscador !== undefined) avisarPestana(enBuscador, { tipo: 'fin', ...r });
+    else await chrome.tabs.create({ url: URL_BUSCADOR, active: true });
   }
 }
 
@@ -250,19 +282,21 @@ async function delPanel(m, tabId) {
   }
 }
 
+chrome.action.onClicked.addListener((pestana) => {
+  desdeLaBarra(pestana).catch((e) => console.error('[sabueso]', e));
+});
+
 chrome.runtime.onMessage.addListener((m, remitente, responder) => {
   if (remitente.id !== chrome.runtime.id || !remitente.tab) return false;
   const origen = new URL(remitente.url ?? remitente.tab.url).origin;
   if (m?.tipo === 'iniciar_turno' && origen === 'https://community.secop.gov.co') {
-    iniciarTurno(remitente.tab.id)
-      .catch(() => ({ ok: false, motivo: 'error_pagina' }))
-      .then((r) => {
-        const respuesta = { ...r, texto: r.motivo ? MENSAJES[r.motivo] : null };
-        // La pestaña se recargó al empezar el turno: se avisa al botón nuevo.
+    turnoConResultado(async () => remitente.tab.id).then((respuesta) => {
+      // Sin cupo o con otra actividad el turno no llegó a tomar la pestaña.
+      if (['limite_turnos_dia', 'ocupado'].includes(respuesta.motivo)) {
         avisarPestana(remitente.tab.id, { tipo: 'fin', ...respuesta });
-        chrome.storage.session.set({ ultimo_resultado: { ...respuesta, en: Date.now() } });
-        responder(respuesta);
-      });
+      }
+      responder(respuesta);
+    });
     return true;
   }
   if (m?.tipo === 'del_panel' && origen === new URL(URL_PANEL).origin) {

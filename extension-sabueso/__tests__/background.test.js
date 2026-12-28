@@ -1,6 +1,8 @@
 // El service worker con un `chrome` falso: sin red y sin navegador.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { URL_BUSCADOR } from '../lib/constantes.js';
+
 const SECOP = 'https://community.secop.gov.co/Public/x';
 const PANEL = 'https://sst-panel-neg.vercel.app/';
 const ids = Array.from({ length: 12 }, (_, i) => `CO1.NTC.${9000001 + i}`);
@@ -19,7 +21,9 @@ const local = almacen();
 const session = almacen();
 const cargas = [];
 const alPanel = [];
+const creadas = [];
 let recibir;
+let oprimir;
 let alActualizar;
 
 const respuestas = {
@@ -37,6 +41,7 @@ const respuestas = {
 globalThis.chrome = {
   runtime: { id: 'ext', getURL: (p) => p, onMessage: { addListener: (f) => { recibir = f; } } },
   storage: { local, session },
+  action: { onClicked: { addListener: (f) => { oprimir = f; } } },
   scripting: {
     executeScript: async ({ args }) => [{ result: args.length === 3 ? respuestas[args[1]](args[2]) : undefined }],
   },
@@ -48,7 +53,7 @@ globalThis.chrome = {
         queueMicrotask(() => alActualizar(id, { status: 'complete' }));
       }
     },
-    create: async () => ({ id: 9 }),
+    create: async ({ url }) => { creadas.push(url); return { id: 9 }; },
     remove: async () => {},
     query: async () => [{ id: 2 }],
     sendMessage: async (id, m) => { if (m.tipo === 'al_panel') alPanel.push(m.mensaje); },
@@ -133,5 +138,39 @@ describe('background', () => {
     } finally {
       respuestas.leerPagina = previa;
     }
+  });
+
+  // Nadie tiene que abrir SECOP ni buscar a mano antes.
+  it('el botón de la barra abre el buscador y aplica las palabras', async () => {
+    vi.setSystemTime(new Date('2026-12-29T08:00:00-05:00'));
+    cargas.length = 0;
+    creadas.length = 0;
+    const escritas = [];
+    const previa = respuestas.llenarBusqueda;
+    respuestas.llenarBusqueda = ({ palabra }) => { escritas.push(palabra); return previa(); };
+    try {
+      oprimir({ id: 1, url: 'https://example.com/' });
+      oprimir({ id: 1, url: 'https://example.com/' }); // doble clic: un solo turno
+      await vi.runAllTimersAsync();
+    } finally {
+      respuestas.llenarBusqueda = previa;
+    }
+    expect(creadas).toEqual(['about:blank']);
+    expect(cargas).toEqual([URL_BUSCADOR]);
+    expect(escritas).toEqual(alPanel.at(-1).palabras_usadas);
+    expect(escritas.length).toBeGreaterThan(0);
+  });
+
+  it('en el buscador usa esa pestaña; sin cupo abre la página para explicarlo', async () => {
+    creadas.length = 0;
+    oprimir({ id: 1, url: URL_BUSCADOR });
+    await vi.runAllTimersAsync();
+    expect(creadas).toEqual([]);
+    cargas.length = 0;
+    oprimir({ id: 1, url: 'https://example.com/' });
+    await vi.runAllTimersAsync();
+    expect(cargas).toEqual([]);
+    expect(creadas).toEqual([URL_BUSCADOR]);
+    expect(session.datos.ultimo_resultado).toMatchObject({ motivo: 'limite_turnos_dia' });
   });
 });

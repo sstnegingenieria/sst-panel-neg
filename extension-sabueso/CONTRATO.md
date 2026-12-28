@@ -3,6 +3,17 @@
 La extensión lee el buscador público de SECOP II y entrega lo leído. **No filtra, no quita
 duplicados, no decide y no escribe en ninguna base de datos.** El panel valida y escribe.
 
+## 0. Cómo arranca un turno
+
+Con **cualquiera** de dos botones; la persona no busca nada a mano:
+
+- el ícono de la extensión en la barra del navegador: abre el buscador público en una pestaña
+  nueva (o usa la actual si ya está en el buscador);
+- el botón «Buscar procesos nuevos» que la extensión pone dentro del buscador.
+
+La extensión carga el buscador limpio, escribe cada palabra del turno, pone la fecha y el estado
+«Publicado», oprime «Buscar» y recorre «Ver más». Si aparece un captcha, se detiene.
+
 ## 1. Transporte
 
 `window.postMessage` en la pestaña de `https://sst-panel-neg.vercel.app`, en ambos sentidos.
@@ -162,6 +173,10 @@ El panel decide cuáles valen la pena (la extensión no decide).
 ```
 
 Solo ids presentes en el **último** lote; máximo 8 por turno en total; cada una una sola vez.
+La extensión las abre una por una en una pestaña nueva, con pausa entre ellas, y responde una
+sola vez al final (8 fichas tardan más de un minuto). A diferencia del lote, la respuesta **no
+se guarda ni se reenvía**: si la pestaña del panel se cierra antes, se pierde y esas fichas no
+se pueden volver a pedir en ese turno.
 
 ```jsonc
 {

@@ -8,6 +8,7 @@
     "https://sst-panel-neg.vercel.app/*"
   ],
   "permissions": ["activeTab", "scripting", "tabs", "storage"],
+  "action": { "default_title": "Buscar procesos nuevos en SECOP" },
   "background": { "service_worker": "background.js", "type": "module" },
   "content_scripts": [
     {
