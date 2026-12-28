@@ -69,7 +69,8 @@ import type { Firestore } from 'firebase-admin/firestore'
 
 import {
   ESTADOS_VIGILADOS, ROLES_DESTINATARIOS,
-  isoEnBogota, esHoyHabil, planearAviso, resolverDestinatarios, proyectarUsuario,
+  isoEnBogota, esHoyHabil, planearAviso, planearAvisoManifestacion,
+  resolverDestinatarios, proyectarUsuario,
   construirAviso, idAviso, proyeccionSiguiente, proyeccionVacia,
   resumenVacio, resumenLegibleObligacion,
 } from '../../src/utils/sigp/obligacionCierre'
@@ -163,6 +164,12 @@ function proyectarProceso(
     estado: raw.estado as ProcesoParaAviso['estado'],
     cierre_iso: diaCivilDe(cronograma.cierre),
     creado_en_iso: diaCivilDe(raw.creado_en),
+    // El plazo de manifestación, para el eje de avisos propio (27-dic-2026).
+    // Sale de `cronograma.manifestacion`, que es LA QUE GOBIERNA: si una
+    // persona la leyó del portal, se avisa por la suya y no por la del dato
+    // abierto.
+    manifestacion_iso: diaCivilDe(cronograma.manifestacion),
+    modalidad: texto(raw.modalidad),
     sin_recibir_ofertas: sinRecibirOfertas({
       fase_actual: raw.fase_actual as string | null | undefined,
       radar: raw.radar as { fase: string | null } | null | undefined,
@@ -231,38 +238,59 @@ export async function corridaDeLaObligacion(): Promise<void> {
     if (plan.motivo === 'sin_fecha_cierre') {
       resumen.sin_fecha_cierre++
       resumen.sin_fecha_cierre_ids.push(p.id)
-      continue
+    } else if (plan.motivo === 'fecha_invalida') {
+      resumen.fecha_invalida++
+    } else if (plan.motivo === 'nacio_vencida') {
+      // El que nació vencido se cuenta y se calla: no hubo plazo que incumplir
+      // (ver `nacioVencidaEntreDias`). Sin el contador, el silencio de la
+      // obligación sobre estos procesos no se distinguiría de una falla.
+      resumen.nacieron_vencidas++
     }
-    if (plan.motivo === 'fecha_invalida') { resumen.fecha_invalida++; continue }
-    // El que nació vencido se cuenta y se calla: no hubo plazo que incumplir
-    // (ver `nacioVencidaEntreDias`). Sin el contador, el silencio de la
-    // obligación sobre estos procesos no se distinguiría de una falla.
-    if (plan.motivo === 'nacio_vencida') { resumen.nacieron_vencidas++; continue }
-    if (!plan.enviar) continue
 
-    const dest = resolverDestinatarios(usuarios, plan.roles)
-    for (const r of dest.faltantes) rolesFaltantes.add(r)
-    if (dest.canal_roto) resumen.canal_roto++
+    // Los DOS ejes del mismo proceso, en un solo acto (27-dic-2026).
+    //
+    // Un proceso puede estar a un día hábil de manifestar y a tres semanas de
+    // su cierre, así que los dos planes pueden querer salir el mismo día.
+    // Tienen que ir en UNA sola entrada: dos entradas para la misma licitación
+    // calcularían las dos su proyección desde la MISMA `previa`, y la segunda
+    // escribiría encima de la primera — el «ya avisé» del otro nivel se
+    // perdería y el aviso volvería a salir mañana. Por eso la proyección se
+    // encadena: cada plan parte de la que dejó el anterior.
+    const planes = [plan, planearAvisoManifestacion(p, previa, hoyIso)]
+      .filter((x) => x.enviar)
+    if (planes.length === 0) continue
 
-    const nivel = plan.nivel as NivelAviso
-    const avisos = dest.uids.map((uid) => ({
-      id: idAviso(p.id, nivel, hoyIso, uid),
-      doc: {
-        ...construirAviso(uid, plan, p, hoyIso),
-        fecha: ahora,
-      } as Record<string, unknown>,
-    }))
+    let proyeccion = previa
+    const avisos: EscrituraDeProceso['avisos'] = []
+    for (const pl of planes) {
+      const dest = resolverDestinatarios(usuarios, pl.roles)
+      for (const r of dest.faltantes) rolesFaltantes.add(r)
+      if (dest.canal_roto) resumen.canal_roto++
+
+      const nivel = pl.nivel as NivelAviso
+      const delNivel = dest.uids.map((uid) => ({
+        id: idAviso(p.id, nivel, hoyIso, uid),
+        doc: {
+          ...construirAviso(uid, pl, p, hoyIso),
+          fecha: ahora,
+        } as Record<string, unknown>,
+      }))
+      avisos.push(...delNivel)
+      proyeccion = proyeccionSiguiente(
+        proyeccion, pl, dest, delNivel.map((a) => a.id), hoyIso)
+
+      resumen.por_nivel[nivel]++
+      resumen.notificaciones += delNivel.length
+      if (nivel === 'T0') resumen.cerrados_sin_movimiento++
+    }
 
     porEscribir.push({
       licitacion_id: p.id,
       avisos,
-      proyeccion: proyeccionSiguiente(previa, plan, dest, avisos.map((a) => a.id), hoyIso),
+      proyeccion: proyeccion as ProyeccionAviso,
     })
-
+    // Un proceso avisado es UNO, aunque hoy le hayan salido los dos ejes.
     resumen.avisados++
-    resumen.por_nivel[nivel]++
-    resumen.notificaciones += avisos.length
-    if (nivel === 'T0') resumen.cerrados_sin_movimiento++
   }
 
   resumen.roles_faltantes = [...rolesFaltantes].sort()

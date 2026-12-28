@@ -4,6 +4,7 @@ import {
   SECCIONES_BANDEJA, SECCION_LABEL, CAPACIDAD_SEMANAL_DEFAULT,
   avisoDeCobertura, hastaDondeLlegaLaCola, fechaEnPalabras,
   seccionDe, compitePorCupo, ordenarPorCierre, repartirPorCapacidad,
+  fechaQueGobierna, ordenarPorFechaQueGobierna,
   planIntercambioCupo, patchLiberarCupo, coincideBusqueda, contarSecciones,
   ESTADOS_ACTIVOS_BANDEJA, SEMAFORO_CHIP, SENAL_CHIP,
   repartirRadar, porQueNoAlcanza, manifestacionCerrada, sinFechaEnElOrigen,
@@ -1725,5 +1726,78 @@ describe('lo que todavía no recibe ofertas', () => {
 
   it('sin fase actual y con la fecha pasada se comporta como siempre', () => {
     expect(seccionDe(enPliego('2026-11-30'), HOY_P)).toBe('vencidas')
+  })
+})
+
+/**
+ * En menor cuantía manda la manifestación mientras no se haya manifestado.
+ * El caso que lo motivó: San Mateo, con manifestación vencida el 23 de
+ * diciembre y cierre el 30 — por el cierre parecía una semana de trabajo por
+ * delante y no quedaba nada.
+ */
+describe('fechaQueGobierna', () => {
+  // `ts` de arriba solo trae `toMillis`; acá hace falta también `toDate`.
+  const tsp = (ms: number) => ({
+    toMillis: () => ms, toDate: () => new Date(ms),
+  } as unknown as Timestamp)
+  const dia = (iso: string, hora = '17:00') => tsp(new Date(`${iso}T${hora}:00Z`).getTime())
+  const mc = (extra: Partial<Licitacion> & { id?: string }) => lic({
+    modalidad: 'menor_cuantia', estado: 'detectada', ...extra,
+  })
+  const cron = (manifestacion: Timestamp | null, cierre: Timestamp | null) =>
+    ({ publicacion: null, manifestacion, sorteo: null, cierre, adjudicacion: null })
+
+  it('menor cuantía sin manifestar: manda la manifestación, no el cierre', () => {
+    const l = mc({ cronograma: cron(dia('2026-12-23'), dia('2026-12-30')) })
+    const g = fechaQueGobierna(l)
+    expect(g.por).toBe('manifestacion')
+    expect(g.fecha).toBe('2026-12-23')
+  })
+
+  it('vencida manda igual: es lo que explica que la fila no sea trabajable', () => {
+    // Caer al cierre cuando la manifestación ya pasó es justo el error viejo.
+    const l = mc({ cronograma: cron(dia('2026-12-23'), dia('2027-01-30')) })
+    expect(fechaQueGobierna(l).por).toBe('manifestacion')
+  })
+
+  it('ya manifestada: manda el cierre', () => {
+    const l = mc({ estado: 'manifestada', cronograma: cron(dia('2026-12-23'), dia('2026-12-30')) })
+    expect(fechaQueGobierna(l)).toMatchObject({ por: 'cierre', fecha: '2026-12-30' })
+  })
+
+  it('otra modalidad: manda el cierre aunque haya fecha de manifestación', () => {
+    const l = lic({
+      modalidad: 'minima_cuantia', estado: 'detectada',
+      cronograma: cron(dia('2026-12-23'), dia('2026-12-30')),
+    })
+    expect(fechaQueGobierna(l).por).toBe('cierre')
+  })
+
+  it('menor cuantía sin fecha de manifestación: manda el cierre', () => {
+    const l = mc({ cronograma: cron(null, dia('2026-12-30')) })
+    expect(fechaQueGobierna(l)).toMatchObject({ por: 'cierre', fecha: '2026-12-30' })
+  })
+
+  it('ordena por el instante, no por el día — no pierde precisión', () => {
+    // `ordenarPorCierre` ordenaba por milisegundos; bajar a día dejaría dos
+    // procesos del mismo día en orden arbitrario.
+    const manana = mc({ id: 'a', cronograma: cron(dia('2026-12-30', '09:00'), null) })
+    const tarde = mc({ id: 'b', cronograma: cron(dia('2026-12-30', '18:00'), null) })
+    expect([tarde, manana].sort(ordenarPorFechaQueGobierna).map(x => x.id)).toEqual(['a', 'b'])
+  })
+
+  it('la manifestación cercana gana el puesto a un cierre lejano', () => {
+    // Es el cambio de comportamiento del bloque: esta fila sube.
+    const urgente = mc({ id: 'manif', cronograma: cron(dia('2026-12-28'), dia('2027-02-01')) })
+    const otra = lic({ id: 'cierre', cronograma: cron(null, dia('2027-01-05')) })
+    expect([otra, urgente].sort(ordenarPorFechaQueGobierna).map(x => x.id))
+      .toEqual(['manif', 'cierre'])
+  })
+
+  it('sin reloj va al final, y el desempate es estable', () => {
+    const sin = mc({ id: 'sin', cronograma: cron(null, null) })
+    const con = mc({ id: 'con', cronograma: cron(dia('2027-01-05'), null) })
+    expect([sin, con].sort(ordenarPorFechaQueGobierna)[0].id).toBe('con')
+    expect([con, sin].sort(ordenarPorFechaQueGobierna)[0].id).toBe('con')
   })
 })

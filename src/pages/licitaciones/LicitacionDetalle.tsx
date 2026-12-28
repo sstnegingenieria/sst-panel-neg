@@ -38,7 +38,8 @@ import {
   patchAsignarResponsable, tieneAsignacionFormal, esLicitacionTerminal,
 } from '../../types/sigp/licitacion'
 import type { DatosCumplimiento, EstadoLicitacion, Licitacion } from '../../types/sigp/licitacion'
-import { probabilidadSorteo } from '../../utils/sigp/semaforo'
+import { avisarLimitacionMipyme, probabilidadSorteo } from '../../utils/sigp/semaforo'
+import { anioDeHoy } from '../../utils/sigp/secopMapeo'
 import {
   manifestacionCerrada, faltaFechaManifestacion,
   clasificarManifestacion, compuertaManifestacion, TEXTO_MANIFESTACION,
@@ -667,6 +668,18 @@ export default function LicitacionDetalle() {
               />
               <Dato k="NIT entidad" v={lic.entidad.nit || '—'} />
             </dl>
+            {/* Aviso derivado al leer (27-dic-2026): no es el semáforo y no se
+                guarda. Dice que PUEDE estar limitado; lo confirma el pliego. */}
+            {avisarLimitacionMipyme({
+              departamento: lic.entidad.departamento,
+              presupuesto: lic.presupuesto_oficial,
+              anio: anioDeHoy(),
+            }) && (
+              <p className="mt-3 px-2 py-1 rounded text-xs bg-amber-50 text-amber-800
+                            border border-amber-200">
+                ⚠ Puede estar limitado a mipymes de la zona: verifícalo en el pliego
+              </p>
+            )}
           </section>
 
           {/* ── Cronograma ── */}

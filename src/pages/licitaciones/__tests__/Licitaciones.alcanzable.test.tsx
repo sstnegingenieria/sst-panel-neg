@@ -129,3 +129,59 @@ describe('bandeja: solo lo alcanzable', () => {
     expect(estado.escrito).toHaveLength(0)
   })
 })
+
+describe('admitir: las fechas que nadie toca no se reescriben', () => {
+  const aLas = (n: number, hora: number) => {
+    const d = new Date()
+    d.setHours(hora, 30, 0, 0)
+    d.setDate(d.getDate() + n)
+    return { toDate: () => d, toMillis: () => d.getTime() }
+  }
+  const delRadar = () => {
+    const base = proceso('MENOR', 20, 'menor_cuantia')
+    return {
+      ...base,
+      cronograma: { ...base.cronograma, manifestacion: aLas(5, 9), cierre: aLas(20, 15) },
+      manifestacion_registro: { por: 'radar', en: enDias(-1), fuente: 'dato_abierto' },
+    }
+  }
+  type Escrito = {
+    cronograma?: Record<'manifestacion' | 'cierre', { toMillis: () => number }>
+    manifestacion_registro?: { por: string; fuente: string }
+    estado?: string
+  }
+  const admitir = async (cambiarManifestacion?: string) => {
+    montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Admitir' }))
+    if (cambiarManifestacion !== undefined) {
+      const campo = document.querySelectorAll('input[type="date"]')
+      const modal = Array.from(campo).find(
+        c => c.previousElementSibling?.textContent === 'Límite de manifestación de interés')!
+      fireEvent.change(modal, { target: { value: cambiarManifestacion } })
+    }
+    const botones = screen.getAllByRole('button', { name: 'Admitir' })
+    fireEvent.click(botones[botones.length - 1])
+    await waitFor(() => expect(estado.escrito).toHaveLength(1))
+    return estado.escrito[0] as Escrito
+  }
+
+  it('sin tocar las fechas, la hora real del plazo sobrevive', async () => {
+    estado.licitaciones = [delRadar()]
+    const p = await admitir()
+    expect(p.estado).toBe('en_evaluacion')
+    // Ni el cronograma ni la procedencia viajan: quedan como estaban.
+    expect(p).not.toHaveProperty('cronograma')
+    expect(p).not.toHaveProperty('manifestacion_registro')
+  })
+
+  it('si cambio el día, la procedencia pasa a «portal» y el cierre conserva su hora', async () => {
+    const l = delRadar()
+    estado.licitaciones = [l]
+    const nuevo = aLas(6, 12).toDate()
+    const iso = `${nuevo.getFullYear()}-${String(nuevo.getMonth() + 1).padStart(2, '0')}-${String(nuevo.getDate()).padStart(2, '0')}`
+    const p = await admitir(iso)
+    expect(p.cronograma?.manifestacion.toMillis()).toBe(new Date(`${iso}T12:00:00`).getTime())
+    expect(p.cronograma?.cierre.toMillis()).toBe(l.cronograma.cierre!.toMillis())
+    expect(p.manifestacion_registro).toMatchObject({ por: 'u1', fuente: 'portal' })
+  })
+})

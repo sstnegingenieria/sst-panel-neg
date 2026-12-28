@@ -229,8 +229,12 @@ export function repartirVencidas(
 /**
  * ¿Hay que pedirle a alguien que mire en SECOP si todavía se puede manifestar?
  *
- * Toda menor cuantía del radar sin fecha de manifestación escrita: la fecha no
- * está en los datos abiertos, y la fase guardada es la del día en que entró.
+ * Toda menor cuantía del radar SIN fecha de manifestación.
+ *
+ * Desde el 27-dic-2026 el radar la trae del dato abierto (`f3ev-294c`), así que
+ * esta marca dejó de ser lo normal y pasó a ser la excepción: queda solo cuando
+ * la fuente no la trae o sus filas se contradicen. Esa es justamente la regla
+ * —la marca aparece cuando NO hay fecha— y por eso la condición no cambió.
  */
 export function pideVerificarManifestacion(
   l: Pick<Licitacion, 'estado' | 'modalidad' | 'cronograma'>,
@@ -429,6 +433,96 @@ export function ordenarPorCierre(a: LicitacionConId, b: LicitacionConId): number
   return a.numero_proceso.localeCompare(b.numero_proceso, 'es')
 }
 
+// ── La fecha que GOBIERNA la fila (27-dic-2026) ─────────────────────────────
+
+/** Estados en los que todavía hay que manifestar interés para poder ofertar. */
+const ANTES_DE_MANIFESTAR: readonly EstadoLicitacion[] = [
+  'detectada', 'en_evaluacion', 'en_preparacion',
+]
+
+export interface FechaQueGobierna {
+  /**
+   * Día local (`YYYY-MM-DD`) de la fecha que manda, para comparar contra
+   * `hoy` — misma granularidad que `cierreIsoDe` y `fechaDeVencimiento`, de la
+   * que depende que «el día del límite todavía cuenta».
+   */
+  fecha: string | null
+  /**
+   * El instante, para ORDENAR. Va aparte del día a propósito: `ordenarPorCierre`
+   * ordenaba por milisegundos, y ordenar por día dejaría a dos procesos que
+   * cierran el mismo día en un orden arbitrario — una pérdida de precisión
+   * silenciosa justo en la lista que se trabaja de arriba hacia abajo.
+   */
+  millis: number | null
+  por: 'manifestacion' | 'cierre'
+}
+
+/**
+ * Cuál de las dos fechas manda en esta fila.
+ *
+ * En MENOR CUANTÍA, mientras no se haya manifestado, manda la manifestación y
+ * no el cierre. No es una preferencia de presentación: es la fecha real del
+ * proceso. Sin manifestar a tiempo no hay a qué presentarse, así que ordenar y
+ * medir urgencia por el cierre muestra días que no existen — el caso de San
+ * Mateo, cuya manifestación venció el 23 de diciembre con el cierre el 30: por
+ * el cierre parecía una semana de trabajo por delante, y no quedaba nada.
+ *
+ * Ya manifestada (o cualquier otra modalidad), manda el cierre: la
+ * manifestación ya se cumplió y lo que queda por delante es armar la oferta.
+ *
+ * ── LO QUE ESTO **NO** CAMBIA, Y POR QUÉ ────────────────────────────────────
+ * El cálculo de «¿alcanza a armar la oferta?» (`evaluarVentana`,
+ * `porQueNoAlcanza`, `avisoAlFilo`) SIGUE midiendo contra el cierre, a
+ * propósito. Ese cálculo cuenta días hábiles para PREPARAR UNA PROPUESTA;
+ * manifestar interés no toma días, toma minutos. Meterle la manifestación
+ * diría «no alcanza a armarla» cuando la verdad es «manifiesta hoy y tienes
+ * hasta el cierre para armarla» — un consejo equivocado en la dirección cara:
+ * descartar un proceso que sí se podía trabajar.
+ *
+ * La urgencia de la manifestación se atiende donde corresponde: esta fecha
+ * ordena la fila y la encabeza, y los avisos a 3 y 1 día hábil del plazo
+ * (`obligacionCierre.ts`) son los que avisan a tiempo.
+ */
+export function fechaQueGobierna(
+  l: Pick<Licitacion, 'cronograma' | 'modalidad' | 'estado'>
+    & Partial<Pick<Licitacion, 'radar' | 'fase_actual' | 'estado_fuente'>>,
+): FechaQueGobierna {
+  const cierre = {
+    fecha: cierreIsoDe(l as DatosSinOfertas),
+    millis: l.cronograma.cierre?.toMillis?.() ?? null,
+    por: 'cierre' as const,
+  }
+  if (l.modalidad !== 'menor_cuantia') return cierre
+  if (!ANTES_DE_MANIFESTAR.includes(l.estado)) return cierre
+  const manif = l.cronograma.manifestacion?.toDate?.()
+  if (!manif) return cierre
+  // Vencida, manda igual: es lo que explica por qué la fila no es trabajable.
+  // Lo contrario —caer al cierre cuando la manifestación ya pasó— es
+  // exactamente el error que este bloque vino a quitar.
+  return {
+    fecha: isoLocal(manif),
+    millis: l.cronograma.manifestacion?.toMillis?.() ?? manif.getTime(),
+    por: 'manifestacion',
+  }
+}
+
+/**
+ * Orden por la fecha que gobierna. Mismo criterio que `ordenarPorCierre` —lo
+ * que cierra primero va primero, sin fecha al final, desempate estable por
+ * número de proceso— pero mirando la fecha correcta de cada fila.
+ */
+export function ordenarPorFechaQueGobierna(
+  a: LicitacionConId, b: LicitacionConId,
+): number {
+  const ma = fechaQueGobierna(a).millis
+  const mb = fechaQueGobierna(b).millis
+  if (ma === null && mb === null) return a.numero_proceso.localeCompare(b.numero_proceso, 'es')
+  if (ma === null) return 1
+  if (mb === null) return -1
+  if (ma !== mb) return ma - mb
+  return a.numero_proceso.localeCompare(b.numero_proceso, 'es')
+}
+
 // ── Lo que dice la FUENTE sobre el proceso (4-dic-2026) ─────────────────────
 
 /**
@@ -551,7 +645,7 @@ export function ordenarZonaPrincipalPrimero(a: LicitacionConId, b: LicitacionCon
   const fa = fueraDeZonaPrincipal(a) ? 1 : 0
   const fb = fueraDeZonaPrincipal(b) ? 1 : 0
   if (fa !== fb) return fa - fb
-  return ordenarPorCierre(a, b)
+  return ordenarPorFechaQueGobierna(a, b)
 }
 
 /**
@@ -731,10 +825,11 @@ export function avisoAlFilo(
 /**
  * ¿Este proceso tuvo manifestación de interés y nadie anotó su fecha límite?
  *
- * No es un reproche: esa fecha NO viene en datos abiertos, así que la única
- * forma de tenerla es que alguien la lea del pliego. Pero sin ella, el aviso
- * de la «ventana fatal» no se puede dar, y el cierre —que sí se ve— muestra
- * más tiempo del que realmente hay.
+ * No es un reproche. Desde el 27-dic-2026 el radar la trae del dato abierto, y
+ * cuando llega acá es porque la fuente no la tenía: ahí la única forma de
+ * tenerla sigue siendo que alguien la lea del pliego. Sin ella, el aviso de la
+ * «ventana fatal» no se puede dar, y el cierre —que sí se ve— muestra más
+ * tiempo del que realmente hay.
  */
 export function faltaFechaManifestacion(
   l: Pick<Licitacion, 'cronograma' | 'radar'>,
@@ -995,7 +1090,7 @@ export interface RepartoRadar {
  * poder CERRAR lo que ya no sirve, no que desaparezca sin que lo vea.
  *
  * ── POR QUÉ LAS SIN FECHA SIGUEN ARRIBA ───────────────────────────
- * `ordenarPorCierre` manda al FINAL lo que no tiene reloj, y para las activas
+ * `ordenarPorFechaQueGobierna` manda al FINAL lo que no tiene reloj, y para las activas
  * eso es correcto. En el radar hunde justo las filas que nadie puede priorizar
  * solo, y que entraron por un acto deliberado.
  */
@@ -1034,7 +1129,7 @@ export function repartirRadar(
       const fx = fueraDeZonaPrincipal(x.l) ? 1 : 0
       const fy = fueraDeZonaPrincipal(y.l) ? 1 : 0
       if (fx !== fy) return fx - fy
-      return ordenarPorCierre(y.l, x.l)
+      return ordenarPorFechaQueGobierna(y.l, x.l)
     }),
     // Zona principal primero, y dentro de cada mitad la más reciente arriba —
     // la que acaba de caer es la que todavía puede importarle a alguien,
@@ -1043,7 +1138,7 @@ export function repartirRadar(
       const fx = fueraDeZonaPrincipal(x) ? 1 : 0
       const fy = fueraDeZonaPrincipal(y) ? 1 : 0
       if (fx !== fy) return fx - fy
-      return ordenarPorCierre(y, x)
+      return ordenarPorFechaQueGobierna(y, x)
     }),
   }
 }
@@ -1152,17 +1247,17 @@ export function repartirPorCapacidad(
   for (const l of activas) {
     (compitePorCupo(l) ? compiten : frenadas).push(l)
   }
-  compiten.sort(ordenarPorCierre)
+  compiten.sort(ordenarPorFechaQueGobierna)
 
   const fijadasDentro = compiten.filter(l => l.capacidad_manual?.en_capacidad === true)
   const fijadasFuera = compiten.filter(l => l.capacidad_manual?.en_capacidad === false)
   const libres = compiten.filter(l => l.capacidad_manual == null)
 
   const restantes = Math.max(0, cupos - fijadasDentro.length)
-  const dentro = [...fijadasDentro, ...libres.slice(0, restantes)].sort(ordenarPorCierre)
-  const fuera = [...libres.slice(restantes), ...fijadasFuera].sort(ordenarPorCierre)
+  const dentro = [...fijadasDentro, ...libres.slice(0, restantes)].sort(ordenarPorFechaQueGobierna)
+  const fuera = [...libres.slice(restantes), ...fijadasFuera].sort(ordenarPorFechaQueGobierna)
 
-  return { dentro, fuera, frenadas: frenadas.sort(ordenarPorCierre), capacidad: cupos }
+  return { dentro, fuera, frenadas: frenadas.sort(ordenarPorFechaQueGobierna), capacidad: cupos }
 }
 
 // ── Intercambio de cupo ──────────────────────────────────────────────────────
@@ -1349,7 +1444,7 @@ export function repartirPorPrioridad(
     if (tieneAsignacionFormal(l) && l.responsable_uid === uid) prioritarios.push(l)
     else resto.push(l)
   }
-  prioritarios.sort(ordenarPorCierre)
+  prioritarios.sort(ordenarPorFechaQueGobierna)
   return { prioritarios, resto }
 }
 

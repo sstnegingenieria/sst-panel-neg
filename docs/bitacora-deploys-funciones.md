@@ -35,3 +35,4 @@ Leccion para la tabla: dos filas seguidas con el mismo PR y distinto commit
 significan que la primera se adelanto al merge. Comparar el commit contra
 `main`, no la etiqueta.
 | 2026-12-27T19:37:01Z | radar | 5a2ee74 | #331 #346 #347 #348 #349 #350 #352 | 3 | - | giovanny.montes@negingenieria.com | OK |
+| 2026-12-28T00:46:52Z | radar | b510483 | #353 #354 | 3 | - | giovanny.montes@negingenieria.com | OK |

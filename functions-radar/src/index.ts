@@ -98,6 +98,14 @@ import {
 } from '../../src/utils/sigp/radarCorrida'
 import type { EstadoRadar } from '../../src/utils/sigp/radarCorrida'
 import { isoEnBogota } from '../../src/utils/sigp/calendarioColombia'
+import {
+  idsParaConsultar, lotesDeIds, mapearCronogramaAbierto, naceConManifestacionVencida,
+  planearManifestaciones, urlCronograma,
+} from '../../src/utils/sigp/cronogramaAbierto'
+import type {
+  CronogramaAbierto, EntradaManifestacion, EscrituraManifestacion,
+  FilaCronograma, FuenteManifestacion,
+} from '../../src/utils/sigp/cronogramaAbierto'
 
 if (getApps().length === 0) initializeApp()
 
@@ -191,6 +199,28 @@ async function cosechar(
     if (pagina.length === 0) break
   }
   return filas
+}
+
+/**
+ * El cronograma de los procesos que se piden, del dataset `f3ev-294c`.
+ *
+ * Va por lotes de ids porque la consulta es un `in(...)`: una URL con miles de
+ * ids no la acepta nadie. Un lote que falle LANZA, igual que la cosecha — una
+ * corrida que se queda sin la mitad de las fechas y no lo dice es peor que una
+ * que no corre.
+ */
+async function traerCronogramas(
+  ids: readonly string[], token: string,
+): Promise<Map<string, CronogramaAbierto>> {
+  const filas: FilaCronograma[] = []
+  for (const lote of lotesDeIds(ids)) {
+    const pagina = await traer(urlCronograma(lote), token)
+    if (!Array.isArray(pagina)) {
+      throw new Error('una página del cronograma no vino como lista')
+    }
+    filas.push(...(pagina as FilaCronograma[]))
+  }
+  return mapearCronogramaAbierto(filas)
 }
 
 /**
@@ -469,28 +499,202 @@ async function corridaDelRadar(): Promise<void> {
     return
   }
 
-  // ── 6. Escritura idempotente ──
+  // ── 5-bis. El plazo de manifestación, del dato abierto (27-dic-2026) ──
+  //
+  // Segunda consulta, a OTRO dataset (`f3ev-294c`), y va DESPUÉS de la guarda
+  // de volumen a proposito: si la corrida no va a escribir, tampoco hay por que
+  // pedir nada. Se pregunta solo por menor cuantia a la que todavia le falta
+  // manifestar — los demas no cambiarian ninguna decision.
   const aTs = (iso: string) => Timestamp.fromDate(new Date(iso))
   const ahora = Timestamp.fromDate(inicio)
 
-  for (const grupo of trozos(plan.crear, LOTE_ESCRITURA)) {
+  const entradasManif: EntradaManifestacion[] = []
+  for (const { doc_id, doc } of plan.crear) {
+    entradasManif.push({
+      doc_id, id_secop: doc.id_secop, modalidad: doc.modalidad,
+      estado: null, tiene_fecha: false, fuente: null,
+    })
+  }
+  // Los que YA estan en el Radar, hayan entrado o no en la cosecha de hoy: su
+  // plazo tambien se mueve, y el de ellos es el que a nadie le consta.
+  for (const [doc_id, d] of existentes) {
+    const doc = d as Record<string, unknown>
+    const id_secop = typeof doc.id_secop === 'string' ? doc.id_secop : ''
+    if (id_secop === '') continue
+    const cron = (doc.cronograma ?? {}) as Record<string, unknown>
+    const reg = (doc.manifestacion_registro ?? null) as { fuente?: unknown } | null
+    entradasManif.push({
+      doc_id, id_secop,
+      modalidad: typeof doc.modalidad === 'string' ? doc.modalidad : '',
+      estado: typeof doc.estado === 'string' ? doc.estado : '',
+      tiene_fecha: cron.manifestacion != null,
+      fuente: (reg?.fuente === 'portal' || reg?.fuente === 'dato_abierto'
+        ? reg.fuente
+        : null) as FuenteManifestacion,
+    })
+  }
+
+  const idsManif = idsParaConsultar(entradasManif)
+  let manifPorDoc = new Map<string, EscrituraManifestacion>()
+  let resumenManif: ReturnType<typeof planearManifestaciones>['resumen'] | null = null
+  if (idsManif.length > 0) {
+    const cronogramas = await traerCronogramas(idsManif, token)
+    const planM = planearManifestaciones(entradasManif, cronogramas)
+    resumenManif = planM.resumen
+    manifPorDoc = new Map(planM.escrituras.map(e => [e.doc_id, e]))
+    logger.info('radar: plazos de manifestación del dato abierto', {
+      ids_consultados: idsManif.length, ...planM.resumen,
+    })
+  }
+
+  // Lo que llega con la manifestación ya vencida NO nace, pero se cuenta
+  // (regla del 5-dic). Se filtra acá y no en `planearEscritura` porque la fecha
+  // recién se conoce ahora: el plan es puro y se arma antes de la consulta.
+  const nacenConManifVencida: { doc_id: string; numero_proceso: string; fecha: string }[] = []
+  const porCrear = plan.crear.filter(({ doc_id, doc }) => {
+    const m = manifPorDoc.get(doc_id)?.abierto.manifestacion ?? null
+    if (!naceConManifestacionVencida(m, hoyIso)) return true
+    nacenConManifVencida.push({ doc_id, numero_proceso: doc.numero_proceso, fecha: m! })
+    return false
+  })
+  if (nacenConManifVencida.length > 0) {
+    logger.info('radar: no nacieron porque su manifestación ya había vencido', {
+      cuantos: nacenConManifVencida.length,
+      muestra: nacenConManifVencida.slice(0, 10),
+    })
+  }
+
+  /**
+   * Lo que el dato abierto le agrega a un documento, en piezas.
+   *
+   * `cronograma_abierto` se guarda SIEMPRE que haya respuesta, aunque la fecha
+   * que gobierna no se escriba: es lo que sostiene la leyenda «Según dato
+   * abierto del …» y lo que permite mostrar las dos fechas cuando difieren.
+   */
+  const manifDe = (doc_id: string): {
+    abierto: Record<string, unknown>
+    fecha: Timestamp | null
+  } | null => {
+    const e = manifPorDoc.get(doc_id)
+    if (e === undefined) return null
+    return {
+      abierto: {
+        manifestacion: e.abierto.manifestacion === null
+          ? null
+          : aTs(e.abierto.manifestacion),
+        sorteo: e.abierto.sorteo === null ? null : aTs(e.abierto.sorteo),
+        leido_en: ahora,
+        en_conflicto: e.abierto.en_conflicto,
+      },
+      fecha: e.manifestacion === null ? null : aTs(e.manifestacion),
+    }
+  }
+
+  /** El registro de procedencia que deja la corrida cuando ella puso la fecha. */
+  const registroDelRadar = { por: ACTOR_RADAR, en: ahora, fuente: 'dato_abierto' as const }
+
+  /**
+   * Para `update`: rutas con punto, para no reemplazar `cronograma` entero —
+   * un `set` del objeto borraría el cierre y la publicación.
+   */
+  const parcheManifUpdate = (doc_id: string): Record<string, unknown> => {
+    const m = manifDe(doc_id)
+    if (m === null) return {}
+    const salida: Record<string, unknown> = { cronograma_abierto: m.abierto }
+    if (m.fecha !== null) {
+      salida['cronograma.manifestacion'] = m.fecha
+      salida.manifestacion_registro = registroDelRadar
+    }
+    return salida
+  }
+
+  // ── 6. Escritura idempotente ──
+
+  for (const grupo of trozos(porCrear, LOTE_ESCRITURA)) {
     const lote = db.batch()
     for (const { doc_id, doc } of grupo) {
       // Sin casts: la salida de `fechasATimestamp` ES lo que el sello recibe.
       const conTs = fechasATimestamp(doc, aTs)
-      lote.create(refEscritura(db, rutaLicitacion(doc_id)),
-        sellarParaEscritura(conTs, { corrida: corridaId, ahora, actor: ACTOR_RADAR }))
+      const sellado = sellarParaEscritura(conTs,
+        { corrida: corridaId, ahora, actor: ACTOR_RADAR }) as Record<string, unknown>
+      // El dato abierto, en el mismo acto del nacimiento. Acá NO van rutas con
+      // punto: `create` las escribiría como un campo llamado
+      // «cronograma.manifestacion», no dentro del cronograma.
+      const m = manifDe(doc_id)
+      const nacido = m === null ? sellado : {
+        ...sellado,
+        cronograma: m.fecha === null
+          ? conTs.cronograma
+          : { ...conTs.cronograma, manifestacion: m.fecha },
+        cronograma_abierto: m.abierto,
+        ...(m.fecha === null ? {} : { manifestacion_registro: registroDelRadar }),
+      }
+      lote.create(refEscritura(db, rutaLicitacion(doc_id)), nacido)
     }
     await lote.commit()
   }
+  const refrescadosConManif = new Set<string>()
   for (const grupo of trozos(plan.refrescar, LOTE_ESCRITURA)) {
     const lote = db.batch()
     for (const { doc_id, patch } of grupo) {
       const p = patch.cronograma !== undefined
         ? { ...patch, cronograma: fechasATimestamp(patch as LicitacionDetectada, aTs).cronograma }
         : patch
+      refrescadosConManif.add(doc_id)
       lote.update(refEscritura(db, rutaLicitacion(doc_id)), {
-        ...p, actualizado_por: ACTOR_RADAR, actualizado_en: ahora,
+        ...p, ...parcheManifUpdate(doc_id),
+        actualizado_por: ACTOR_RADAR, actualizado_en: ahora,
+      })
+    }
+    await lote.commit()
+  }
+
+  // Los que YA estaban y hoy no entraron en la cosecha ni en el refresco: su
+  // plazo de manifestación igual se consultó y hay que guardarlo. Sin este
+  // paso, un proceso que entró hace tres semanas se quedaría para siempre sin
+  // la fecha — y es justo el que más la necesita.
+  //
+  // COMPARE-BEFORE-WRITE, como todo lo demás acá: solo se escribe si el VALOR
+  // cambió. `leido_en` cambia por construcción en cada corrida, así que
+  // incluirlo en la comparación significaría reescribir cientos de documentos
+  // dos veces al día y disparar los triggers de los otros frentes, para no
+  // cambiar ni una fecha.
+  //
+  // El costo de esto es que la leyenda «Según dato abierto del …» muestra
+  // cuándo se GUARDÓ el valor, no cuándo se confirmó por última vez: un plazo
+  // que lleva tres semanas igual dirá la fecha en que entró. Se acepta a
+  // sabiendas — lo que la leyenda pide es confirmarlo en SECOP, y para eso da
+  // igual; pagar una escritura por documento por corrida para refrescar una
+  // fecha de lectura no lo vale.
+  const cambioElDatoAbierto = (doc_id: string): boolean => {
+    const m = manifDe(doc_id)
+    if (m === null) return false
+    const guardado = ((existentes.get(doc_id) as Record<string, unknown> | undefined)
+      ?.cronograma_abierto ?? null) as Record<string, unknown> | null
+    if (guardado === null) return true
+    const mismo = (a: unknown, b: Timestamp | null): boolean => {
+      const ta = (a as Timestamp | null)?.toMillis?.() ?? null
+      return ta === (b?.toMillis?.() ?? null)
+    }
+    return !mismo(guardado.manifestacion, m.abierto.manifestacion as Timestamp | null)
+      || !mismo(guardado.sorteo, m.abierto.sorteo as Timestamp | null)
+      || guardado.en_conflicto !== m.abierto.en_conflicto
+      // La fecha que gobierna pudo quedar vacía antes (procedencia de persona)
+      // y ahora corresponder escribirla, o al revés.
+      || (m.fecha !== null && !mismo(
+        ((existentes.get(doc_id) as Record<string, unknown>).cronograma as
+          Record<string, unknown> | undefined)?.manifestacion, m.fecha))
+  }
+  const soloManif = [...manifPorDoc.keys()]
+    .filter(id => !refrescadosConManif.has(id) && existentes.has(id)
+      && cambioElDatoAbierto(id))
+  for (const grupo of trozos(soloManif, LOTE_ESCRITURA)) {
+    const lote = db.batch()
+    for (const doc_id of grupo) {
+      const parche = parcheManifUpdate(doc_id)
+      if (Object.keys(parche).length === 0) continue
+      lote.update(refEscritura(db, rutaLicitacion(doc_id)), {
+        ...parche, actualizado_por: ACTOR_RADAR, actualizado_en: ahora,
       })
     }
     await lote.commit()
@@ -507,7 +711,11 @@ async function corridaDelRadar(): Promise<void> {
     marcaSiguiente(ventana, true, estado.marca), plan.excluidos_por_piso,
     plan.refresco_fuera_de_filtro, plan.nacieron_vencidas)
   await refEscritura(db, RUTA_ESTADO_RADAR).set(avanzarEstadoRadar(estado, registro), { merge: false })
-  logger.info('radar: ' + resumenLegible(registro))
+  logger.info('radar: ' + resumenLegible(registro), {
+    manifestaciones: resumenManif,
+    no_nacieron_por_manifestacion_vencida: nacenConManifVencida.length,
+    solo_manifestacion: soloManif.length,
+  })
 }
 
 /**

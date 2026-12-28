@@ -22,15 +22,30 @@ import {
 } from '../radarCorrida'
 import {
   ingerirSecop, construirResumenCorrida, colapsarPorProceso, mapearProceso,
-  PISO_PRESUPUESTO_COP, bajoElPiso,
   type FilaSecop, type LicitacionDetectada,
 } from '../secopMapeo'
+import { PISO_POR_ZONA_COP, bajoElPisoDeZona } from '../semaforo'
+
 import { ventanaIngesta } from '../secopConsulta'
 
 const hash = (s: string) => createHash('sha1').update(s, 'utf8').digest('hex').slice(0, 8)
 type Caso = { consulta: string; filas: FilaSecop[] }
 const casos = FIXTURES.casos as unknown as Record<string, Caso>
 const caso = (k: string): FilaSecop[] => casos[k].filas
+
+/**
+ * Las filas de `caso(...)` son de **Distrito Capital de Bogotá** (verificado
+ * contra el fixture), o sea zona principal: piso de $20.000.000. Desde A0 el
+ * piso depende del departamento, así que estos tests fijan el suyo acá y
+ * siguen diciendo exactamente lo que decían.
+ *
+ * El piso de la zona con viaje ($80M) se prueba donde vive la decisión, en
+ * `zonasRadar.test.ts` — duplicarlo acá sería tener dos fuentes del mismo
+ * número y que una envejezca.
+ */
+const DEPTO_FIXTURE = 'Distrito Capital de Bogotá'
+const PISO_PRESUPUESTO_COP = PISO_POR_ZONA_COP.principal
+const bajoElPiso = (v: number | null | undefined) => bajoElPisoDeZona(DEPTO_FIXTURE, v)
 
 /**
  * EL DÍA DE LA CORRIDA para las pruebas que NO miden la cuarta exclusión.
@@ -899,6 +914,15 @@ describe('piso de presupuesto — de la fila de SECOP al plan de escritura', () 
   const filaBase = caso('minima_limpia')[0]
   const ingerirCon = (precio_base: unknown) =>
     ingerirSecop([{ ...filaBase, precio_base } as FilaSecop], hash)
+  /** La misma fila, mudada de departamento: así se prueba el piso por zona. */
+  const ingerirEn = (departamento_entidad: string, precio_base: unknown) =>
+    ingerirSecop([{ ...filaBase, departamento_entidad, precio_base } as FilaSecop], hash)
+  /** ¿Nace? Es la única pregunta que importa: «entrar al radar» = tener doc. */
+  const nace = (departamento: string, precio: unknown) => {
+    const rep = ingerirEn(departamento, precio)
+    const plan = planearEscritura(rep.registros, new Map(), ANTES_DE_TODO_CIERRE)
+    return { creados: plan.crear.length, piso: plan.excluidos_por_piso, rep }
+  }
 
   it.each([
     ['ausente', undefined],
@@ -918,12 +942,79 @@ describe('piso de presupuesto — de la fila de SECOP al plan de escritura', () 
     expect(cuantosCrearia(rep, new Set(), ANTES_DE_TODO_CIERRE)).toBe(1)
   })
 
+  // ── A0 (27-dic-2026): el piso de $80M de Antioquia y el Caribe ───────────
+  describe('A0 — la frontera de $80 millones, de la fila al documento', () => {
+    const CARIBE_Y_ANTIOQUIA = ['Antioquia', 'Atlántico', 'Bolívar', 'Magdalena',
+      'Cesar', 'La Guajira', 'Córdoba', 'Sucre']
+
+    it('$79.999.999 no nace y $80.000.000 sí, departamento por departamento', () => {
+      // La prueba de punta a punta de «entran DESDE $80.000.000 (inclusive)»:
+      // fila real de SECOP → ingesta → plan de escritura. Lo de arriba del
+      // todo (las listas, el Record de pisos) se prueba en `zonasRadar`; esto
+      // comprueba que el criterio sobrevive el viaje entero.
+      for (const d of CARIBE_Y_ANTIOQUIA) {
+        const falta = nace(d, '79999999')
+        expect(falta.creados, `${d} 79.999.999`).toBe(0)
+        expect(falta.piso.procesos, `${d} contado`).toBe(1)
+        expect(falta.piso.por_zona.viaje?.piso_cop, `${d} piso`).toBe(80_000_000)
+
+        const justo = nace(d, '80000000')
+        expect(justo.creados, `${d} 80.000.000 — el piso es INCLUSIVE`).toBe(1)
+        expect(justo.piso.procesos, `${d} no se cuenta como excluido`).toBe(0)
+      }
+    })
+
+    it('Bogotá, Cundinamarca y Boyacá no se contagiaron del piso alto', () => {
+      for (const d of ['Distrito Capital de Bogotá', 'Cundinamarca', 'Boyacá']) {
+        expect(nace(d, '25000000').creados, `${d} 25M`).toBe(1)
+        expect(nace(d, '19999999').creados, `${d} 19.999.999`).toBe(0)
+      }
+    })
+
+    it('en el Caribe, un valor ILEGIBLE nace igual y se cuenta aparte', () => {
+      // A0 punto 4: no se descarta por piso lo que no se pudo leer. Si esto se
+      // rompiera, cada proceso con el precio mal publicado se perdería sin
+      // dejar rastro — y en esa zona son los grandes.
+      for (const precio of [null, '0', 'No Definido', '12.000.000 COP']) {
+        const r = nace('Antioquia', precio)
+        expect(r.creados, String(precio)).toBe(1)
+        expect(r.piso.procesos, String(precio)).toBe(0)
+        expect(r.piso.valor_por_confirmar, String(precio)).toBe(1)
+      }
+    })
+
+    it('el excluido del Caribe NO se pierde del reporte de ingesta', () => {
+      // El piso es de NACIMIENTO, no de ingesta: el proceso se ve en el
+      // reporte (de ahí salen los conteos y el guard de presupuestos
+      // inservibles) y solo después se decide no crearlo.
+      const r = nace('Córdoba', '30000000')
+      expect(r.rep.registros, 'sigue en el reporte').toHaveLength(1)
+      expect(r.creados).toBe(0)
+      expect(r.piso.por_zona.viaje?.valor_total).toBe(30_000_000)
+    })
+
+    it('`cuantosCrearia` cuenta exactamente lo que nace', () => {
+      // Hay un test que compara las dos rutas; acá se fija con el piso nuevo,
+      // que es donde una de las dos podría quedarse con el piso viejo.
+      const bajo = ingerirEn('Antioquia', '79999999')
+      expect(cuantosCrearia(bajo, new Set(), ANTES_DE_TODO_CIERRE)).toBe(0)
+      const sobre = ingerirEn('Antioquia', '80000000')
+      expect(cuantosCrearia(sobre, new Set(), ANTES_DE_TODO_CIERRE)).toBe(1)
+    })
+  })
+
   it('con presupuesto conocido menor al piso NO crea documento, y se cuenta', () => {
     const rep = ingerirCon('6000000')
     const plan = planearEscritura(rep.registros, new Map(), ANTES_DE_TODO_CIERRE)
     expect(plan.crear).toEqual([])
     expect(plan.excluidos_por_piso).toEqual({
-      piso_cop: PISO_PRESUPUESTO_COP, procesos: 1, valor_total: 6_000_000,
+      procesos: 1,
+      valor_total: 6_000_000,
+      valor_por_confirmar: 0,
+      // A0: el desglose dice CON QUÉ PISO salió cada uno. Sin él, «1 bajo el
+      // piso» no distingue un proceso de $6M en Bogotá de uno de $70M en
+      // Antioquia, que es justo lo que el piso por zona vino a separar.
+      por_zona: { principal: { piso_cop: PISO_PRESUPUESTO_COP, procesos: 1, valor_total: 6_000_000 } },
     })
     expect(cuantosCrearia(rep, new Set(), ANTES_DE_TODO_CIERRE)).toBe(0)
   })
@@ -988,9 +1079,13 @@ describe('piso de presupuesto — cada corrida deja el número', () => {
   it('en el registro, en el historial y en la línea legible', () => {
     const registro = corrida(true)
     expect(registro.excluidos_por_piso).toEqual({
-      piso_cop: PISO_PRESUPUESTO_COP, procesos: 1, valor_total: 6_000_000,
+      procesos: 1,
+      valor_total: 6_000_000,
+      valor_por_confirmar: 0,
+      por_zona: { principal: { piso_cop: PISO_PRESUPUESTO_COP, procesos: 1, valor_total: 6_000_000 } },
     })
-    expect(resumenLegible(registro)).toContain('bajo el piso de $ 20.000.000: 1 ($ 6.000.000)')
+    expect(resumenLegible(registro))
+      .toContain('bajo el piso: 1 ($ 6.000.000) — principal (piso $ 20.000.000) 1')
     const estado = avanzarEstadoRadar(null, registro)
     expect(estado.corridas[0].excluidos_por_piso).toEqual(registro.excluidos_por_piso)
     expect(estado.ultima_corrida!.excluidos_por_piso.procesos).toBe(1)
@@ -1152,5 +1247,55 @@ describe('dos fases del mismo proceso en la misma corrida', () => {
   it('la fase actual se refresca; la de nacimiento no', () => {
     expect(CAMPOS_REFRESCABLES).toContain('fase_actual')
     expect(CAMPOS_PROTEGIDOS).toContain('radar')
+  })
+})
+
+/**
+ * El refresco borraba la fecha de manifestación escrita a mano (27-dic-2026).
+ *
+ * `preservandoLoDePersona` la rescataba del documento viejo y
+ * `fechasATimestamp` la volvía a poner en `null` tres líneas después, en el
+ * camino de refresco de `functions-radar/src/index.ts`. Las pruebas no lo
+ * veían porque comparaban ISO contra ISO sin pasar por el conversor.
+ */
+describe('la fecha de manifestación sobrevive al refresco', () => {
+  // Un doble de `Timestamp`: lo que `preservandoLoDePersona` rescata del
+  // documento existente NO es una cadena ISO.
+  const ts = (iso: string) => ({ __ts: iso })
+  const aTs = (iso: string) => ts(iso)
+
+  it('fechasATimestamp deja pasar un Timestamp ya convertido', () => {
+    const patch = {
+      cronograma: {
+        publicacion: '2026-12-01T05:00:00.000Z',
+        manifestacion: ts('2027-01-06T22:00:00.000Z'),
+        sorteo: null,
+        cierre: '2027-01-08T19:00:00.000Z',
+        adjudicacion: null,
+      },
+    }
+    const salida = fechasATimestamp(patch as never, aTs)
+    expect(salida.cronograma.manifestacion).toEqual(ts('2027-01-06T22:00:00.000Z'))
+    // Y lo que sí era ISO se convirtió.
+    expect(salida.cronograma.cierre).toEqual(ts('2027-01-08T19:00:00.000Z'))
+    expect(salida.cronograma.sorteo).toBeNull()
+  })
+
+  it('el camino completo (preservar → convertir) conserva la fecha', () => {
+    const antes = {
+      publicacion: ts('2026-12-01T05:00:00.000Z'),
+      manifestacion: ts('2027-01-06T22:00:00.000Z'),
+      sorteo: null, cierre: ts('2027-01-08T19:00:00.000Z'), adjudicacion: null,
+    }
+    // Lo que trae el mapeo de `p6dx`: nunca la manifestación.
+    const delOrigen = {
+      publicacion: '2026-12-01T05:00:00.000Z',
+      manifestacion: null, sorteo: null,
+      cierre: '2027-01-09T19:00:00.000Z', adjudicacion: null,
+    }
+    const preservado = preservandoLoDePersona('cronograma', antes, delOrigen)
+    const escrito = fechasATimestamp({ cronograma: preservado } as never, aTs)
+    expect(escrito.cronograma.manifestacion).toEqual(ts('2027-01-06T22:00:00.000Z'))
+    expect(escrito.cronograma.cierre).toEqual(ts('2027-01-09T19:00:00.000Z'))
   })
 })

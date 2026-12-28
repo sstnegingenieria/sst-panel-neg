@@ -34,7 +34,8 @@ import {
   patchCronogramaManual, tieneAsignacionFormal, patchAsignarResponsable,
   patchRegistrarManifestacion,
 } from '../../types/sigp/licitacion'
-import { probabilidadSorteo } from '../../utils/sigp/semaforo'
+import { avisarLimitacionMipyme, probabilidadSorteo } from '../../utils/sigp/semaforo'
+import { anioDeHoy } from '../../utils/sigp/secopMapeo'
 import type { MotivoDescarte, ProcedenciaRadar } from '../../types/sigp/licitacion'
 import ModalDescartar from '../../components/sigp/licitaciones/ModalDescartar'
 import ModalAdmitir from '../../components/sigp/licitaciones/ModalAdmitir'
@@ -53,7 +54,7 @@ import {
   repartirPorPrioridad, esPrioritarioPara, TEXTO_ASIGNACION,
   repartirVencidas, pideVerificarManifestacion, enRevisionDeGerencia, cierreIsoDe,
   sinOfertasAun,
-  fechaEnPalabras, TEXTO_ALCANZABLE,
+  fechaEnPalabras, TEXTO_ALCANZABLE, fechaQueGobierna,
 } from '../../utils/sigp/bandejaLicitaciones'
 import type {
   LicitacionConId, SeccionBandeja, NoAlcanza, FiltroAsignacion, FilaVencida,
@@ -65,6 +66,26 @@ import { fmtMoney } from '../../utils/sigp/formato'
 const fFecha = (ts: { toDate?: () => Date } | null | undefined): string => {
   const d = ts?.toDate?.()
   return d ? d.toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'
+}
+type Marca = { toDate?: () => Date } | null | undefined
+const fFechaHora = (ts: Marca): string => {
+  const d = ts?.toDate?.()
+  return d ? d.toLocaleString('es-CO', {
+    day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
+  }) : '—'
+}
+const mismoInstante = (a: Marca, b: Marca): boolean =>
+  a?.toDate?.().getTime() === b?.toDate?.().getTime()
+/**
+ * Las fechas escritas a mano salen de un campo sin hora y se guardan a las
+ * 12:00:00: de esas se muestra solo el día, para no afirmar una hora que nadie
+ * leyó. Si el dato abierto trae ese mismo instante, la hora sí es real.
+ */
+const fManifestacion = (ts: Marca, delDatoAbierto: Marca): string => {
+  const d = ts?.toDate?.()
+  const sinHora = d !== undefined && d.getHours() === 12 && d.getMinutes() === 0
+    && d.getSeconds() === 0 && !(delDatoAbierto && mismoInstante(ts, delDatoAbierto))
+  return sinHora ? fFecha(ts) : fFechaHora(ts)
 }
 const isoDe = (ts: { toDate?: () => Date } | null | undefined): string | null => {
   const d = ts?.toDate?.()
@@ -944,6 +965,15 @@ function Fila({
   const fuente = lecturaDeLaFuente(l)
   const haySorteo = l.cronograma.sorteo !== null
   const sorteo = haySorteo ? frasesSorteo(l.manifestaciones, probabilidadSorteo(l.manifestaciones)) : null
+  const gobierna = fechaQueGobierna(l)
+  // Una manifestación ya vencida no se anuncia como plazo por cumplir.
+  const correManif = gobierna.por === 'manifestacion'
+    && gobierna.fecha !== null && gobierna.fecha >= hoy
+  const manif = l.cronograma.manifestacion
+  const manifAbierta = l.cronograma_abierto?.manifestacion
+  const leidoEn = manif && l.manifestacion_registro?.fuente === 'dato_abierto'
+    ? l.cronograma_abierto?.leido_en : undefined
+  const difieren = !!manif && !!manifAbierta && !mismoInstante(manif, manifAbierta)
 
   return (
     <div className={`bg-white border rounded-lg p-3 ${atenuada ? 'border-gray-200 opacity-70' : 'border-gray-300'}`}>
@@ -1047,16 +1077,33 @@ function Fila({
           departamento al lado porque «fuera de zona» sin decir de dónde
           obliga a abrir la fila para averiguarlo. */}
       {fueraDeZonaPrincipal(l) && (
-        <p className="mt-1">
+        <p className="mt-1 flex flex-wrap items-center gap-1">
           <span
             className="inline-block px-2 py-0.5 rounded text-[11px] bg-gray-100
                        text-gray-700 border border-gray-300"
             title={'NEG está domiciliada en Bogotá. Este proceso es de otro '
-              + 'departamento de la zona de operación: si saliera limitado a '
-              + 'MiPyme del territorio, NEG quedaría fuera.'}
+              + 'departamento: si saliera limitado a MiPyme del territorio, '
+              + 'NEG quedaría fuera. Si el chip ámbar no aparece, el monto '
+              + 'está por encima del umbral y la convocatoria no se puede '
+              + 'limitar.'}
           >
             📍 {ETIQUETA_FUERA_DE_ZONA} · {l.entidad.departamento}
           </span>
+          {/* Aviso derivado al leer (27-dic-2026): no es el semáforo y no se
+              guarda. Dice que PUEDE estar limitado; lo confirma el pliego. */}
+          {avisarLimitacionMipyme({
+            departamento: l.entidad.departamento,
+            presupuesto: l.presupuesto_oficial,
+            anio: anioDeHoy(),
+          }) && (
+            <span
+              className="inline-block px-2 py-0.5 rounded text-[11px] bg-amber-50
+                         text-amber-800 border border-amber-200"
+              title="Puede estar limitado a mipymes de la zona: verifícalo en el pliego"
+            >
+              ⚠ puede ser solo para mipymes de la zona
+            </span>
+          )}
         </p>
       )}
 
@@ -1089,6 +1136,14 @@ function Fila({
             {TEXTO_MANIFESTACION.chip_sin_confirmar}
           </span>
         )}
+        {correManif && (
+          <span
+            className="px-2 py-0.5 rounded bg-brand-50 text-brand-800 font-medium"
+            title={`Cierre: ${fFecha(l.cronograma.cierre)}`}
+          >
+            {`Manifestar interés hasta el ${fManifestacion(manif, manifAbierta)}`}
+          </span>
+        )}
         {noAlcanza ? (
           <span
             className="px-2 py-0.5 rounded bg-gray-200 text-gray-700 font-medium"
@@ -1096,7 +1151,7 @@ function Fila({
           >
             {noAlcanza.frase}
           </span>
-        ) : sinCierre ? (
+        ) : correManif && !sinOfertas ? null : sinCierre ? (
           <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">
             {TEXTO_ALCANZABLE.sin_fecha}
           </span>
@@ -1141,6 +1196,17 @@ function Fila({
           </span>
         )}
       </div>
+
+      {difieren && (
+        <p className="mt-1 text-[11px] text-gray-500">
+          {`Manda la registrada: ${fManifestacion(manif, manifAbierta)} · Dato abierto: ${fFechaHora(manifAbierta)} (no coincide con la registrada)`}
+        </p>
+      )}
+      {leidoEn && (
+        <p className="mt-1 text-[11px] text-gray-500">
+          {`Según dato abierto del ${fFecha(leidoEn)}. Confírmala en SECOP antes de decidir`}
+        </p>
+      )}
 
       {verificarManif && (
         <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]
