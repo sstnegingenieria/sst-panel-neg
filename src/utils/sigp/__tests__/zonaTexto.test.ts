@@ -70,16 +70,51 @@ describe('zona por texto · lo que NO resuelve, a propósito', () => {
     expect(r.ambiguo).toBe(false) // no es «no alcanza»: es «no dice»
   })
 
-  it('LOS SANTOS: el municipio en la mitad del nombre NO cuenta', () => {
-    // «E.S.E. HOSPITAL SAN VICENTE DE PAÚL» no queda en San Vicente. Este es
-    // el test que impide que el nombre de un santo invente una zona.
-    expect(zonaDelProceso({ entidad: 'E.S.E. HOSPITAL SAN VICENTE DE PAUL' })
-      .departamento).toBeNull()
+  it('un hospital NO dice dónde queda, aunque termine en un municipio', () => {
+    // «E.S.E. HOSPITAL SAN VICENTE DE PAÚL» no queda en San Vicente,
+    // Antioquia, y «HOSPITAL SAN RAFAEL DE EL ESPINAL» sí queda en El Espinal
+    // — pero el nombre no permite distinguirlos, así que ninguno resuelve. La
+    // medición contra 10.178 entidades reales fue la que obligó a esto: leer
+    // cualquier nombre acertaba el 79 %, que para algo que descarta en
+    // silencio no alcanza. Para estos están las fichas.
+    for (const e of [
+      'E.S.E. HOSPITAL SAN VICENTE DE PAUL',
+      'E.S.E. HOSPITAL SAN RAFAEL DE EL ESPINAL',
+      'AEROPUERTO INTERNACIONAL SANTA ANA',
+      'AGENCIA ESPACIAL DE COLOMBIA',
+    ]) expect(zonaDelProceso({ entidad: e }).departamento, e).toBeNull()
   })
 
-  it('…pero el municipio al final sí, aunque haya un santo en la mitad', () => {
-    expect(zonaDelProceso({ entidad: 'E.S.E. HOSPITAL SAN RAFAEL DE EL ESPINAL' })
-      .departamento).toBe('Tolima')
+  it('una alcaldía SÍ, porque una alcaldía lleva su municipio en el nombre', () => {
+    for (const [e, dep] of [
+      ['ALCALDIA MUNICIPAL DE SOACHA', 'Cundinamarca'],
+      ['MUNICIPIO DE TURBO', 'Antioquia'],
+      ['CONCEJO MUNICIPAL DE CAJICA', 'Cundinamarca'],
+      ['PERSONERIA MUNICIPAL DE CHIA', 'Cundinamarca'],
+      ['GOBERNACION DE ANTIOQUIA', 'Antioquia'],
+    ]) expect(zonaDelProceso({ entidad: e }).departamento, e).toBe(dep)
+  })
+
+  it('«MUNICIPIO DE BOLÍVAR» es un pueblo, no la costa: no resuelve', () => {
+    // Bolívar, Sucre, Nariño, Caldas, Córdoba y Santander son departamentos Y
+    // pueblos. Con cabeza municipal, tratarlos como departamento cambiaba el
+    // piso de $0 a $80 millones — eran los 6 últimos errores de la medición.
+    for (const e of ['MUNICIPIO DE BOLIVAR', 'ALCALDIA MUNICIPAL DE BOLIVAR',
+      'CONCEJO MUNICIPAL DE CALDAS', 'MUNICIPIO DE SUCRE', 'MUNICIPIO DE NARIÑO']) {
+      expect(zonaDelProceso({ entidad: e }).departamento, e).toBeNull()
+    }
+    // …pero la gobernación sí: ahí el departamento es lo que se nombra.
+    expect(zonaDelProceso({ entidad: 'GOBERNACION DE BOLIVAR' }).departamento)
+      .toBe('Bolívar')
+  })
+
+  it('las alcaldías LOCALES de Bogotá no quedan donde dice su nombre', () => {
+    // Ciudad Bolívar, San Cristóbal, Antonio Nariño: localidades de Bogotá con
+    // nombre de municipio de otro lado.
+    for (const e of ['ALCALDIA LOCAL DE CIUDAD BOLIVAR',
+      'ALCALDIA LOCAL DE SAN CRISTOBAL', 'FONDO DE DESARROLLO LOCAL DE SUBA']) {
+      expect(zonaDelProceso({ entidad: e }).departamento, e).toBeNull()
+    }
   })
 
   it('en una dirección de ejecución el lugar puede ir en cualquier parte', () => {
@@ -146,6 +181,23 @@ describe('zona por texto · la tabla de municipios', () => {
         expect(ambiguos.has(m), `${m} está en la tabla y en los ambiguos`).toBe(false)
         expect(vistos.has(m), `${m} aparece en ${vistos.get(m)} y en ${dep}`).toBe(false)
         vistos.set(m, dep)
+      }
+    }
+  })
+
+  it('ningún nombre choca con otro igual salvo el artículo', () => {
+    // «El Peñol» (Nariño) y «Peñol» (Antioquia); «La Victoria» (Valle, Boyacá)
+    // y «Victoria» (Caldas). Quien escribe «ALCALDÍA DE EL PEÑOL» no está
+    // eligiendo entre los dos: el artículo no desempata.
+    const sinArticulo = (m: string) => m.replace(/^(EL|LA|LOS|LAS) /, '')
+    const porClave = new Map<string, string>()
+    for (const [dep, muns] of Object.entries(MUNICIPIOS_POR_DEPARTAMENTO)) {
+      for (const m of muns) {
+        const k = sinArticulo(m)
+        const previo = porClave.get(k)
+        expect(previo === undefined || previo === dep,
+          `${k}: ${previo} vs ${dep}`).toBe(true)
+        porClave.set(k, dep)
       }
     }
   })

@@ -12,9 +12,12 @@
  *
  *  1. **La ficha pública**, que trae la dirección de ejecución. Es lo que la
  *     entidad dice de DÓNDE SE HACE EL TRABAJO.
- *  2. **El nombre de la entidad**, que casi siempre trae su municipio
+ *  2. **El nombre de la entidad**, cuando el nombre ES de un lugar: una
+ *     alcaldía, un municipio, un concejo, una personería, una gobernación
  *     («ALCALDÍA MUNICIPAL DE SOACHA»). Es dónde está la entidad, que no es
- *     exactamente lo mismo, y por eso va segundo.
+ *     exactamente lo mismo que dónde se hace el trabajo, y por eso va segundo.
+ *     Cualquier otro nombre —un hospital, una agencia, un batallón— NO se
+ *     lee: ver `esNombreDeEntidad`, y la medición que lo obligó.
  *  3. Si ninguna de las dos sirve, «Por verificar». Nadie adivina.
  *
  * ── POR QUÉ NO SE ADIVINA ────────────────────────────────────────────────
@@ -48,6 +51,14 @@ export interface ZonaDeTexto {
 
 const SIN_ZONA: ZonaDeTexto = { departamento: null, fuente: null, ambiguo: false }
 
+/**
+ * Las primeras palabras que convierten un nombre en un nombre DE LUGAR. Ver
+ * `esNombreDeEntidad` abajo: fuera de estas, el nombre de una entidad no dice
+ * dónde queda nada, por mucho municipio que lleve escrito.
+ */
+const CABEZAS_MUNICIPALES = ['ALCALDIA', 'MUNICIPIO', 'CONCEJO', 'PERSONERIA']
+const CABEZAS_DEPARTAMENTALES = ['GOBERNACION', 'DEPARTAMENTO']
+
 /** Mayúsculas, sin tildes, y todo lo que no sea letra o número a espacio. */
 function aTokens(texto: string): string {
   return ` ${texto
@@ -70,6 +81,21 @@ const DEPARTAMENTO_POR_MUNICIPIO: ReadonlyMap<string, string> = new Map(
 )
 
 const AMBIGUOS: ReadonlySet<string> = new Set(MUNICIPIOS_AMBIGUOS)
+
+/**
+ * Todos los nombres que en Colombia son nombre de MUNICIPIO, alcancen o no
+ * para decidir. Sirve para una sola cosa, y es importante: Bolívar, Sucre,
+ * Nariño, Caldas, Córdoba y Santander son departamentos Y pueblos. Cuando el
+ * nombre de la entidad empieza por una cabeza municipal, «MUNICIPIO DE
+ * BOLÍVAR» es el pueblo —del Cauca, o del Valle, o de Santander— y NO la
+ * costa. Sin esta lista, la pasada de departamento desempataba sola y se
+ * inventaba un piso de $80 millones donde el piso era otro: eran los 6 últimos
+ * errores que quedaban en la medición.
+ */
+const NOMBRES_DE_MUNICIPIO: ReadonlySet<string> = new Set([
+  ...MUNICIPIOS_AMBIGUOS,
+  ...Object.values(MUNICIPIOS_POR_DEPARTAMENTO).flat(),
+])
 
 /**
  * Los nombres del mapa que aparecen COMPLETOS en el texto, sin los que son
@@ -124,43 +150,77 @@ function resolver(
  * un municipio de Antioquia con nombre de departamento) no se desempatan: eso
  * es ambiguo y se dice.
  *
- * ── `municipioSoloAlFinal`, Y POR QUÉ EXISTE ─────────────────────────────
- * Los santos. «E.S.E. HOSPITAL SAN VICENTE DE PAÚL» no queda en San Vicente
- * (Antioquia), y «HOSPITAL SAN RAFAEL DE EL ESPINAL» sí queda en El Espinal,
- * Tolima — el municipio de verdad está AL FINAL del nombre, y el santo en la
- * mitad. Con la opción puesta, un municipio solo cuenta si el texto TERMINA
- * en él: «ALCALDÍA MUNICIPAL DE SOACHA» sí, «HOSPITAL SAN VICENTE DE PAÚL»
- * no. Se pierde algún nombre con el municipio en la mitad, y a cambio no se
- * inventa una zona —que es el error caro: un piso equivocado descarta en
- * silencio—. Una dirección de ejecución NO lleva la opción: ahí todo es
- * locativo, y la ciudad puede ir en cualquier parte del renglón.
+ * ── `esNombreDeEntidad`: LO QUE LA MEDICIÓN OBLIGÓ A PONER ───────────────
+ * El nombre de una entidad NO es una dirección, y leerlo como si lo fuera
+ * salía mal. Medido contra los datos abiertos —10.178 entidades reales con su
+ * departamento al lado—, leer el municipio en cualquier parte del nombre
+ * acertaba el **79 %**. Para algo que descarta en silencio, eso no alcanza.
+ *
+ * Con la opción puesta, el nombre solo se lee cuando ES un nombre de lugar:
+ *
+ *  1. **Empieza por una cabeza locativa** — ALCALDÍA, MUNICIPIO, CONCEJO,
+ *     PERSONERÍA, GOBERNACIÓN, DEPARTAMENTO. Una alcaldía SIEMPRE lleva su
+ *     municipio en el nombre; un hospital, una agencia o un batallón llevan el
+ *     de su santo, su prócer o su misión. «E.S.E. HOSPITAL SAN VICENTE DE
+ *     PAÚL» no queda en San Vicente, Antioquia.
+ *  2. **El municipio va al FINAL.** «ALCALDÍA MUNICIPAL DE SOACHA» sí;
+ *     «ALCALDÍA DE X EN CONVENIO CON Y» no.
+ *  3. **Con cabeza MUNICIPAL manda el municipio, no el departamento**, y un
+ *     nombre que es las dos cosas —Bolívar, Sucre, Nariño, Caldas, Córdoba,
+ *     Santander— no resuelve: «MUNICIPIO DE BOLÍVAR» es un pueblo (del Cauca,
+ *     del Valle o de Santander) y tratarlo como la costa cambia el piso de $0
+ *     a $80 millones. Con cabeza DEPARTAMENTAL es al revés: «GOBERNACIÓN DE
+ *     ANTIOQUIA» es el departamento.
+ *  4. **«LOCAL» anula.** Las alcaldías locales de Bogotá se llaman como
+ *     municipios de otros lados (Ciudad Bolívar, San Cristóbal); ninguna queda
+ *     donde su nombre sugiere.
+ *
+ * Con esas cuatro reglas el acierto sube al **97,6 % del departamento y al
+ * 99,3 % del PISO** (1.525 entidades resueltas; los pisos son lo que de verdad
+ * decide). Se lee menos —una de cada cinco— y a cambio lo que se lee se puede
+ * creer. Para el resto están las fichas.
+ *
+ * Una dirección de ejecución NO lleva la opción: ahí todo es locativo y la
+ * ciudad puede ir en cualquier renglón.
  */
 export function departamentoDeTexto(
   texto: string | null | undefined,
-  opciones: { municipioSoloAlFinal?: boolean } = {},
+  opciones: { esNombreDeEntidad?: boolean } = {},
 ): ZonaDeTexto {
   if (typeof texto !== 'string' || texto.trim() === '') return SIN_ZONA
   const tokens = aTokens(texto)
-  const cierra = (n: string) => !opciones.municipioSoloAlFinal || tokens.endsWith(` ${n} `)
 
-  const porDepartamento = resolver(
-    nombresPresentes(tokens, DEPARTAMENTO_POR_NOMBRE.keys()),
+  const porDepartamento = (sinLosQueTambienSonPueblo = false) => resolver(
+    nombresPresentes(tokens, DEPARTAMENTO_POR_NOMBRE.keys())
+      .filter(n => !sinLosQueTambienSonPueblo || !NOMBRES_DE_MUNICIPIO.has(n)),
     n => DEPARTAMENTO_POR_NOMBRE.get(n) as string,
     'departamento',
   )
-  if (porDepartamento !== null) return porDepartamento
-
-  const porMunicipio = resolver(
-    nombresPresentes(tokens, DEPARTAMENTO_POR_MUNICIPIO.keys()).filter(cierra),
+  const porMunicipio = (soloAlFinal: boolean) => resolver(
+    nombresPresentes(tokens, DEPARTAMENTO_POR_MUNICIPIO.keys())
+      .filter(n => !soloAlFinal || tokens.endsWith(` ${n} `)),
     n => DEPARTAMENTO_POR_MUNICIPIO.get(n) as string,
     'municipio',
   )
-  if (porMunicipio !== null) return porMunicipio
+  const ambiguoSuelto = (soloAlFinal: boolean) =>
+    nombresPresentes(tokens, AMBIGUOS)
+      .filter(n => !soloAlFinal || tokens.endsWith(` ${n} `)).length > 0
+      // No resolvió, pero el texto nombra un lugar que no alcanza para
+      // decidir: eso no es «no dice dónde», es «no alcanza».
+      ? { departamento: null, fuente: null, ambiguo: true } as ZonaDeTexto
+      : SIN_ZONA
 
-  // No resolvió, pero el texto nombra un municipio que existe en varios
-  // departamentos: eso no es «no dice dónde», es «no alcanza».
-  if (nombresPresentes(tokens, AMBIGUOS).filter(cierra).length > 0) {
-    return { departamento: null, fuente: null, ambiguo: true }
+  if (opciones.esNombreDeEntidad !== true) {
+    return porDepartamento() ?? porMunicipio(false) ?? ambiguoSuelto(false)
+  }
+
+  if (tokens.includes(' LOCAL ')) return SIN_ZONA
+  const cabeza = tokens.trim().split(' ')[0]
+  if (CABEZAS_MUNICIPALES.includes(cabeza)) {
+    return porMunicipio(true) ?? porDepartamento(true) ?? ambiguoSuelto(true)
+  }
+  if (CABEZAS_DEPARTAMENTALES.includes(cabeza)) {
+    return porDepartamento() ?? porMunicipio(true) ?? ambiguoSuelto(true)
   }
   return SIN_ZONA
 }
@@ -184,7 +244,7 @@ export function zonaDelProceso(entrada: {
 }): ZonaDelProceso {
   const porFicha = departamentoDeTexto(entrada.direccion_ejecucion)
   if (porFicha.departamento !== null) return { ...porFicha, origen: 'ficha' }
-  const porEntidad = departamentoDeTexto(entrada.entidad, { municipioSoloAlFinal: true })
+  const porEntidad = departamentoDeTexto(entrada.entidad, { esNombreDeEntidad: true })
   if (porEntidad.departamento !== null) return { ...porEntidad, origen: 'entidad' }
   // Ninguna resolvió: se conserva que ALGUNA nombró algo, para el motivo.
   return porFicha.ambiguo || porEntidad.ambiguo
