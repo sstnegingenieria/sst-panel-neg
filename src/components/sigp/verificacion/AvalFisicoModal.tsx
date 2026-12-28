@@ -9,7 +9,8 @@
 // "Registrar y avalar" se habilita con todo completo Y la declaración marcada —
 // y la regla de Firestore lo exige igual (la obligatoriedad no vive solo aquí).
 import { useEffect, useMemo, useState } from 'react'
-import { Timestamp, arrayUnion, doc, getDoc, serverTimestamp, updateDoc } from 'firebase/firestore'
+import { Timestamp, arrayUnion, doc, getDoc, serverTimestamp, deleteField, updateDoc } from 'firebase/firestore'
+import NotaContratistaCampo from './NotaContratistaCampo'
 import { auth, db } from '../../../firebase/config'
 import { toast } from '../../shared/Toast'
 import Modal from '../../shared/Modal'
@@ -47,12 +48,15 @@ export default function AvalFisicoModal({ verificacion, uid, onClose, onSaved }:
   const [otro, setOtro] = useState('')
   const [motivo, setMotivo] = useState('')
   const [declaracion, setDeclaracion] = useState(false)
+  const [nota, setNota] = useState('')
   const [guardando, setGuardando] = useState(false)
 
   useEffect(() => {
     if (!abierto) return
     setResponsable(''); setUbicacion(''); setFecha(''); setTipos([]); setOtro(''); setMotivo('')
     setDeclaracion(false); setGuardando(false)
+    // Corrigiendo un aval vigente se conserva la nota que ya lee el contratista.
+    setNota(verificacion?.sst_gate?.estado === 'al_dia' ? verificacion.observacion_contratista ?? '' : '')
   }, [abierto, verificacion?.docId])
 
   const entrada: EntradaAvalFisico = useMemo(() => ({
@@ -85,6 +89,8 @@ export default function AvalFisicoModal({ verificacion, uid, onClose, onSaved }:
         sst_gate: p.sst_gate,
         fecha_actualizacion: serverTimestamp(),
         historial: arrayUnion(p.entradaHistorial),
+        // Sin texto se borra: la nota de una novedad anterior no sobrevive al aval.
+        observacion_contratista: nota.trim() || deleteField(),
       })
       toast('Aval físico registrado — contratista al día en este proyecto')
       onSaved()
@@ -175,6 +181,8 @@ export default function AvalFisicoModal({ verificacion, uid, onClose, onSaved }:
             className="mt-0.5 rounded border-gray-300 text-brand-600 focus:ring-brand-300" />
           <span><strong>Declaración.</strong> {TEXTO_DECLARACION} <span className="text-[11px] text-gray-400">({VERSION_DECLARACION_VIGENTE} · se registra con tu correo de sesión)</span></span>
         </label>
+
+        <NotaContratistaCampo valor={nota} onChange={setNota} />
 
         {faltantes.length > 0 && (
           <ul className="text-xs text-amber-700 bg-amber-50 rounded-lg px-3 py-2 space-y-0.5 list-disc list-inside">

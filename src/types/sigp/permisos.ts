@@ -202,6 +202,10 @@ export const veVerificacionSstUI = (rol: string | undefined) => en(rol, ROLES_VE
 export const puedeMarcarSstGateUI = (rol: string | undefined) =>
   rol === 'sst' || rol === 'residente_sst' || rol === 'gestion_integral'
 
+// Nota que lee el contratista: quienes marcan el gate, y admin (solo la nota).
+export const puedeEditarNotaContratistaUI = (rol: string | undefined) =>
+  puedeMarcarSstGateUI(rol) || rol === 'admin'
+
 // Aval SST por FORMATOS FÍSICOS (con evidencia obligatoria): SOLO
 // gestion_integral — es quien da fe de que los formatos en papel existen y
 // quién los custodia. sst/residente_sst conservan el aval por app, pero NO
