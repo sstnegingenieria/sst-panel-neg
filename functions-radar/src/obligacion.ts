@@ -73,13 +73,15 @@ import {
   resolverDestinatarios, proyectarUsuario,
   construirAviso, idAviso, proyeccionSiguiente, proyeccionVacia,
   resumenVacio, resumenLegibleObligacion,
+  ROLES_AVISO_RADAR, hayQueAvisarDelRadar, construirAvisoRadar, idAvisoRadar,
 } from '../../src/utils/sigp/obligacionCierre'
 import type {
   ProcesoParaAviso, ProyeccionAviso, UsuarioParaAviso, ResumenObligacion, NivelAviso,
+  RadarParaAviso,
 } from '../../src/utils/sigp/obligacionCierre'
 import {
   COL_LICITACIONES_OBL, COL_USERS_OBL,
-  RUTA_ESTADO_OBLIGACION, CUENTA_SERVICIO_OBLIGACION,
+  RUTA_ESTADO_OBLIGACION, RUTA_ESTADO_RADAR_LEIDO, CUENTA_SERVICIO_OBLIGACION,
   rutaAvisoLicitacion, rutaNotificacion, validarRutaEscrituraObligacion,
 } from '../../src/utils/sigp/obligacionRutas'
 import { sinRecibirOfertas } from '../../src/utils/sigp/faseSecop'
@@ -303,14 +305,75 @@ export async function corridaDeLaObligacion(): Promise<void> {
   // los ids son determinísticos, así que el reintento reescribe y no duplica.
   await escribirPorLotes(db, porEscribir, ahora)
 
+  // ── 5-bis. LA CAMPANA CUANDO EL RADAR SE QUEDÓ A MITAD ──
+  //
+  // Va DESPUÉS de los avisos de plazo y en su propio try: que la campana del
+  // radar falle no puede costarle su aviso a un proceso que cierra mañana.
+  const avisadosRadar = await avisarSiElRadarSeQuedoAMitad(db, usuarios, hoyIso, ahora)
+
   // ── 6. El registro de la corrida ──
   await registrarCorrida(db, resumen, ahora)
-  logger.info('obligación: ' + resumenLegibleObligacion(resumen))
+  logger.info('obligación: ' + resumenLegibleObligacion(resumen), {
+    avisos_de_radar_caido: avisadosRadar,
+  })
   if (resumen.canal_roto > 0 || resumen.roles_faltantes.length > 0) {
     logger.warn('obligación: CANAL CON PROBLEMAS', {
       roles_faltantes: resumen.roles_faltantes,
       procesos_sin_destinatario: resumen.canal_roto,
     })
+  }
+}
+
+/**
+ * Toca la campana si el radar dejó una corrida abierta.
+ *
+ * Lee `configuracion/radar_secop` —SOLO lectura: la ruta no está en la lista
+ * blanca de escritura y `refEscritura` la rechazaría— y, si hay una corrida
+ * sin cerrar, escribe un aviso por destinatario con id determinístico: mientras
+ * el radar no cierre, cada día hábil reescribe el MISMO documento en vez de
+ * acumular avisos. Devuelve cuántos escribió.
+ *
+ * El aviso del Radar en pantalla es inmediato; este llega el siguiente día
+ * hábil, porque la obligación corre L–V y el radar corre todos los días. Está
+ * dicho en `obligacionCierre.ts`, donde vive el texto.
+ */
+async function avisarSiElRadarSeQuedoAMitad(
+  db: Firestore, usuarios: readonly UsuarioParaAviso[], hoyIso: string, ahora: Timestamp,
+): Promise<number> {
+  try {
+    const snap = await refLectura(db, RUTA_ESTADO_RADAR_LEIDO).get()
+    const d = snap.exists ? (snap.data() as Record<string, unknown>) : null
+    const enCurso = (d?.en_curso ?? null) as Record<string, unknown> | null
+    const ult = (d?.ultima_corrida ?? null) as Record<string, unknown> | null
+    const radar: RadarParaAviso = {
+      iniciada_en: typeof enCurso?.iniciada_en === 'string' ? enCurso.iniciada_en : null,
+      tramo: typeof enCurso?.tramo === 'string' ? enCurso.tramo : null,
+      ultima_completa: typeof ult?.ejecutada_en === 'string' ? ult.ejecutada_en : null,
+    }
+    if (!hayQueAvisarDelRadar(radar)) return 0
+
+    const dest = resolverDestinatarios(usuarios, ROLES_AVISO_RADAR)
+    if (dest.canal_roto) {
+      logger.warn('obligación: radar caído y SIN destinatarios', { radar })
+      return 0
+    }
+    const lote = db.batch()
+    for (const uid of dest.uids) {
+      lote.set(
+        refEscritura(db, rutaNotificacion(idAvisoRadar(radar.iniciada_en as string, uid))),
+        { ...construirAvisoRadar(uid, radar, hoyIso), fecha: ahora },
+      )
+    }
+    await lote.commit()
+    logger.error('obligación: EL RADAR NO TERMINÓ SU CORRIDA', {
+      iniciada_en: radar.iniciada_en, tramo: radar.tramo,
+      ultima_completa: radar.ultima_completa, avisados: dest.uids.length,
+    })
+    return dest.uids.length
+  } catch (e) {
+    // La campana del radar jamás le cuesta su aviso a un proceso que cierra.
+    logger.error('obligación: falló el aviso de radar caído', { error: String(e) })
+    return 0
   }
 }
 

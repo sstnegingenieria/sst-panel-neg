@@ -63,6 +63,14 @@ export const COL_NOTIFICACIONES = 'notificaciones'
 export const RUTA_ESTADO_OBLIGACION = 'configuracion/obligacion_cierre'
 
 /**
+ * El estado del RADAR, que la obligación lee y NUNCA escribe (no está en
+ * `RUTAS_ESCRITURA_OBLIGACION`, y `validarRutaEscrituraObligacion` lo
+ * rechazaría). El literal se declara acá, con todos los demás, para que el
+ * test del código fuente lo reconozca como legítimo.
+ */
+export const RUTA_ESTADO_RADAR_LEIDO = 'configuracion/radar_secop'
+
+/**
  * Las TRES formas de ruta que la obligación puede ESCRIBIR, en texto legible.
  * Es la lista que el test fija: si crece, el diff se ve.
  */
@@ -81,6 +89,11 @@ export const RUTAS_ESCRITURA_OBLIGACION: readonly string[] = [
 export const RUTAS_LECTURA_OBLIGACION: readonly string[] = [
   `${COL_LICITACIONES_OBL}/{docId}`,
   `${COL_USERS_OBL}/{uid}`,
+  // SOLO LECTURA, y de un documento de configuración: es como la obligación se
+  // entera de que el radar dejó una corrida a mitad para poder tocar la
+  // campana. El radar no puede avisar de su propia muerte, y abrirle
+  // `notificaciones` sería agrandar justo lo que su lista blanca acota.
+  RUTA_ESTADO_RADAR_LEIDO,
 ]
 
 /** Las colecciones que la obligación CONSULTA (una consulta necesita colección). */

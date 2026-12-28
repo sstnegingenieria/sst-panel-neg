@@ -3,7 +3,9 @@
  *
  * Lectura PUNTUAL con `getDocs` (patrón `useFirestore` de la casa), no
  * onSnapshot: la bandeja no necesita tiempo real y una licitación la mueve
- * una sola persona.
+ * una sola persona. La ÚNICA excepción es `useSaludRadar`, abajo: el aviso de
+ * «la corrida no terminó» tiene que aparecer y apagarse solo, y un aviso que
+ * exige recargar para verse es otra vez un aviso que nadie ve.
  *
  * Consulta SIN índice compuesto: se trae la colección y se reparte
  * client-side con los helpers puros de `utils/sigp/bandejaLicitaciones.ts`.
@@ -11,7 +13,7 @@
  * pedirle a alguien que cree índices para una bandeja.
  */
 import { useCallback, useEffect, useState } from 'react'
-import { collection, doc, getDoc, getDocs } from 'firebase/firestore'
+import { collection, doc, getDoc, getDocs, onSnapshot } from 'firebase/firestore'
 import { db } from '../../firebase/config'
 import type { LicitacionConId } from '../../utils/sigp/bandejaLicitaciones'
 import {
@@ -19,6 +21,8 @@ import {
 } from '../../utils/sigp/bandejaLicitaciones'
 import { HORAS_UTILES_DIA_DEFAULT, horasUtilesValidas } from '../../utils/sigp/ventanaLicitacion'
 import type { RegistroSemaforoVersiones } from '../../types/sigp/semaforoVersiones'
+import { leerSaludRadar } from '../../utils/sigp/saludRadar'
+import type { SaludRadar } from '../../utils/sigp/saludRadar'
 
 export function useLicitaciones(habilitado: boolean) {
   const [licitaciones, setLicitaciones] = useState<LicitacionConId[]>([])
@@ -164,6 +168,27 @@ export function useCriterioSemaforo(habilitado: boolean, version: string | null)
  * a la regla (no trae el campo) o cuando la lectura falla. La sección
  * entonces no muestra la línea: mejor un hueco que un cero inventado.
  */
+export function useSaludRadar(habilitado: boolean): SaludRadar | null {
+  const [salud, setSalud] = useState<SaludRadar | null>(null)
+
+  useEffect(() => {
+    if (!habilitado) return
+    let vivo = true
+    // En TIEMPO REAL, a diferencia del resto de lo que esta página lee del
+    // documento: el aviso tiene que aparecer y DESAPARECER solo. Si para verlo
+    // hay que recargar, es otra vez un aviso que nadie ve. Es un documento y
+    // dos corridas al día.
+    const corta = onSnapshot(
+      doc(db, 'configuracion', 'radar_secop'),
+      s => { if (vivo) setSalud(leerSaludRadar(s.exists() ? s.data() : null)) },
+      () => { if (vivo) setSalud(null) },
+    )
+    return () => { vivo = false; corta() }
+  }, [habilitado])
+
+  return salud
+}
+
 export function useRadarNacieronVencidas(habilitado: boolean) {
   const [vencidas, setVencidas] = useState<
     { procesos: number; valor_total: number; dia_corrida: string } | null>(null)
