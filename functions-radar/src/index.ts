@@ -64,10 +64,24 @@
  * ── SI EL SCHEDULER FALLA ───────────────────────────────────────────────────
  *
  * No se pierde nada: la marca no avanza y la siguiente corrida cubre el hueco
- * (más el solape de 45 días). La alarma es la fecha de `ultima_corrida` en el
- * documento: un radar vencido se muestra como "no sé", que es distinto de
- * "no hay nada". Re-corrida a mano: consola de GCP → Cloud Scheduler → job
+ * (más el solape). La alarma es la fecha de `ultima_corrida` en el documento:
+ * un radar vencido se muestra como "no sé", que es distinto de "no hay nada".
+ * Re-corrida a mano: consola de GCP → Cloud Scheduler → job
  * `firebase-schedule-ingerirRadarSecop-us-central1` → "Forzar ejecución".
+ *
+ * ── SI LA CORRIDA SE MUERE A MITAD (28-dic-2026) ────────────────────────────
+ *
+ * Eso es OTRA cosa, y durante semanas no se vio: el scheduler disparó, la
+ * función arrancó, escribió sus nacimientos y murió en el refresco. Como el
+ * registro de la corrida se escribe AL FINAL, no quedó ni rastro: el panel
+ * mostraba la corrida del día anterior como si todo estuviera al día.
+ *
+ * Ahora la corrida deja `en_curso` ANTES de empezar y lo va moviendo de tramo;
+ * el registro final lo borra. Si queda puesto, la corrida murió y el documento
+ * dice dónde. Además: un documento que no se puede escribir se SALTA y se
+ * cuenta —no se lleva el lote por delante—, un tramo que falla no detiene a
+ * los demás, y mientras haya un tramo caído la MARCA NO AVANZA, así que la
+ * siguiente corrida vuelve por la misma ventana.
  */
 import { onSchedule } from 'firebase-functions/v2/scheduler'
 import { logger } from 'firebase-functions'
@@ -96,10 +110,12 @@ import {
   indiceAdopcion,
   marcaSiguiente, sellarParaEscritura, fechasATimestamp, avanzarEstadoRadar,
   portafoliosParaRefrescar,
-  resolverPorPortafolio,
+  resolverPorPortafolio, fusionarManifestacionEnPatch, campoEnConflicto,
   resumenLegible, ACTOR_RADAR, ESTADO_RADAR_INICIAL,
 } from '../../src/utils/sigp/radarCorrida'
-import type { EstadoRadar } from '../../src/utils/sigp/radarCorrida'
+import type {
+  EstadoRadar, TramoCorrida, DocumentoSaltado, AporteManifestacion,
+} from '../../src/utils/sigp/radarCorrida'
 import { isoEnBogota } from '../../src/utils/sigp/calendarioColombia'
 import {
   idsParaConsultar, lotesDeIds, mapearCronogramaAbierto, naceConManifestacionVencida,
@@ -365,6 +381,47 @@ async function corridaDelRadar(): Promise<void> {
     hasta: ventana.hasta,
     incluir_sin_fecha: false,
   }
+  // ── 1-ter. EL RASTRO DE LA CORRIDA ──
+  //
+  // Antes de pedirle nada a nadie. Si la corrida se muere de acá en adelante,
+  // esto es lo único que queda diciendo que pasó y dónde se quedó: el registro
+  // de la corrida se escribe al FINAL, y la del 28-dic-2026 nunca llegó.
+  //
+  // Dos escrituras más por corrida (una por tramo que avanza) sobre un solo
+  // documento: dos corridas al día lo hacen irrelevante al lado de no saber.
+  const tramosFallidos: TramoCorrida[] = []
+  const saltados: DocumentoSaltado[] = []
+  // El tramo vive en el DOCUMENTO, no en una variable: una variable se muere
+  // con el proceso, y lo que hay que saber es justo lo que pasó cuando el
+  // proceso se murió.
+  const anotarTramo = async (t: TramoCorrida): Promise<void> => {
+    try {
+      await refEscritura(db, RUTA_ESTADO_RADAR).set({
+        en_curso: { corrida_id: corridaId, iniciada_en: corridaId, tramo: t },
+      }, { merge: true })
+    } catch (e) {
+      // Si NI ESTO se puede escribir, la corrida igual sigue: el rastro es
+      // para saber, no una compuerta.
+      logger.warn('radar: no se pudo anotar el tramo', { tramo: t, error: String(e) })
+    }
+  }
+  /**
+   * Un tramo que falla queda anotado y la corrida CONTINÚA con el siguiente.
+   * Los nacimientos ya escritos se quedan escritos; la marca no avanza (ver
+   * `marcaSiguiente`), así que la próxima corrida vuelve por esta ventana.
+   */
+  const enTramo = async <T>(t: TramoCorrida, paso: () => Promise<T>): Promise<T | null> => {
+    await anotarTramo(t)
+    try {
+      return await paso()
+    } catch (e) {
+      tramosFallidos.push(t)
+      logger.error('radar: TRAMO CAÍDO', { tramo: t, error: String(e) })
+      return null
+    }
+  }
+
+  await anotarTramo('arranque')
   logger.info('radar: arranca', { ventana, vocabulario_version, con_token: token !== '' })
 
   // ── 1-bis. GUARDA DE VENTANA, ANTES DE LA PRIMERA PETICIÓN ──
@@ -402,6 +459,12 @@ async function corridaDelRadar(): Promise<void> {
   }
 
   // ── 2. Cosecha verificada ──
+  //
+  // Los tramos de LECTURA (cosecha, identidad, plan) no se envuelven: si no
+  // hay datos no hay nada que escribir, y seguir sería fingir una corrida. Lo
+  // que cambió es que ahora, cuando revientan, `en_curso` queda diciendo cuál
+  // fue. Los tramos de ESCRITURA sí van envueltos, más abajo.
+  await anotarTramo('cosecha')
   const total = await contar(consulta, token)
   const filas = await cosechar(consulta, total, token)
   const cosecha = verificarCosecha(total, filas.length)
@@ -441,6 +504,7 @@ async function corridaDelRadar(): Promise<void> {
   // la cosecha (~6.000 documentos) esto gana. Si algún día la pasa, conviene
   // volver a una lectura selectiva — y el número para decidirlo está en el
   // `logger.info` de abajo, no en una suposición.
+  await anotarTramo('identidad')
   const existentes = new Map<string, Partial<LicitacionDetectada>>()
   const docIdPorPortafolio = new Map<string, string>()
   {
@@ -571,6 +635,7 @@ async function corridaDelRadar(): Promise<void> {
     new Set(existentes.keys()), docIdPorPortafolio)
 
   // ── 7. El plan de escritura ──
+  await anotarTramo('plan')
   const plan = planearEscritura(
     resuelto.registros, existentes, hoyIso, resueltoRefresco.registros, adopcion)
   if (plan.adopciones.adoptados.length > 0 || plan.adopciones.dudosas.length > 0) {
@@ -640,12 +705,17 @@ async function corridaDelRadar(): Promise<void> {
   let manifPorDoc = new Map<string, EscrituraManifestacion>()
   let resumenManif: ReturnType<typeof planearManifestaciones>['resumen'] | null = null
   if (idsManif.length > 0) {
-    const cronogramas = await traerCronogramas(idsManif, token)
-    const planM = planearManifestaciones(entradasManif, cronogramas)
-    resumenManif = planM.resumen
-    manifPorDoc = new Map(planM.escrituras.map(e => [e.doc_id, e]))
-    logger.info('radar: plazos de manifestación del dato abierto', {
-      ids_consultados: idsManif.length, ...planM.resumen,
+    // AISLADO: si el otro dataset no responde, los nacimientos igual ocurren
+    // —sin el plazo, que es lo que había antes de esta función— y la marca no
+    // avanza, así que la próxima corrida vuelve a preguntarlo.
+    await enTramo('manifestacion', async () => {
+      const cronogramas = await traerCronogramas(idsManif, token)
+      const planM = planearManifestaciones(entradasManif, cronogramas)
+      resumenManif = planM.resumen
+      manifPorDoc = new Map(planM.escrituras.map(e => [e.doc_id, e]))
+      logger.info('radar: plazos de manifestación del dato abierto', {
+        ids_consultados: idsManif.length, ...planM.resumen,
+      })
     })
   }
 
@@ -696,60 +766,101 @@ async function corridaDelRadar(): Promise<void> {
   const registroDelRadar = { por: ACTOR_RADAR, en: ahora, fuente: 'dato_abierto' as const }
 
   /**
-   * Para `update`: rutas con punto, para no reemplazar `cronograma` entero —
-   * un `set` del objeto borraría el cierre y la publicación.
+   * Lo que el dato abierto aporta, en la forma que `fusionarManifestacionEnPatch`
+   * entiende. La decisión de si la fecha entra dentro del cronograma o por la
+   * ruta con punto NO se toma acá: la toma la función pura, que es la que sabe
+   * si el patch ya trae el cronograma. Ese reparto mal hecho fue el que mató la
+   * corrida del 28-dic.
    */
-  const parcheManifUpdate = (doc_id: string): Record<string, unknown> => {
+  const aporteManif = (doc_id: string): AporteManifestacion | null => {
     const m = manifDe(doc_id)
-    if (m === null) return {}
-    const salida: Record<string, unknown> = { cronograma_abierto: m.abierto }
-    if (m.fecha !== null) {
-      salida['cronograma.manifestacion'] = m.fecha
-      salida.manifestacion_registro = registroDelRadar
-    }
-    return salida
+    if (m === null) return null
+    return { abierto: m.abierto, fecha: m.fecha, registro: registroDelRadar }
   }
 
   // ── 8. Escritura idempotente ──
+  //
+  // UN DOCUMENTO MALO NO TUMBA LA CORRIDA. Las tres vueltas de abajo preparan
+  // cada documento dentro de un `try`: el que no se pueda armar se SALTA, se
+  // cuenta con su número de proceso y los demás del lote se escriben igual
+  // (verificado contra el SDK: un `update()` que lanza no deja el lote
+  // inservible — las operaciones ya agregadas siguen ahí y commitean).
+  //
+  // Antes, un solo documento imposible se llevaba su lote entero y todo lo que
+  // venía después. Eso fue el 28-dic.
+  const saltar = (doc_id: string, numero_proceso: string, e: unknown): void => {
+    saltados.push({ doc_id, numero_proceso, motivo: String(e).slice(0, 300) })
+    logger.error('radar: documento SALTADO', { doc_id, numero_proceso, error: String(e) })
+  }
 
-  for (const grupo of trozos(porCrear, LOTE_ESCRITURA)) {
-    const lote = db.batch()
-    for (const { doc_id, doc } of grupo) {
-      // Sin casts: la salida de `fechasATimestamp` ES lo que el sello recibe.
-      const conTs = fechasATimestamp(doc, aTs)
-      const sellado = sellarParaEscritura(conTs,
-        { corrida: corridaId, ahora, actor: ACTOR_RADAR }) as Record<string, unknown>
-      // El dato abierto, en el mismo acto del nacimiento. Acá NO van rutas con
-      // punto: `create` las escribiría como un campo llamado
-      // «cronograma.manifestacion», no dentro del cronograma.
-      const m = manifDe(doc_id)
-      const nacido = m === null ? sellado : {
-        ...sellado,
-        cronograma: m.fecha === null
-          ? conTs.cronograma
-          : { ...conTs.cronograma, manifestacion: m.fecha },
-        cronograma_abierto: m.abierto,
-        ...(m.fecha === null ? {} : { manifestacion_registro: registroDelRadar }),
+  // Lo ESCRITO, no lo planeado: con documentos saltados o un tramo caído, el
+  // plan deja de ser el resultado, y un registro que cuenta intenciones es
+  // exactamente lo que no permite darse cuenta de nada.
+  let creadosOk = 0
+  let refrescadosOk = 0
+  await enTramo('nacimientos', async () => {
+    for (const grupo of trozos(porCrear, LOTE_ESCRITURA)) {
+      const lote = db.batch()
+      let enLote = 0
+      for (const { doc_id, doc } of grupo) {
+        try {
+          // Sin casts: la salida de `fechasATimestamp` ES lo que el sello recibe.
+          const conTs = fechasATimestamp(doc, aTs)
+          const sellado = sellarParaEscritura(conTs,
+            { corrida: corridaId, ahora, actor: ACTOR_RADAR }) as Record<string, unknown>
+          // El dato abierto, en el mismo acto del nacimiento. Acá NO van rutas
+          // con punto: `create` las escribiría como un campo llamado
+          // «cronograma.manifestacion», no dentro del cronograma.
+          const m = manifDe(doc_id)
+          const nacido = m === null ? sellado : {
+            ...sellado,
+            cronograma: m.fecha === null
+              ? conTs.cronograma
+              : { ...conTs.cronograma, manifestacion: m.fecha },
+            cronograma_abierto: m.abierto,
+            ...(m.fecha === null ? {} : { manifestacion_registro: registroDelRadar }),
+          }
+          lote.create(refEscritura(db, rutaLicitacion(doc_id)), nacido)
+          enLote++
+        } catch (e) {
+          saltar(doc_id, doc.numero_proceso, e)
+        }
       }
-      lote.create(refEscritura(db, rutaLicitacion(doc_id)), nacido)
+      await lote.commit()
+      creadosOk += enLote
     }
-    await lote.commit()
-  }
+  })
+
   const refrescadosConManif = new Set<string>()
-  for (const grupo of trozos(plan.refrescar, LOTE_ESCRITURA)) {
-    const lote = db.batch()
-    for (const { doc_id, patch } of grupo) {
-      const p = patch.cronograma !== undefined
-        ? { ...patch, cronograma: fechasATimestamp(patch as LicitacionDetectada, aTs).cronograma }
-        : patch
-      refrescadosConManif.add(doc_id)
-      lote.update(refEscritura(db, rutaLicitacion(doc_id)), {
-        ...p, ...parcheManifUpdate(doc_id),
-        actualizado_por: ACTOR_RADAR, actualizado_en: ahora,
-      })
+  await enTramo('refresco', async () => {
+    for (const grupo of trozos(plan.refrescar, LOTE_ESCRITURA)) {
+      const lote = db.batch()
+      let enLote = 0
+      for (const { doc_id, patch } of grupo) {
+        try {
+          const p = patch.cronograma !== undefined
+            ? { ...patch, cronograma: fechasATimestamp(patch as LicitacionDetectada, aTs).cronograma }
+            : patch
+          // LA FUSIÓN, no dos objetos esparcidos: el patch puede traer
+          // `cronograma` entero y el plazo entra adentro, no por la ruta con
+          // punto. Las dos juntas eran el error que mataba la corrida.
+          const mapa = fusionarManifestacionEnPatch(p, aporteManif(doc_id))
+          mapa.actualizado_por = ACTOR_RADAR
+          mapa.actualizado_en = ahora
+          // Cinturón, para el choque que todavía no cometimos.
+          const choque = campoEnConflicto(mapa)
+          if (choque !== null) throw new Error(`campo duplicado en el update: ${choque}`)
+          lote.update(refEscritura(db, rutaLicitacion(doc_id)), mapa)
+          refrescadosConManif.add(doc_id)
+          enLote++
+        } catch (e) {
+          saltar(doc_id, String(existentes.get(doc_id)?.numero_proceso ?? doc_id), e)
+        }
+      }
+      await lote.commit()
+      refrescadosOk += enLote
     }
-    await lote.commit()
-  }
+  })
 
   // Los que YA estaban y hoy no entraron en la cosecha ni en el refresco: su
   // plazo de manifestación igual se consultó y hay que guardarlo. Sin este
@@ -790,34 +901,61 @@ async function corridaDelRadar(): Promise<void> {
   const soloManif = [...manifPorDoc.keys()]
     .filter(id => !refrescadosConManif.has(id) && existentes.has(id)
       && cambioElDatoAbierto(id))
-  for (const grupo of trozos(soloManif, LOTE_ESCRITURA)) {
-    const lote = db.batch()
-    for (const doc_id of grupo) {
-      const parche = parcheManifUpdate(doc_id)
-      if (Object.keys(parche).length === 0) continue
-      lote.update(refEscritura(db, rutaLicitacion(doc_id)), {
-        ...parche, actualizado_por: ACTOR_RADAR, actualizado_en: ahora,
-      })
+  await enTramo('solo_manifestacion', async () => {
+    for (const grupo of trozos(soloManif, LOTE_ESCRITURA)) {
+      const lote = db.batch()
+      for (const doc_id of grupo) {
+        try {
+          // Sin patch de refresco: acá la fecha SÍ entra por la ruta con punto,
+          // que es justo lo que la fusión decide sola.
+          const mapa = fusionarManifestacionEnPatch({}, aporteManif(doc_id))
+          if (Object.keys(mapa).length === 0) continue
+          mapa.actualizado_por = ACTOR_RADAR
+          mapa.actualizado_en = ahora
+          const choque = campoEnConflicto(mapa)
+          if (choque !== null) throw new Error(`campo duplicado en el update: ${choque}`)
+          lote.update(refEscritura(db, rutaLicitacion(doc_id)), mapa)
+        } catch (e) {
+          saltar(doc_id, String(existentes.get(doc_id)?.numero_proceso ?? doc_id), e)
+        }
+      }
+      await lote.commit()
     }
-    await lote.commit()
-  }
+  })
 
   // ── 9. Registro de la corrida ──
+  await anotarTramo('registro')
   const escritura = {
-    creados: plan.crear.length,
-    refrescados: plan.refrescar.length,
+    creados: creadosOk,
+    refrescados: refrescadosOk,
     sin_cambio: plan.sin_cambio,
     cambios_materiales: plan.cambios_materiales,
   }
+  const incidentes = { tramos_fallidos: tramosFallidos, saltados }
   const registro = construirRegistroCorrida(resumen, volumen, escritura,
-    marcaSiguiente(ventana, true, estado.marca), plan.excluidos_por_piso,
-    plan.refresco_fuera_de_filtro, plan.nacieron_vencidas)
+    // LA MARCA SOLO AVANZA SI LO QUE CUBRE QUEDÓ HECHO. Con un tramo caído se
+    // queda donde está y la próxima corrida vuelve por esta misma ventana —
+    // los nacimientos ya escritos no se duplican porque el doc id es
+    // determinístico y el refresco es compare-before-write.
+    marcaSiguiente(ventana, true, estado.marca, tramosFallidos),
+    plan.excluidos_por_piso,
+    plan.refresco_fuera_de_filtro, plan.nacieron_vencidas, incidentes)
+  // Este `set` BORRA `en_curso`: la corrida llegó al final.
   await refEscritura(db, RUTA_ESTADO_RADAR).set(avanzarEstadoRadar(estado, registro), { merge: false })
   logger.info('radar: ' + resumenLegible(registro), {
     manifestaciones: resumenManif,
     no_nacieron_por_manifestacion_vencida: nacenConManifVencida.length,
     solo_manifestacion: soloManif.length,
+    tramos_fallidos: tramosFallidos,
+    saltados: saltados.length,
   })
+  if (tramosFallidos.length > 0 || saltados.length > 0) {
+    logger.error('radar: LA CORRIDA QUEDÓ INCOMPLETA', {
+      tramos_fallidos: tramosFallidos,
+      saltados: saltados.map(s => s.numero_proceso),
+      marca: registro.marca_nueva,
+    })
+  }
 }
 
 /**

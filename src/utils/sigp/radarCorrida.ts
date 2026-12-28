@@ -58,6 +58,7 @@ import type {
 } from '../../types/sigp/licitacion'
 import type { VentanaIngesta } from './secopConsulta'
 import { diaEnBogota, nacioVencidaEntreDias } from './calendarioColombia'
+import type { TramoCorrida, DocumentoSaltado, CorridaEnCurso } from './saludRadar'
 
 // ── 1. Guarda de volumen ─────────────────────────────────────────────────────
 
@@ -663,6 +664,81 @@ function isoDeFecha(v: unknown): string | null {
 
 /** ¿Hay algo que escribir? */
 export const hayQueEscribir = (p: PatchRadar): boolean => p.cambios.length > 0
+
+// ── 2-ter. El patch del refresco y el plazo del dato abierto, en UN mapa ─────
+
+/**
+ * Lo que el dato abierto le agrega a un documento que YA existe.
+ *
+ * `abierto` se guarda siempre que haya respuesta; `fecha` es la que gobierna y
+ * puede venir vacía (procedencia de persona, o la fuente no la trae).
+ */
+export interface AporteManifestacion {
+  abierto: unknown
+  fecha: unknown
+  /** El registro de procedencia que queda cuando la corrida puso la fecha. */
+  registro: unknown
+}
+
+/**
+ * Funde el patch del refresco con el plazo del dato abierto en UN SOLO mapa de
+ * `update`, sin que `cronograma` aparezca dos veces.
+ *
+ * POR QUÉ EXISTE ESTA FUNCIÓN, y no dos objetos esparcidos en la CF: Firestore
+ * RECHAZA un `update` que nombre a la vez un campo y un descendiente suyo —
+ * «Field "cronograma" was specified multiple times»—, y el rechazo lo lanza
+ * `batch.update()` en el acto, no el commit. El patch del refresco trae
+ * `cronograma` ENTERO cuando el cronograma cambió, y el plazo quería entrar
+ * por la ruta con punto `cronograma.manifestacion`: juntos, una sola de esas
+ * dos coincidencias mataba la corrida.
+ *
+ * Y mató la del 28-dic-2026 a las 6:30: creó sus 25 nacimientos y murió en el
+ * primer lote del refresco, sin registrar la corrida y sin mover la marca.
+ *
+ * La regla es simple: si el patch ya trae el cronograma, la fecha entra DENTRO
+ * de ese mapa; si no lo trae, entra por la ruta con punto —que es lo que evita
+ * reemplazar el cronograma entero y borrarle el cierre y la publicación—.
+ */
+export function fusionarManifestacionEnPatch(
+  patch: Readonly<Record<string, unknown>>,
+  aporte: AporteManifestacion | null,
+): Record<string, unknown> {
+  if (aporte === null) return { ...patch }
+  const salida: Record<string, unknown> = { ...patch, cronograma_abierto: aporte.abierto }
+  if (aporte.fecha === null || aporte.fecha === undefined) return salida
+
+  const cron = patch.cronograma
+  const traeCronograma = cron !== null && cron !== undefined
+    && typeof cron === 'object' && !Array.isArray(cron)
+  if (traeCronograma) {
+    salida.cronograma = { ...(cron as Record<string, unknown>), manifestacion: aporte.fecha }
+  } else {
+    salida['cronograma.manifestacion'] = aporte.fecha
+  }
+  salida.manifestacion_registro = aporte.registro
+  return salida
+}
+
+/**
+ * ¿Este mapa de `update` nombra un campo y un descendiente suyo a la vez?
+ *
+ * La guarda de cinturón: `fusionarManifestacionEnPatch` ya evita el único
+ * choque que conocemos, y esto atrapa al siguiente —el que todavía no
+ * cometimos— ANTES de que `batch.update()` lo lance y se lleve la corrida.
+ * Devuelve el campo en conflicto, o `null` si el mapa está sano.
+ */
+export function campoEnConflicto(
+  mapa: Readonly<Record<string, unknown>>,
+): string | null {
+  const claves = Object.keys(mapa)
+  const planas = new Set(claves.filter(k => !k.includes('.')))
+  for (const k of claves) {
+    if (!k.includes('.')) continue
+    const raiz = k.slice(0, k.indexOf('.'))
+    if (planas.has(raiz)) return raiz
+  }
+  return null
+}
 
 // ── 2-bis. El sello del escritor ─────────────────────────────────────────────
 
@@ -1608,6 +1684,13 @@ export interface RegistroCorridaRadar extends ResumenCorridaRadar {
    * para inventarle un cero que nadie midió.
    */
   refresco_fuera_de_filtro?: RefrescoFueraDeFiltro
+  /**
+   * La corrida llegó al final pero algún tramo falló o algún documento se
+   * saltó. AUSENTE en las corridas sanas, a propósito.
+   */
+  incompleta?: true
+  tramos_fallidos?: TramoCorrida[] | string[]
+  saltados?: DocumentoSaltado[]
 }
 
 /**
@@ -1615,6 +1698,23 @@ export interface RegistroCorridaRadar extends ResumenCorridaRadar {
  * volumen la detuvo — y ESO también se registra: una corrida abortada que no
  * deja rastro es indistinguible de una corrida que no encontró nada.
  */
+/**
+ * Los tramos, el documento saltado y la lectura del rastro viven en
+ * `saludRadar.ts`, no acá: el panel necesita esas cuatro cosas y NO puede
+ * importar este módulo, que arrastra el léxico y el semáforo al bundle. Se
+ * re-exportan para que la Cloud Function siga teniendo una sola puerta.
+ */
+export {
+  TRAMOS_CORRIDA, corridaIncompleta, fraseCorridaIncompleta,
+} from './saludRadar'
+export type { TramoCorrida, DocumentoSaltado, CorridaEnCurso } from './saludRadar'
+
+/** Lo que un tramo que falló le agrega al registro de la corrida. */
+export interface IncidentesCorrida {
+  tramos_fallidos: TramoCorrida[] | string[]
+  saltados: DocumentoSaltado[]
+}
+
 export function construirRegistroCorrida(
   resumen: ResumenCorridaRadar,
   volumen: VeredictoVolumen | VeredictoVentana,
@@ -1623,11 +1723,21 @@ export function construirRegistroCorrida(
   excluidos_por_piso: ExclusionPorPiso,
   refresco_fuera_de_filtro?: RefrescoFueraDeFiltro,
   nacieron_vencidas?: ExclusionPorNacimientoVencido,
+  incidentes?: IncidentesCorrida,
 ): RegistroCorridaRadar {
+  // `incompleta` solo aparece cuando lo es: un `false` de adorno en cada
+  // registro sano haría ruido en el historial y en la auditoría.
+  const hubo = incidentes !== undefined
+    && (incidentes.tramos_fallidos.length > 0 || incidentes.saltados.length > 0)
   return {
     ...resumen, volumen, escritura, marca_nueva, excluidos_por_piso,
     ...(refresco_fuera_de_filtro ? { refresco_fuera_de_filtro } : {}),
     ...(nacieron_vencidas ? { nacieron_vencidas } : {}),
+    ...(hubo ? {
+      incompleta: true,
+      tramos_fallidos: incidentes!.tramos_fallidos,
+      saltados: incidentes!.saltados,
+    } : {}),
   }
 }
 
@@ -1644,8 +1754,13 @@ export function marcaSiguiente(
   ventana: Pick<VentanaIngesta, 'hasta'>,
   escribio: boolean,
   marcaActual: string | null,
+  tramosFallidos: readonly string[] = [],
 ): string | null {
   if (!escribio) return marcaActual
+  // La marca dice «hasta acá está cubierto». Si un tramo se cayó, esta ventana
+  // NO quedó cubierta: moverla sería dar por leído lo que nadie leyó, y la
+  // siguiente corrida arrancaría más adelante sin volver nunca por lo de hoy.
+  if (tramosFallidos.length > 0) return marcaActual
   return ventana.hasta ?? marcaActual
 }
 
@@ -1726,6 +1841,18 @@ export interface EstadoRadar {
   solape_dias: number
   /** Escotilla de la guarda de volumen. La pone una persona, no la CF. */
   autorizado_manual?: boolean
+  /**
+   * LA CORRIDA QUE ESTÁ PASANDO AHORA, y en qué tramo va.
+   *
+   * Se escribe al arrancar y se BORRA al registrar la corrida. Si queda
+   * puesto, es que la corrida murió: el valor dice exactamente dónde.
+   * `ultima_corrida.ejecutada_en` pasa así a significar lo que siempre debió
+   * significar — la última corrida COMPLETA.
+   *
+   * Opcional por retrocompatibilidad: no existe en el documento de estado
+   * anterior a esta función.
+   */
+  en_curso?: CorridaEnCurso | null
   /** El registro completo de la última corrida. */
   ultima_corrida: RegistroCorridaRadar | null
   /** Historial acotado: lo justo para ver la tendencia. */
@@ -1759,6 +1886,7 @@ export const MAX_CORRIDAS_EN_HISTORIAL = 30
 
 export const ESTADO_RADAR_INICIAL: EstadoRadar = {
   marca: null,
+  en_curso: null,
   // 14 y se queda en 14: ver `DIAS_SOLAPE_DEFECTO`. Era 45 por el plan de
   // restitución, que el 27-dic-2026 quedó sin efecto.
   solape_dias: 14,
@@ -1804,6 +1932,9 @@ export function avanzarEstadoRadar(
       // autorizado para siempre.
       ? { autorizado_manual: false }
       : {}),
+    // Cerrar la corrida ES borrar el rastro: si esta línea se ejecuta, la
+    // corrida llegó al final.
+    en_curso: null,
     ultima_corrida: registro,
     corridas: [entrada, ...base.corridas].slice(0, max),
     acumulado: {
