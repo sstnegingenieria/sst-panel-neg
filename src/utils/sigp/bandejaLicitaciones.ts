@@ -364,21 +364,47 @@ export function fechaEnPalabras(iso: string): string {
 }
 
 /**
- * El aviso de cobertura para la cabecera del radar, o `null` si no hay nada
- * que advertir.
+ * HASTA CUÁNDO LLEGAN LOS DATOS ABIERTOS, y si eso ya es un atraso.
  *
- * Calla cuando la cola está al día (un día de diferencia es la corrida de
- * esta mañana, no un retraso) y cuando no hay con qué medir. Decir «va al
- * día» cada mañana es ruido; decirlo cuando NO lo está es el trabajo.
+ * Dos cosas distintas en una frase:
+ *  · **Siempre, en gris:** hasta qué día llegan. Es un hecho de la fuente, no
+ *    una alarma, y verlo todos los días es lo que hace que alguien note el día
+ *    que deja de avanzar.
+ *  · **Pasados los días de `DIAS_ATRASO_FUENTE`, en ámbar:** que está atrasado
+ *    y qué hacer —el botón del buscador, que lee el portal público y no espera
+ *    a que la fuente se ponga al día.
+ *
+ * Es DERIVADO de la publicación más reciente que hay en la cola: si el retraso
+ * de SECOP baja, el texto lo dice solo. Una frase escrita a mano envejece sin
+ * que nadie se entere. `null` solo cuando no hay con qué medir.
+ *
+ * El umbral son 7 días (decisión de Giovanny, 27-dic-2026). Medido el mismo
+ * día: la fuente llega 4 a 5 días tarde en su funcionamiento normal, así que 7
+ * deja pasar lo habitual y habla cuando de verdad se quedó quieta.
  */
+export const DIAS_ATRASO_FUENTE = 7
+
+export interface AvisoDatoAbierto {
+  /** Lo que se muestra siempre. */
+  readonly texto: string
+  /** Lo que se agrega cuando la fuente se quedó atrás, o `null`. */
+  readonly atraso: string | null
+  readonly dias: number
+}
+
 export function avisoDeCobertura(
   ls: readonly Pick<LicitacionConId, 'cronograma' | 'radar'>[],
   hoy: string,
-): string | null {
+): AvisoDatoAbierto | null {
   const { fecha, dias } = hastaDondeLlegaLaCola(ls, hoy)
-  if (fecha === null || dias === null || dias <= 1) return null
-  return `La cola llega hasta el ${fechaEnPalabras(fecha)}; lo publicado `
-    + 'después todavía no está en los datos públicos de SECOP.'
+  if (fecha === null || dias === null) return null
+  return {
+    texto: `Datos abiertos al ${fechaEnPalabras(fecha)}`,
+    atraso: dias > DIAS_ATRASO_FUENTE
+      ? 'Los datos abiertos están atrasados: usa Buscar procesos nuevos'
+      : null,
+    dias,
+  }
 }
 
 /**

@@ -1079,30 +1079,41 @@ describe('avisoDeCobertura — DERIVADO, no escrito', () => {
     },
   }) as never
 
-  it('dice hasta donde llega la cola, con la fecha real', () => {
-    const texto = avisoDeCobertura(
+  it('dice hasta que dia llegan los datos abiertos, con la fecha real', () => {
+    const a = avisoDeCobertura(
       [delRadar('2026-11-09'), delRadar('2026-11-12'), delRadar('2026-11-10')],
       '2026-11-14')
-    expect(texto).toBe('La cola llega hasta el 12 de noviembre; lo publicado '
-      + 'después todavía no está en los datos públicos de SECOP.')
+    expect(a?.texto).toBe('Datos abiertos al 12 de noviembre')
+    expect(a?.atraso).toBeNull()
   })
 
   it('CLAVE: si el retraso baja, el texto lo dice SOLO', () => {
     // La razon de que sea derivado y no una constante. Una frase escrita a
     // mano envejece sin que nadie se entere, y un panel que afirma algo falso
     // sobre su propia cobertura es peor que uno que no dice nada.
-    const texto = avisoDeCobertura([delRadar('2026-11-12')], '2026-11-15')
-    expect(texto).toContain('12 de noviembre')
-    const otro = avisoDeCobertura([delRadar('2026-12-01')], '2026-12-04')
-    expect(otro).toContain('1 de diciembre')
+    expect(avisoDeCobertura([delRadar('2026-11-12')], '2026-11-15')?.texto)
+      .toContain('12 de noviembre')
+    expect(avisoDeCobertura([delRadar('2026-12-01')], '2026-12-04')?.texto)
+      .toContain('1 de diciembre')
   })
 
-  it('CALLA cuando la cola esta al dia', () => {
-    // Un dia de diferencia es la corrida de esta manana, no un retraso.
-    // Decir «va al dia» cada manana es ruido; decirlo cuando NO lo esta es el
-    // trabajo.
-    expect(avisoDeCobertura([delRadar('2026-11-14')], '2026-11-14')).toBeNull()
-    expect(avisoDeCobertura([delRadar('2026-11-13')], '2026-11-14')).toBeNull()
+  it('habla SIEMPRE, tambien al dia: ver que avanza es el punto', () => {
+    // Antes callaba cuando la cola estaba al dia. Lo cambio Giovanny el
+    // 27-dic-2026: el dia que la fuente se queda quieta, lo que avisa es que
+    // la fecha de ayer siga ahi manana.
+    for (const hoy of ['2026-11-14', '2026-11-15']) {
+      const a = avisoDeCobertura([delRadar('2026-11-14')], hoy)
+      expect(a?.texto, hoy).toBe('Datos abiertos al 14 de noviembre')
+      expect(a?.atraso, hoy).toBeNull()
+    }
+  })
+
+  it('pasados 7 dias lo declara ATRASADO y dice que hacer', () => {
+    expect(avisoDeCobertura([delRadar('2026-11-07')], '2026-11-14')?.atraso).toBeNull()
+    const a = avisoDeCobertura([delRadar('2026-11-06')], '2026-11-14')
+    expect(a?.dias).toBe(8)
+    expect(a?.atraso).toBe('Los datos abiertos están atrasados: usa Buscar procesos nuevos')
+    expect(a?.texto).toBe('Datos abiertos al 6 de noviembre')
   })
 
   it('calla cuando no hay con que medir', () => {
@@ -1118,8 +1129,8 @@ describe('avisoDeCobertura — DERIVADO, no escrito', () => {
       cronograma: { publicacion: ts('2026-11-14') },
       radar: null,
     } as never
-    const texto = avisoDeCobertura([historica, delRadar('2026-11-12')], '2026-11-14')
-    expect(texto).toContain('12 de noviembre')
+    const a = avisoDeCobertura([historica, delRadar('2026-11-12')], '2026-11-14')
+    expect(a?.texto).toContain('12 de noviembre')
   })
 
   it('hastaDondeLlegaLaCola cuenta los dias', () => {

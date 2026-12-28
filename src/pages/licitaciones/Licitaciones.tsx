@@ -623,13 +623,17 @@ export default function Licitaciones() {
               renglón. Queda arriba y fuera de cualquier condicional de datos:
               con el radar vacío la fuente igual se declara. */}
           <p className="text-[11px] text-gray-500">{CITA_FUENTE_RADAR}</p>
-          {/* Hasta dónde llega la cola, DERIVADO de la publicación más reciente
-              que hay en ella. Si el retraso de SECOP baja, el texto lo dice
-              solo; si sube, también. Una frase escrita a mano envejece sin que
-              nadie se entere. */}
+          {/* Hasta dónde llegan los datos abiertos, DERIVADO de la publicación
+              más reciente que hay en la cola. En gris siempre —verlo todos los
+              días es lo que hace notar el día que deja de avanzar— y en ámbar
+              cuando se quedó atrás, con qué hacer al respecto. */}
           {cobertura !== null && (
-            <p className="text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded px-2.5 py-1.5">
-              {cobertura}
+            <p className={'text-xs rounded px-2.5 py-1.5 border '
+              + (cobertura.atraso === null
+                ? 'text-gray-600 bg-gray-50 border-gray-200'
+                : 'text-amber-800 bg-amber-50 border-amber-200')}>
+              {cobertura.texto}
+              {cobertura.atraso !== null && <>. <strong>{cobertura.atraso}</strong></>}
             </p>
           )}
           {radar.sinFecha.length > 0 && (
