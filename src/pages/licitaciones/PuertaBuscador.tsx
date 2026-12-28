@@ -25,16 +25,21 @@ import { useAuth } from '../../contexts/AuthContext'
 import { toast } from '../../components/shared/Toast'
 import { useLicitaciones } from '../../hooks/sigp/useLicitaciones'
 import {
-  planearLote, indicePorNoticeUid,
-  type PlanLote, type Renglon, type DocExistente,
+  planearLote, indicePorNoticeUid, fichasDelMensaje,
+  EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO,
+  type PlanLote, type Renglon, type DocExistente, type FichasLeidas,
 } from '../../utils/sigp/puertaLote'
 import { construirLicitacionDePuerta, docIdPuerta } from '../../utils/sigp/puertaEscritura'
 import { fechaEnPalabras } from '../../utils/sigp/bandejaLicitaciones'
 
-/** Los dos únicos `type` que esta pantalla reconoce. Nada más se mira. */
+/** Los únicos `type` que esta pantalla reconoce. Nada más se mira. */
 const TIPO_LOTE = 'NEG_SABUESO_LOTE_V1'
 const TIPO_LISTO = 'NEG_SABUESO_PANEL_LISTO_V1'
 const TIPO_ACUSE = 'NEG_SABUESO_ACUSE_V1'
+/** Las fichas: el panel pide (la extensión las abre, con pausas y tope). */
+const TIPO_PEDIR_FICHAS = 'NEG_SABUESO_PEDIR_FICHAS_V1'
+const TIPO_FICHAS = 'NEG_SABUESO_FICHAS_V1'
+
 
 const fmt = (n: number) => n.toLocaleString('es-CO')
 
@@ -45,6 +50,13 @@ export default function PuertaBuscador() {
   const [dudasAdmitidas, setDudasAdmitidas] = useState<Set<number>>(new Set())
   const [guardando, setGuardando] = useState(false)
   const [escrito, setEscrito] = useState<{ creados: number, turno: string } | null>(null)
+  // Las fichas que la extensión ya leyó, y el lote crudo para volver a
+  // planearlo con ellas. El lote se guarda tal cual llegó: re-planear es
+  // correr el MISMO `planearLote` con un dato más, no parchear el plan.
+  const [fichas, setFichas] = useState<FichasLeidas>({})
+  const [pidiendoFichas, setPidiendoFichas] = useState(false)
+  const [fichasMotivo, setFichasMotivo] = useState<string | null>(null)
+  const loteCrudo = useRef<Record<string, unknown> | null>(null)
   // El turno ya acusado. Sin esto, un lote reenviado se volvería a mostrar
   // encima del resultado que la persona acaba de ver.
   const turnoAcusado = useRef<string | null>(null)
@@ -64,13 +76,59 @@ export default function PuertaBuscador() {
   const recibir = useCallback((datos: unknown) => {
     if (datos === null || typeof datos !== 'object') return
     const d = datos as Record<string, unknown>
+
+    // Las fichas del turno que se está mirando. De otro turno no se aceptan:
+    // una dirección pegada al proceso equivocado es peor que no tenerla.
+    if (d.type === TIPO_FICHAS) {
+      setPidiendoFichas(false)
+      const crudo = loteCrudo.current
+      if (crudo === null || d.turno_id !== crudo.turno_id) return
+      const leidas = fichasDelMensaje(d)
+      setFichas(leidas)
+      setPlan(planearLote(crudo, bandeja, leidas))
+      setDudasAdmitidas(new Set())
+      const faltan = Array.isArray(d.no_leidas) ? d.no_leidas.length : 0
+      setFichasMotivo(
+        d.ok === false || typeof d.motivo === 'string'
+          ? `La lectura se detuvo (${String(d.motivo ?? 'sin motivo')}). `
+            + `Llegaron ${Object.keys(leidas).length}.`
+          : faltan > 0
+            ? `Llegaron ${Object.keys(leidas).length}; ${faltan} no se leyeron.`
+            : null)
+      return
+    }
+
     if (d.type !== TIPO_LOTE) return
     const p = planearLote(d, bandeja)
     if (turnoAcusado.current !== null && p.turno_id === turnoAcusado.current) return
+    loteCrudo.current = d
+    setFichas({})
+    setFichasMotivo(null)
+    setPidiendoFichas(false)
     setPlan(p)
     setDudasAdmitidas(new Set())
     setEscrito(null)
   }, [bandeja])
+
+  /**
+   * Pedirle a la extensión que ABRA las fichas sugeridas. Quien las abre es
+   * ella —con sus pausas y su tope de 8 por turno—; el panel solo dice cuáles
+   * valen la pena, que es el reparto del contrato.
+   *
+   * La respuesta llega una sola vez, al final, y no se reenvía: si se cierra
+   * esta pantalla mientras tanto, se pierde. Por eso la pantalla avisa que
+   * tarda y no promete nada que no pueda cumplir.
+   */
+  const pedirFichas = () => {
+    if (plan === null || plan.fichas_sugeridas.length === 0) return
+    setPidiendoFichas(true)
+    setFichasMotivo(null)
+    window.postMessage({
+      type: TIPO_PEDIR_FICHAS,
+      turno_id: plan.turno_id,
+      ids: plan.fichas_sugeridas,
+    }, window.location.origin)
+  }
 
   useEffect(() => {
     // La bandeja tiene que estar leída antes de juzgar un lote: con el índice a
@@ -99,6 +157,9 @@ export default function PuertaBuscador() {
 
   const confirmar = async () => {
     if (!user?.uid || plan === null || plan.rechazado) return
+    // El bloqueo no vive solo en el `disabled` del botón: un botón deshabilitado
+    // es una cortesía de la pantalla, y esto es una condición del dato.
+    if (!EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO) return
     setGuardando(true)
     const ahora = Timestamp.now()
     const aCrear = plan.renglones
@@ -157,6 +218,7 @@ export default function PuertaBuscador() {
 
   const porNacer = plan === null ? 0 : plan.renglones.filter(r => r.destino === 'nace').length
   const dudasElegidas = dudasAdmitidas.size
+  const leidas = Object.keys(fichas).length
 
   return (
     <div className="space-y-5 max-w-5xl">
@@ -182,9 +244,9 @@ export default function PuertaBuscador() {
       {cargada && plan === null && (
         <div className="bg-white border rounded-lg p-6">
           <p className="text-sm text-gray-700">
-            Esperando un turno de lectura. Abra el buscador público de SECOP y
-            use el botón <strong>Buscar procesos nuevos</strong>; al terminar, lo
-            leído aparece acá.
+            Esperando un turno de lectura. Oprima el ícono de la extensión en la
+            barra del navegador: ella abre el buscador público de SECOP y hace la
+            búsqueda sola. Al terminar, lo leído aparece acá.
           </p>
           <p className="text-xs text-gray-500 mt-3">
             La bandeja tiene {fmt(licitaciones.length)} procesos cargados para
@@ -272,6 +334,35 @@ export default function PuertaBuscador() {
                   )
                 })}
               </ul>
+              {/* Las ABRE la extensión, no la persona: es lo aprobado, y es lo
+                  que hace que las pausas y el tope se respeten de verdad. Los
+                  enlaces de arriba quedan por si alguien quiere mirar una a
+                  mano, no como el camino normal. */}
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={pedirFichas}
+                  disabled={pidiendoFichas || leidas > 0}
+                  className="px-3 py-1.5 rounded-md border border-brand-600
+                    text-brand-700 text-sm font-medium hover:bg-brand-50
+                    disabled:opacity-40"
+                >
+                  {pidiendoFichas
+                    ? 'Leyendo las fichas…'
+                    : leidas > 0
+                      ? `${fmt(leidas)} fichas leídas`
+                      : `Leer ${fmt(plan.fichas_sugeridas.length)} fichas`}
+                </button>
+                <span className="text-xs text-gray-500">
+                  {pidiendoFichas
+                    ? 'La extensión las abre de a una, con 5 segundos de pausa. '
+                      + 'No cierre esta pantalla: la respuesta llega una sola vez.'
+                    : 'Las abre la extensión, con pausas y tope de 8 por turno.'}
+                </span>
+              </div>
+              {fichasMotivo !== null && (
+                <p className="mt-2 text-xs text-amber-800">{fichasMotivo}</p>
+              )}
             </div>
           )}
 
@@ -284,12 +375,34 @@ export default function PuertaBuscador() {
             </div>
           )}
 
+          {/* ── POR QUÉ CONFIRMAR ESTÁ BLOQUEADO ──────────────────────────
+              Ver `EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO`. No es una opinión de
+              esta pantalla: mientras el radar desplegado no sepa reconocer lo
+              que crea la puerta, lo que se confirme hoy vuelve a nacer mañana
+              en la corrida de la madrugada. El motivo se escribe acá y no en
+              un comentario del código, porque quien lo lee es quien oprime. */}
+          {escrito === null && !EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO && (
+            <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
+              <p className="text-sm font-medium text-amber-900">
+                Confirmar está bloqueado hasta desplegar el radar
+              </p>
+              <p className="text-sm text-amber-800 mt-1">
+                El radar en producción todavía no reconoce los procesos que crea
+                esta pantalla: los identifica de otra forma y volvería a crearlos
+                en su corrida de mañana. Lo que se confirme hoy quedaría
+                duplicado. Se desbloquea cuando el radar nuevo esté desplegado;
+                mientras tanto, el turno se puede revisar completo acá.
+              </p>
+            </div>
+          )}
+
           {escrito === null && (
             <div className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => void confirmar()}
-                disabled={guardando || (porNacer === 0 && dudasElegidas === 0)}
+                disabled={guardando || !EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO
+                  || (porNacer === 0 && dudasElegidas === 0)}
                 className="px-4 py-2 rounded-md bg-brand-600 text-white text-sm
                   font-medium hover:bg-brand-700 disabled:opacity-40"
               >

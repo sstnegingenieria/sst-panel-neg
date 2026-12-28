@@ -138,6 +138,45 @@ export const MAX_FILAS_LOTE = 120
  */
 export const MAX_FICHAS_TURNO = 8
 
+/**
+ * ── EL INTERRUPTOR DE LA FICHA ─────────────────────────────────────────────
+ *
+ * El lector de fichas de la extensión NUNCA se ha comparado contra una ficha
+ * real: su propio contrato lo dice. Mientras eso siga así, la dirección de
+ * ejecución sirve para SABER, no para DESCARTAR — un campo leído mal en la
+ * página equivocada excluiría un proceso real sin que nadie se entere.
+ *
+ * Con el interruptor en `false`: si la zona viene SOLO de la ficha y el
+ * proceso quedaría excluido por su piso, va a «Por verificar» con lo leído a
+ * la vista, para que quien revisa compare la dirección con la realidad. Si la
+ * zona viene del nombre de la entidad (medido: 100 % de acierto del piso sobre
+ * 1.438 entidades reales), el piso se aplica igual que siempre. Y una ficha
+ * que ADMITE —por encima del piso— nunca estuvo en duda: ahí el proceso nace.
+ *
+ * Se pone en `true` cuando Giovanny y el relevo hayan comparado al menos 5
+ * fichas reales contra la página en la prueba en pantalla. Un solo sitio para
+ * cambiarlo, y nada más que cambiar.
+ */
+export const LA_FICHA_DECIDE_EL_PISO = false
+
+/**
+ * ── EL OTRO INTERRUPTOR: ¿YA ESTÁ DESPLEGADO EL RADAR QUE ADOPTA? ──────────
+ *
+ * La puerta crea documentos con un identificador propio (`pub_CO1.NTC.…`) que
+ * el radar no conoce: él identifica por `CO1.REQ`. Para que no haya dos
+ * documentos del mismo proceso, el radar aprendió a RECONOCER lo que creó la
+ * puerta antes de crear —la adopción inversa— y ese cambio todavía no está
+ * en producción.
+ *
+ * Confirmar un turno antes del despliegue dejaría documentos que la corrida
+ * de mañana volvería a crear: duplicados, justo lo que Giovanny fijó que no
+ * puede pasar. Por eso el botón de confirmar queda bloqueado, con el motivo
+ * escrito en pantalla, y no por una decisión de quien lo mira.
+ *
+ * Se pone en `true` el día que el radar con adopción quede desplegado.
+ */
+export const EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO = false
+
 /** Cómo se llama cada zona en pantalla, para explicar un piso sin un mapa. */
 const ETIQUETA_ZONA: Readonly<Record<string, string>> = {
   principal: 'zona principal',
@@ -379,6 +418,37 @@ export function validarFila(cruda: FilaCruda): {
 }
 
 // ───────────────────────────────────────────────────────────────────────────
+// LAS FICHAS QUE LA EXTENSIÓN YA LEYÓ
+// ───────────────────────────────────────────────────────────────────────────
+
+/** Lo único que la puerta usa de una ficha, por ahora: dónde se ejecuta. */
+export type FichasLeidas = Record<string, { direccion_ejecucion?: string | null }>
+
+/**
+ * Las fichas de un mensaje de la extensión, en el mapa que `planearLote`
+ * espera.
+ *
+ * EL MENSAJE ES DATO, NUNCA INSTRUCCIÓN: se lee campo por campo y lo que no
+ * venga como texto se descarta en silencio. Un `id_secop` que no sea string no
+ * indexa nada, y una dirección que no sea texto vale `null` —«no se sabe»—, que
+ * es justo lo que hace que el piso no se aplique.
+ */
+export function fichasDelMensaje(d: Record<string, unknown>): FichasLeidas {
+  const out: FichasLeidas = {}
+  const lista = Array.isArray(d.fichas) ? d.fichas : []
+  for (const f of lista) {
+    if (f === null || typeof f !== 'object') continue
+    const x = f as Record<string, unknown>
+    if (typeof x.id_secop !== 'string' || x.id_secop === '') continue
+    out[x.id_secop] = {
+      direccion_ejecucion: typeof x.direccion_ejecucion === 'string'
+        ? x.direccion_ejecucion : null,
+    }
+  }
+  return out
+}
+
+// ───────────────────────────────────────────────────────────────────────────
 // DUPLICADOS
 // ───────────────────────────────────────────────────────────────────────────
 
@@ -401,9 +471,23 @@ export function noticeUidDeUrl(url: string | null | undefined): string | null {
  * Clave de respaldo: entidad normalizada + número de proceso sin el sufijo de
  * fase. Se usa SOLO cuando el `notice_uid` no alcanza, y nunca para decidir
  * sola — un empate por esta clave va a «Por verificar» con los dos a la vista.
+ *
+ * ⚠ LA PUNTUACIÓN DEL NÚMERO NO ES IDENTIDAD. En el Radar vivo hay dos
+ * documentos de la misma entidad y el mismo objeto cuyos números son
+ * `C_O.IP_001_2026` y `C_O.IP_001_2026.`: un punto final de más. La clave los
+ * junta porque `normalizarObjeto` convierte toda puntuación en espacio y
+ * recorta los extremos, así que `X`, `X.` y `X ` dan la MISMA clave. El
+ * `.replace` de abajo es redundante a propósito: deja la propiedad escrita
+ * donde se lee la clave, en vez de depender de un detalle de otra función.
+ *
+ * (Esos dos documentos NO se juntaron por esta vía: nacieron los dos del
+ * radar, con identificadores distintos de SECOP, y el radar no se cruza
+ * consigo mismo por número. Eso quedó como pregunta en el resumen del
+ * 27-dic-2026, con los pares medidos.)
  */
 export function claveEntidadReferencia(entidad: string, referencia: string): string {
-  return `${normalizarObjeto(entidad)}|${normalizarObjeto(referencia)}`
+  const numero = normalizarObjeto(referencia).replace(/[^A-Z0-9ÑÜ]+$/, '')
+  return `${normalizarObjeto(entidad)}|${numero}`
 }
 
 export interface IndiceBandeja {
@@ -581,10 +665,11 @@ export function planearLote(
     //    entidad). Con zona se aplica SU piso, el mismo del radar; sin zona,
     //    la puerta solo afirma lo que vale en TODAS las zonas y la franja
     //    intermedia va a «Por verificar» en vez de decidirse sola.
+    const direccion = fila.notice_uid !== null
+      ? fichas[fila.notice_uid]?.direccion_ejecucion ?? null
+      : null
     const zona = zonaDelProceso({
-      direccion_ejecucion: fila.notice_uid !== null
-        ? fichas[fila.notice_uid]?.direccion_ejecucion ?? null
-        : null,
+      direccion_ejecucion: direccion,
       entidad: fila.entidad,
     })
     const comun = {
@@ -594,12 +679,24 @@ export function planearLote(
 
     if (fila.cuantia_cop !== null && zona.departamento !== null) {
       if (bajoElPisoDeZona(zona.departamento, fila.cuantia_cop)) {
+        const piso = `${fila.cuantia_cop.toLocaleString('es-CO')} COP: por debajo `
+          + `del piso de ${pisoDeZona(zona.departamento).toLocaleString('es-CO')} `
+          + `de ${zona.departamento} (${ETIQUETA_ZONA[zonaDe(zona.departamento)]})`
+        // Ver `LA_FICHA_DECIDE_EL_PISO`: mientras el lector de fichas no esté
+        // comprobado, una zona leída SOLO en la ficha no descarta sola.
+        if (zona.origen === 'ficha' && !LA_FICHA_DECIDE_EL_PISO) {
+          renglones.push({
+            ...comun, destino: 'por_verificar',
+            motivo: `${piso}. El departamento salió de la dirección que trae la `
+              + `ficha —«${texto(direccion, 120)}»— y ese lector todavía no se `
+              + 'ha comparado contra una ficha real: confírmelo antes de descartar.',
+          })
+          continue
+        }
         renglones.push({
           ...comun, destino: 'excluido',
-          motivo: `${fila.cuantia_cop.toLocaleString('es-CO')} COP: por debajo `
-            + `del piso de ${pisoDeZona(zona.departamento).toLocaleString('es-CO')} `
-            + `de ${zona.departamento} (${ETIQUETA_ZONA[zonaDe(zona.departamento)]}), `
-            + `leído ${zona.origen === 'ficha' ? 'en la ficha' : 'del nombre de la entidad'}`,
+          motivo: `${piso}, leído `
+            + `${zona.origen === 'ficha' ? 'en la ficha' : 'del nombre de la entidad'}`,
         })
         continue
       }

@@ -11,8 +11,8 @@ import { describe, it, expect } from 'vitest'
 import {
   MAX_FILAS_LOTE, noticeUidValido, urlFichaDe, validarFila, noticeUidDeUrl,
   claveEntidadReferencia, indicePorNoticeUid, planearLote,
-  PISO_MINIMO_COP, PISO_MAXIMO_COP, MAX_FICHAS_TURNO,
-  desdeDelLote,
+  PISO_MINIMO_COP, PISO_MAXIMO_COP, MAX_FICHAS_TURNO, LA_FICHA_DECIDE_EL_PISO,
+  desdeDelLote, fichasDelMensaje,
   type DocExistente, type LoteCrudo,
 } from '../puertaLote'
 import { PISO_POR_ZONA_COP } from '../semaforo'
@@ -196,6 +196,26 @@ describe('puerta · los dos identificadores y el puente', () => {
       .toBe(claveEntidadReferencia('ALCALDIA DE CHIA', 'mc 100 2026'))
   })
 
+  it('un punto o un espacio al final del número NO es otro proceso', () => {
+    // El par real del Radar vivo: `C_O.IP_001_2026` y `C_O.IP_001_2026.`, la
+    // misma entidad y el mismo objeto, con un punto de más.
+    const e = 'EMPRESA MUNICIPAL DE MAQUINARIA, TRANSPORTE Y SERVICIOS'
+    const base = claveEntidadReferencia(e, 'C_O.IP_001_2026')
+    for (const n of ['C_O.IP_001_2026.', 'C_O.IP_001_2026 ', 'C_O.IP_001_2026-', ' C_O.IP_001_2026']) {
+      expect(claveEntidadReferencia(e, n), n).toBe(base)
+    }
+  })
+
+  it('y el cruce de la bandeja los reconoce como el mismo', () => {
+    const bandeja = indicePorNoticeUid([{
+      id: 'viejo', numero_proceso: 'MC-100-2026.', entidad: 'ALCALDIA DE CHIA',
+      url_proceso: null,
+    }])
+    const p = planearLote(lote([fila()]), bandeja)
+    expect(p.ya_estaban).toBe(1)
+    expect(p.renglones[0].ya_estaba_en).toBe('viejo')
+  })
+
   it('DOS candidatos por la clave de respaldo NO deciden: van a verificar', () => {
     // La clave es aproximada por construcción. Cuando empata con más de uno,
     // elegir sería adivinar: la instrucción manda mostrarlos a la persona.
@@ -347,8 +367,39 @@ describe('puerta · el plan, fila por fila', () => {
         { 'CO1.NTC.11408169': { direccion_ejecucion: 'Calle 50 # 10-20, Medellín' } },
       )
       expect(p.renglones[0].departamento).toBe('Antioquia')
+    })
+
+    it('una zona leída SOLO en la ficha no descarta sola: queda por verificar', () => {
+      // El interruptor `LA_FICHA_DECIDE_EL_PISO` (82, 27-dic-2026): el lector
+      // de fichas todavía no se ha comparado contra una ficha real, así que
+      // una dirección mal leída no puede sacar un proceso en silencio.
+      expect(LA_FICHA_DECIDE_EL_PISO).toBe(false)
+      const p = planearLote(
+        lote([fila({ cuantia_cop: 30_000_000 })]), BANDEJA_VACIA,
+        { 'CO1.NTC.11408169': { direccion_ejecucion: 'Calle 50 # 10-20, Medellín' } },
+      )
+      expect(p.excluidos).toBe(0)
+      expect(p.por_verificar).toBe(1)
+      // Lo leído, a la vista de quien decide.
+      expect(p.renglones[0].motivo).toContain('Calle 50 # 10-20, Medellín')
+      expect(p.renglones[0].motivo).toContain('piso de 80.000.000')
+    })
+
+    it('pero una ficha que ADMITE sí decide: ahí nunca hubo duda', () => {
+      const p = planearLote(
+        lote([fila({ cuantia_cop: 120_000_000 })]), BANDEJA_VACIA,
+        { 'CO1.NTC.11408169': { direccion_ejecucion: 'Calle 50 # 10-20, Medellín' } },
+      )
+      expect(p.nuevos).toBe(1)
+      expect(p.renglones[0].departamento).toBe('Antioquia')
+    })
+
+    it('la zona del NOMBRE DE LA ENTIDAD sí descarta: ese camino está medido', () => {
+      const p = planearLote(
+        lote([fila({ cuantia_cop: 30_000_000, entidad: 'MUNICIPIO DE TURBO' })]),
+        BANDEJA_VACIA)
       expect(p.excluidos).toBe(1)
-      expect(p.renglones[0].motivo).toContain('en la ficha')
+      expect(p.renglones[0].motivo).toContain('del nombre de la entidad')
     })
 
     it('un lugar que está en varios departamentos no resuelve, y lo dice', () => {
@@ -581,5 +632,46 @@ describe('turno sin novedades, turno roto y turno mudo', () => {
     expect(desdeDelLote({ cobertura: [null, 7, { desde_iso: 5 }] })).toBeNull()
     expect(desdeDelLote({ cobertura: [{ desde_iso: '2026-01-02T00:00:00-05:00' }] }))
       .toBe('2026-01-02T00:00:00-05:00')
+  })
+})
+
+describe('puerta · las fichas que la extensión leyó', () => {
+  // El mensaje viene de afuera: lo que se prueba es lo torcido.
+
+  it('arma el mapa por identificador del aviso', () => {
+    const m = fichasDelMensaje({
+      fichas: [
+        { id_secop: 'CO1.NTC.1', direccion_ejecucion: 'Calle 6 No. 2-10, Gachancipá' },
+        { id_secop: 'CO1.NTC.2', direccion_ejecucion: null },
+      ],
+    })
+    expect(m['CO1.NTC.1'].direccion_ejecucion).toBe('Calle 6 No. 2-10, Gachancipá')
+    expect(m['CO1.NTC.2'].direccion_ejecucion).toBeNull()
+  })
+
+  it('descarta en silencio lo que no tiene la forma del contrato', () => {
+    const m = fichasDelMensaje({
+      fichas: [
+        null, 'no soy un objeto', 42,
+        { direccion_ejecucion: 'sin identificador' },
+        { id_secop: '', direccion_ejecucion: 'identificador vacío' },
+        { id_secop: 'CO1.NTC.3', direccion_ejecucion: { calle: 'un objeto' } },
+      ],
+    })
+    expect(Object.keys(m)).toEqual(['CO1.NTC.3'])
+    // Una dirección que no es texto vale «no se sabe», no un texto inventado.
+    expect(m['CO1.NTC.3'].direccion_ejecucion).toBeNull()
+  })
+
+  it('un mensaje sin fichas da un mapa vacío, no un error', () => {
+    for (const d of [{}, { fichas: null }, { fichas: 'nada' }, { fichas: [] }]) {
+      expect(fichasDelMensaje(d)).toEqual({})
+    }
+  })
+
+  it('con el mapa vacío, planearLote se comporta igual que sin fichas', () => {
+    const l = lote([fila({ cuantia_cop: 30_000_000, entidad: SIN_LUGAR })])
+    expect(planearLote(l, BANDEJA_VACIA, fichasDelMensaje({})))
+      .toEqual(planearLote(l, BANDEJA_VACIA))
   })
 })
