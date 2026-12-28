@@ -172,8 +172,24 @@ export const LIMITE_PAGINA = 50_000
  */
 export const LIMITE_IMPLICITO_PELIGROSO = 1_000
 
-/** Días de solape por defecto de la ventana incremental. */
-export const DIAS_SOLAPE_DEFECTO = 45
+/**
+ * Días de solape por defecto de la ventana incremental.
+ *
+ * ── 14, Y SE QUEDA EN 14 (decisión de Giovanny, 27-dic-2026) ────────────────
+ * El valor de diseño era 45 y el plan decía «vuelve a 45 después de la primera
+ * cosecha». No vuelve. Producción lleva 14 desde el principio y lo medido el
+ * 27-dic dice que alcanza: **del 16-nov al 12-dic no falta en el Radar ningún
+ * proceso publicado, todavía abierto y que pase las reglas de hoy**. Tampoco se
+ * baja a 8 ni a 1: la fuente llega 4 a 5 días tarde, así que recortar más
+ * empezaría a dejar huecos.
+ *
+ * Lo que 45 iba a cubrir —que el dataset completa los registros semanas después
+ * de publicarlos— lo cubre desde el 27-dic la RELECTURA POR PORTAFOLIO
+ * (`portafoliosParaRefrescar`), que es mejor herramienta para eso: pregunta por
+ * los procesos que de verdad están en la bandeja, sin fecha de por medio, en
+ * vez de volver a cosechar un mes entero del país todos los días.
+ */
+export const DIAS_SOLAPE_DEFECTO = 14
 
 export type ModoIngesta = 'historico' | 'radar'
 
@@ -349,6 +365,64 @@ export function paramsConteo(opciones: OpcionesIngesta = {}): URLSearchParams {
 
 export function urlConteo(opciones: OpcionesIngesta = {}): string {
   return `${ENDPOINT_SECOP}?${paramsConteo(opciones).toString()}`
+}
+
+// ── Relectura por portafolio (27-dic-2026) ───────────────────────────────────
+
+/**
+ * Cuántos portafolios caben en un `in(...)`. El operador `in` de SoQL no tiene
+ * el tope de 30 de Firestore, pero la URL sí tiene un largo razonable: un
+ * identificador de portafolio ronda los 20 caracteres, así que 100 por consulta
+ * deja la URL cómodamente por debajo de los 4 KB.
+ */
+export const MAX_PORTAFOLIOS_POR_CONSULTA = 100
+
+/**
+ * Tope de filas por lote de relectura. Un portafolio tiene una fila por fase
+ * —las más largas rondan la docena—, así que 100 portafolios no deberían pasar
+ * de unas pocas centenas. Si un lote devuelve ESTE número exacto, la cosecha
+ * puede estar cortada y quien llama tiene que fallar, no asumir.
+ */
+export const LIMITE_RELECTURA = 5_000
+
+/**
+ * Parámetros de la relectura de unos portafolios concretos.
+ *
+ * SIN filtro de fecha, de departamento ni de modalidad: estos procesos YA están
+ * en el Radar porque alguna vez pasaron el filtro, y lo que se busca ahora es
+ * qué les pasó después. Volver a filtrarlos solo podría dejar fuera justo al
+ * que cambió (una entidad que corrige el departamento, por ejemplo).
+ */
+export function paramsPorPortafolios(
+  portafolios: readonly string[],
+): URLSearchParams {
+  const p = new URLSearchParams()
+  p.set('$where', clausulaIn('id_del_portafolio', portafolios))
+  p.set('$order', 'id_del_proceso ASC')
+  p.set('$limit', String(LIMITE_RELECTURA))
+  return p
+}
+
+export function urlPorPortafolios(portafolios: readonly string[]): string {
+  return `${ENDPOINT_SECOP}?${paramsPorPortafolios(portafolios).toString()}`
+}
+
+/**
+ * Los portafolios en lotes de `MAX_PORTAFOLIOS_POR_CONSULTA`.
+ *
+ * No confundir con `lotesDePortafolios` de `radarCorrida.ts`, que parte en
+ * lotes de 30 para el `in` de FIRESTORE. Este es para el `in` de SoQL, que
+ * aguanta más.
+ */
+export function lotesDeRelectura(
+  portafolios: readonly string[],
+  tamano: number = MAX_PORTAFOLIOS_POR_CONSULTA,
+): string[][] {
+  const out: string[][] = []
+  for (let i = 0; i < portafolios.length; i += tamano) {
+    out.push(portafolios.slice(i, i + tamano))
+  }
+  return out
 }
 
 /**

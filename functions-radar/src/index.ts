@@ -79,6 +79,7 @@ import { createHash } from 'node:crypto'
 import {
   urlIngesta, urlConteo, cabecerasConsulta, ventanaIngesta,
   verificarCosecha, LIMITE_PAGINA, MODO_INGESTA_DEFECTO,
+  urlPorPortafolios, lotesDeRelectura, LIMITE_RELECTURA,
 } from '../../src/utils/sigp/secopConsulta'
 import { ingerirSecop, construirResumenCorrida } from '../../src/utils/sigp/secopMapeo'
 import type { FilaSecop, LicitacionDetectada } from '../../src/utils/sigp/secopMapeo'
@@ -94,6 +95,7 @@ import {
   evaluarVentana, evaluarVolumen, cuantosCrearia, planearEscritura, construirRegistroCorrida,
   indiceAdopcion,
   marcaSiguiente, sellarParaEscritura, fechasATimestamp, avanzarEstadoRadar,
+  portafoliosParaRefrescar,
   resolverPorPortafolio,
   resumenLegible, ACTOR_RADAR, ESTADO_RADAR_INICIAL,
 } from '../../src/utils/sigp/radarCorrida'
@@ -222,6 +224,31 @@ async function traerCronogramas(
     filas.push(...(pagina as FilaCronograma[]))
   }
   return mapearCronogramaAbierto(filas)
+}
+
+/**
+ * Relee los portafolios que ya no caen en la ventana de publicación.
+ *
+ * Por qué existe: ver `portafoliosParaRefrescar`. Un lote que vuelve con el
+ * tope exacto de filas LANZA: puede estar cortado, y un refresco a medias que
+ * calla es peor que uno que no corre —la misma regla de `verificarCosecha`.
+ */
+async function releerPorPortafolio(
+  portafolios: readonly string[], token: string,
+): Promise<FilaSecop[]> {
+  const filas: FilaSecop[] = []
+  for (const lote of lotesDeRelectura(portafolios)) {
+    const pagina = await traer(urlPorPortafolios(lote), token)
+    if (!Array.isArray(pagina)) {
+      throw new Error('una página de la relectura no vino como lista')
+    }
+    if (pagina.length >= LIMITE_RELECTURA) {
+      throw new Error(`un lote de relectura devolvió ${pagina.length} filas `
+        + '(el tope): la cosecha puede estar cortada')
+    }
+    filas.push(...(pagina as FilaSecop[]))
+  }
+  return filas
 }
 
 /**
@@ -465,11 +492,41 @@ async function corridaDelRadar(): Promise<void> {
     })
   }
 
+  // ── 4-ter. Los vivos que ya salieron de la ventana (27-dic-2026) ──
+  //
+  // Segunda consulta al MISMO dataset, por portafolio y sin filtro de fecha.
+  // Ver `portafoliosParaRefrescar`: sin esto, una adenda que mueve el cierre o
+  // una cancelación no se veían nunca. Todo lo que vuelve entra por
+  // `soloRefresco`, que no crea documentos.
+  const cosechados = new Set<string>()
+  for (const f of filas) {
+    const pf = (f as Record<string, unknown>).id_del_portafolio
+    if (typeof pf === 'string' && pf !== '') cosechados.add(pf)
+  }
+  const seleccion = portafoliosParaRefrescar(existentes, hoyIso, cosechados)
+  let filasRelectura: FilaSecop[] = []
+  if (seleccion.portafolios.length > 0) {
+    filasRelectura = await releerPorPortafolio(seleccion.portafolios, token)
+  }
+  // Pasa por el MISMO clasificador, y las dos listas que salen se tratan igual:
+  // estos procesos ya están en el Radar, así que la familia no decide nada acá
+  // —solo decide nacimientos, y de acá no nace ninguno.
+  const relectura = ingerirSecop(filasRelectura, hash,
+    { terminos, negativos, vocabulario_version })
+  logger.info('radar: relectura de los vivos fuera de la ventana', {
+    portafolios: seleccion.portafolios.length,
+    candidatos: seleccion.candidatos,
+    recortados: seleccion.recortados,
+    filas: filasRelectura.length,
+  })
+
   // La identidad de los que SOLO REFRESCAN se resuelve en una llamada APARTE,
   // a proposito: metidos en la misma lista podrian cambiar el destino elegido
   // para una fase que SI califico, y la que no califica no manda.
   const resueltoRefresco = resolverPorPortafolio(
-    reporte.registros_solo_refresco, new Set(existentes.keys()), docIdPorPortafolio)
+    [...reporte.registros_solo_refresco, ...relectura.registros,
+      ...relectura.registros_solo_refresco],
+    new Set(existentes.keys()), docIdPorPortafolio)
 
   // ── 5. Guarda de volumen ──
   // ADOPCIÓN INVERSA: índice armado en memoria sobre la colección que ya se
@@ -489,6 +546,19 @@ async function corridaDelRadar(): Promise<void> {
         plan.adopciones.adoptados.filter(a => a.por === 'entidad_referencia').length,
       // Las dudosas son las que necesitan una persona: ni fusionadas ni creadas.
       dudosas: plan.adopciones.dudosas,
+    })
+  }
+  const rep = plan.republicados
+  if (rep.actualizados.length > 0 || rep.nacidos.length > 0 || rep.marcados.length > 0) {
+    // Queda en el registro de la corrida porque es lo que explica, meses
+    // después, por qué un número de proceso aparece una sola vez habiéndose
+    // publicado dos.
+    logger.info('radar: re-publicaciones', {
+      actualizados: rep.actualizados.length,
+      nacidos: rep.nacidos.length,
+      marcados: rep.marcados.length,
+      detalle: [...rep.actualizados.slice(0, 10), ...rep.nacidos.slice(0, 10),
+        ...rep.marcados.slice(0, 10)],
     })
   }
   if (plan.refresco_fuera_de_filtro.refrescados > 0
