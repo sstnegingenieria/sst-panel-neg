@@ -492,7 +492,49 @@ async function corridaDelRadar(): Promise<void> {
     })
   }
 
-  // ── 4-ter. Los vivos que ya salieron de la ventana (27-dic-2026) ──
+  // ── 5. Guarda de volumen — ANTES de pedirle nada más a la fuente ──
+  //
+  // El orden importa y es el criterio del plazo de manifestación: si la corrida no va
+  // a escribir, tampoco hay por qué pedir nada. La guarda se calcula con lo que
+  // YA se tiene —la cosecha de la ventana resuelta por portafolio— y no depende
+  // en nada de la relectura: `evaluarVolumen` cuenta `resuelto.registros`, que
+  // son nacimientos, y de la relectura no nace ningún documento. Así una
+  // corrida detenida no gasta las consultas de la relectura ni el minuto que
+  // tardan contra el tiempo límite de los 540 s.
+  //
+  // ADOPCIÓN INVERSA: índice armado en memoria sobre la colección que ya se
+  // leyó entera, igual que `docIdPorPortafolio`. Cuesta un recorrido y evita
+  // que el radar duplique lo que una persona ya metió por el botón.
+  const adopcion = indiceAdopcion(existentes)
+
+  // Sobre lo RESUELTO, no sobre lo ingerido: contar las dos fases de una misma
+  // licitacion como dos nacimientos inflaria la guarda justo cuando el arreglo
+  // esta haciendo su trabajo.
+  const volumen = evaluarVolumen(
+    cuantosCrearia({ registros: resuelto.registros }, new Set(existentes.keys()), hoyIso,
+      adopcion),
+    ventana,
+    { autorizado_manual: estado.autorizado_manual === true },
+  )
+
+  if (!volumen.procede || !reporte.puede_escribir) {
+    // El plan se arma igual —aunque no se escriba— para que la corrida detenida
+    // deje cuántos excluyó el piso de presupuesto. Acá se arma SIN relectura,
+    // que es justamente lo que no se pidió: lo que reporta es lo que cosechó.
+    const resueltoSinRelectura = resolverPorPortafolio(
+      reporte.registros_solo_refresco, new Set(existentes.keys()), docIdPorPortafolio)
+    const planDetenido = planearEscritura(
+      resuelto.registros, existentes, hoyIso, resueltoSinRelectura.registros, adopcion)
+    const motivo = volumen.motivo ?? reporte.senales.join(' · ')
+    const registro = construirRegistroCorrida(resumen, volumen, null,
+      marcaSiguiente(ventana, false, estado.marca), planDetenido.excluidos_por_piso,
+      planDetenido.refresco_fuera_de_filtro, planDetenido.nacieron_vencidas)
+    await refEscritura(db, RUTA_ESTADO_RADAR).set(avanzarEstadoRadar(estado, registro), { merge: false })
+    logger.warn('radar: NO se escribió', { motivo, sugerencia: volumen.sugerencia })
+    return
+  }
+
+  // ── 6. Los vivos que ya salieron de la ventana (27-dic-2026) ──
   //
   // Segunda consulta al MISMO dataset, por portafolio y sin filtro de fecha.
   // Ver `portafoliosParaRefrescar`: sin esto, una adenda que mueve el cierre o
@@ -528,14 +570,7 @@ async function corridaDelRadar(): Promise<void> {
       ...relectura.registros_solo_refresco],
     new Set(existentes.keys()), docIdPorPortafolio)
 
-  // ── 5. Guarda de volumen ──
-  // ADOPCIÓN INVERSA: índice armado en memoria sobre la colección que ya se
-  // leyó entera, igual que `docIdPorPortafolio`. Cuesta un recorrido y evita
-  // que el radar duplique lo que una persona ya metió por el botón.
-  const adopcion = indiceAdopcion(existentes)
-
-  // El plan es puro y se arma antes de la guarda para que también una corrida
-  // detenida deje cuántos excluyó el piso de presupuesto.
+  // ── 7. El plan de escritura ──
   const plan = planearEscritura(
     resuelto.registros, existentes, hoyIso, resueltoRefresco.registros, adopcion)
   if (plan.adopciones.adoptados.length > 0 || plan.adopciones.dudosas.length > 0) {
@@ -566,27 +601,7 @@ async function corridaDelRadar(): Promise<void> {
     logger.info('radar: refrescados fuera del filtro de nacimiento', plan.refresco_fuera_de_filtro)
   }
 
-  // Sobre lo RESUELTO, no sobre lo ingerido: contar las dos fases de una misma
-  // licitacion como dos nacimientos inflaria la guarda justo cuando el arreglo
-  // esta haciendo su trabajo.
-  const volumen = evaluarVolumen(
-    cuantosCrearia({ registros: resuelto.registros }, new Set(existentes.keys()), hoyIso,
-      adopcion),
-    ventana,
-    { autorizado_manual: estado.autorizado_manual === true },
-  )
-
-  if (!volumen.procede || !reporte.puede_escribir) {
-    const motivo = volumen.motivo ?? reporte.senales.join(' · ')
-    const registro = construirRegistroCorrida(resumen, volumen, null,
-      marcaSiguiente(ventana, false, estado.marca), plan.excluidos_por_piso,
-      plan.refresco_fuera_de_filtro, plan.nacieron_vencidas)
-    await refEscritura(db, RUTA_ESTADO_RADAR).set(avanzarEstadoRadar(estado, registro), { merge: false })
-    logger.warn('radar: NO se escribió', { motivo, sugerencia: volumen.sugerencia })
-    return
-  }
-
-  // ── 5-bis. El plazo de manifestación, del dato abierto (27-dic-2026) ──
+  // ── 7-bis. El plazo de manifestación, del dato abierto (27-dic-2026) ──
   //
   // Segunda consulta, a OTRO dataset (`f3ev-294c`), y va DESPUÉS de la guarda
   // de volumen a proposito: si la corrida no va a escribir, tampoco hay por que
@@ -695,7 +710,7 @@ async function corridaDelRadar(): Promise<void> {
     return salida
   }
 
-  // ── 6. Escritura idempotente ──
+  // ── 8. Escritura idempotente ──
 
   for (const grupo of trozos(porCrear, LOTE_ESCRITURA)) {
     const lote = db.batch()
@@ -787,7 +802,7 @@ async function corridaDelRadar(): Promise<void> {
     await lote.commit()
   }
 
-  // ── 7. Registro de la corrida ──
+  // ── 9. Registro de la corrida ──
   const escritura = {
     creados: plan.crear.length,
     refrescados: plan.refrescar.length,
