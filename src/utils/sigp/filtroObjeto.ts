@@ -236,7 +236,7 @@ export const FAMILIAS_AJENAS: readonly FamiliaAjena[] = [
 ] as const
 
 /**
- * ANCLAS DEL OFICIO DE NEG
+ * ANCLAS DEL OFICIO DE NEG — EN DOS CLASES
  *
  * Sustantivos que dicen que el trabajo es sobre una EDIFICACIÓN o una
  * ESTRUCTURA nuestra. No son el léxico de NEG (ese dice qué se HACE:
@@ -244,21 +244,88 @@ export const FAMILIAS_AJENAS: readonly FamiliaAjena[] = [
  *
  * Su único papel es resolver la posición frente a una familia ajena. Un ancla
  * por sí sola no mete a nadie: si no hay familia ajena, el filtro no opina.
+ *
+ * ──────────────────────────────────────────────────────────────────────────
+ * POR QUÉ DOS CLASES (medición del 27-dic-2026)
+ * ──────────────────────────────────────────────────────────────────────────
+ *
+ * «Ascensores de las SEDES de la Presidencia», «extintores PARA LA SEDE
+ * administrativa», «aires acondicionados INSTALADOS EN LA CASA»: el edificio
+ * aparece, pero solo para decir DÓNDE está el equipo. El trabajo sigue siendo
+ * el ascensor y el extintor. De los 19 «por verificar» que dejó la primera
+ * medición, 15 eran exactamente esto — el cajón de la duda se llenó de casos
+ * que no tenían ninguna duda.
+ *
+ * Una torre, una subestación, una cubierta o un UPS, en cambio, no son el
+ * lugar de nada: son cosas que NEG interviene. «Obras para la adecuación del
+ * ascensor en la TORRE DE CONTROL del aeropuerto» sí merece que alguien lea
+ * el alcance.
+ *
+ * De ahí la regla: una EDIFICACIÓN nombrada DESPUÉS de la familia ajena es el
+ * lugar y no rescata; un ancla de OBRA después de la familia deja la duda
+ * viva. Antes de la familia, las dos valen igual (el trabajo es nuestro y lo
+ * ajeno se nombra aguas abajo).
+ *
+ * `INSTALACION` en SINGULAR salió de la lista: no dice que el trabajo sea
+ * nuestro. «Instalación de redes de acueducto» es acueducto, y con esa palabra
+ * como ancla entraban dos procesos que no son de NEG (una red de acueducto en
+ * Belén de Bajirá y un suministro de asfalto para la malla vial de Bogotá).
+ * Queda `INSTALACIONES`, que sí nombra las instalaciones de un inmueble.
  */
-export const ANCLAS_NEG: readonly string[] = [
+export const ANCLAS_EDIFICACION: readonly string[] = [
   'SEDE', 'SEDES', 'EDIFICIO', 'EDIFICIOS', 'EDIFICACION', 'EDIFICACIONES',
-  'INSTALACION', 'INSTALACIONES', 'LOCATIVA', 'LOCATIVAS', 'PLANTA FISICA',
+  'INSTALACIONES', 'PLANTA FISICA', 'AULA', 'AULAS',
+] as const
+
+/**
+ * ANCLAS DE OBRA: la estructura o el sistema SOBRE EL QUE se trabaja.
+ *
+ * Una torre, una subestación, una cubierta o un UPS no son «el lugar donde
+ * está el ascensor»: son cosas que NEG interviene. Por eso, nombradas después
+ * de una familia ajena, dejan la duda viva en vez de cerrarla.
+ */
+export const ANCLAS_OBRA: readonly string[] = [
+  // `LOCATIVA`/`LOCATIVAS` va acá y no arriba a propósito: «mejoras
+  // locativas» nombra una INTERVENCIÓN, no un sitio.
+  'LOCATIVA', 'LOCATIVAS',
   // Pedidas por la medición contra el radar vivo: «MEJORAMIENTO Y ADECUACIÓN
   // DE LA INFRAESTRUCTURA FÍSICA, ELÉCTRICA, FIBRA ÓPTICA Y CLIMATIZACIÓN DEL
   // DATA CENTER» salía excluido ENTERO por la última palabra de una lista que
   // empieza por lo más nuestro que hay.
-  'INFRAESTRUCTURA FISICA', 'INFRAESTRUCTURA ELECTRICA', 'RED ELECTRICA',
+  // El PLURAL lo destapó la medición del 27-dic-2026: «ADECUACIÓN INTEGRAL DE
+  // INFRAESTRUCTURAS FÍSICAS, DOTACIÓN E INSTALACIÓN DE MOBILIARIO» ($717
+  // millones en Soacha) salía por los muebles porque el ancla estaba en
+  // singular. Un ancla que solo existe en una de sus dos formas es un error,
+  // no un criterio.
+  'INFRAESTRUCTURA FISICA', 'INFRAESTRUCTURAS FISICAS',
+  'INFRAESTRUCTURA ELECTRICA', 'INFRAESTRUCTURAS ELECTRICAS', 'RED ELECTRICA',
   'REDES ELECTRICAS', 'FIBRA OPTICA', 'UPS', 'PLANTA ELECTRICA',
   'CUBIERTA', 'CUBIERTAS', 'FACHADA', 'FACHADAS',
   'ANDEN', 'ANDENES', 'SARDINEL', 'SARDINELES', 'BORDILLO', 'BORDILLOS',
   'TORRE', 'TORRES', 'SUBESTACION', 'SUBESTACIONES',
-  'AULA', 'AULAS', 'BATERIA SANITARIA', 'BATERIAS SANITARIAS',
+  'BATERIA SANITARIA', 'BATERIAS SANITARIAS',
   'UNIDAD SANITARIA', 'UNIDADES SANITARIAS',
+] as const
+
+/** Las dos clases juntas, para cuando solo importa que haya ancla. */
+export const ANCLAS_NEG: readonly string[] = [
+  ...ANCLAS_EDIFICACION, ...ANCLAS_OBRA,
+] as const
+
+/**
+ * INSTALACIONES TECNOLÓGICAS
+ *
+ * Un datacenter, un centro de cómputo o un centro de datos **como
+ * instalación** es trabajo de NEG: eléctrico, climatización, UPS, obra civil
+ * del cuarto. Equipos sueltos de cómputo no — esos sí salen.
+ *
+ * Por eso esta lista no mete a nadie: solo impide que el objeto salga DIRECTO.
+ * Lo más lejos que llega un objeto que la nombra es «por verificar».
+ */
+export const INSTALACIONES_TECNOLOGICAS: readonly string[] = [
+  'DATACENTER', 'DATA CENTER', 'CENTRO DE COMPUTO', 'CENTROS DE COMPUTO',
+  'CENTRO DE DATOS', 'CENTROS DE DATOS',
+  'CENTRO DE CABLEADO', 'CENTROS DE CABLEADO',
 ] as const
 
 /**
@@ -303,6 +370,44 @@ function indiceDePalabra(norm: string, frase: string): number {
   if (norm === '' || frase === '') return -1
   const i = ` ${norm} `.indexOf(` ${frase} `)
   return i < 0 ? -1 : i
+}
+
+/**
+ * «TORRE B», «TORRE 2»: una torre con nombre de ALA es parte de un edificio.
+ *
+ * `TORRE` vive entre las anclas de OBRA porque una torre de
+ * telecomunicaciones o la torre de control de un aeropuerto son estructuras
+ * que NEG interviene. Pero «los ascensores de la TORRE B» nombra un ala de
+ * una sede: el mismo falso positivo que en su día obligó a sacar `TORRE` del
+ * léxico de NEG («una torre es un edificio tan a menudo como una
+ * estructura»). La letra o el número sueltos al lado son la señal: un ala se
+ * numera, una torre de control se describe.
+ */
+function indiceTorreDeAla(norm: string, desde: number): number {
+  const re = / TORRE (?:[A-Z]|\d{1,2})(?= |$)/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(` ${norm} `)) !== null) {
+    if (m.index > desde) return m.index
+  }
+  return -1
+}
+
+/** El menor índice entre varias frases que esté DESPUÉS de `desde`, o -1. */
+function primerIndiceDespues(
+  norm: string, frases: readonly string[], desde: number,
+): number {
+  // Barre apariciones sucesivas: la primera de la frase puede estar antes de
+  // `desde` y una segunda después («…SEDE … ascensores … SEDE administrativa»).
+  let menor = -1
+  const con = ` ${norm} `
+  for (const f of frases) {
+    let i = con.indexOf(` ${f} `)
+    while (i >= 0) {
+      if (i > desde && (menor < 0 || i < menor)) { menor = i; break }
+      i = con.indexOf(` ${f} `, i + 1)
+    }
+  }
+  return menor
 }
 
 /** El menor índice entre varias frases, o -1 si ninguna aparece. */
@@ -411,8 +516,18 @@ export function leerObjeto(objeto: string | null | undefined): LecturaObjeto {
   const idxConector = primerIndice(norm, CONECTORES_SUBORDINANTES)
   const idxAncla = primerIndice(norm, ANCLAS_NEG)
 
-  // 1. La familia viene después de un conector: va de paso.
-  if (idxConector >= 0 && idxFamilia > idxConector) {
+  // 1. La familia viene DESPUÉS de un conector Y lo que el conector subordina
+  //    cuelga de un trabajo nuestro: va de paso.
+  //
+  //    El ancla antes del conector es lo que hace honesta esta regla. Sin ella
+  //    bastaba un «y demás» o un «incluido» en cualquier parte de la frase
+  //    para rescatar una obra entera que no es nuestra: «obras para la
+  //    instalación de nuevas redes hidráulicas Y DEMÁS obras complementarias
+  //    del sistema de ACUEDUCTO» entraba, y es una red de acueducto. El
+  //    conector solo rescata lo que viene después de él cuando lo que viene
+  //    ANTES ya era de NEG — «adecuación del EDIFICIO, incluye ascensor».
+  if (idxConector >= 0 && idxFamilia > idxConector
+      && idxAncla >= 0 && idxAncla < idxConector) {
     return { ...LIMPIO, familia: familia.clave }
   }
 
@@ -421,18 +536,45 @@ export function leerObjeto(objeto: string | null | undefined): LecturaObjeto {
     return { ...LIMPIO, familia: familia.clave }
   }
 
-  // 3. Hay ancla, pero después. No alcanza para decidir.
-  if (idxAncla >= 0) {
+  // 3. Hay ancla, pero DESPUÉS de la familia. Acá decide la CLASE del ancla.
+  //
+  //    Una edificación nombrada después es el LUGAR donde está el equipo
+  //    («ascensores de las sedes»): no rescata, y además cierra el caso — el
+  //    sujeto de la frase es la familia ajena. Y cierra incluso si también
+  //    aparece un ancla de obra, porque la edificación es la que explica por
+  //    qué se nombra («ascensores ubicados en la TORRE B de la SEDE
+  //    principal» es un servicio de ascensores, no una obra en una torre).
+  const idxSede = primerIndiceDespues(norm, ANCLAS_EDIFICACION, idxFamilia)
+  const idxAla = indiceTorreDeAla(norm, idxFamilia)
+  const idxEdificacion = idxSede >= 0 && idxAla >= 0
+    ? Math.min(idxSede, idxAla)
+    : Math.max(idxSede, idxAla)
+  const idxObra = primerIndiceDespues(norm, ANCLAS_OBRA, idxFamilia)
+
+  if (idxEdificacion < 0 && idxObra >= 0) {
     return {
       veredicto: 'por_verificar',
       familia: familia.clave,
-      motivo: `habla de ${familia.nombre} y también de una edificación: hay que leer el alcance`,
+      motivo: `habla de ${familia.nombre} y también de una estructura que NEG sí interviene: hay que leer el alcance`,
       es_interventoria: false,
       ilegible: false,
     }
   }
 
-  // 4. La familia ajena es el sujeto.
+  // 4. La familia ajena es el sujeto. Última parada: un datacenter o un centro
+  //    de cómputo NOMBRADO COMO INSTALACIÓN nunca sale directo — NEG trabaja
+  //    ahí (eléctrico, climatización, UPS, obra del cuarto). Equipos sueltos
+  //    de cómputo sí salen: para eso la frase tiene que nombrar el centro.
+  if (primerIndice(norm, INSTALACIONES_TECNOLOGICAS) >= 0) {
+    return {
+      veredicto: 'por_verificar',
+      familia: familia.clave,
+      motivo: 'nombra un centro de cómputo o datacenter como instalación: NEG sí trabaja ahí, hay que leer el alcance',
+      es_interventoria: false,
+      ilegible: false,
+    }
+  }
+
   return {
     veredicto: 'fuera_por_objeto',
     familia: familia.clave,

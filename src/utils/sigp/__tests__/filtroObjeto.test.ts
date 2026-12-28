@@ -44,13 +44,108 @@ describe('filtro por objeto · el caso que motivó el diseño', () => {
     expect(r.veredicto).toBe('adentro')
   })
 
-  it('el ancla DESPUÉS de la familia no alcanza: por verificar', () => {
-    // No es trampa ni descuido: con este orden el texto no dice si el trabajo
-    // es el ascensor o la sede. Elegir sería adivinar.
+  it('una EDIFICACIÓN después de la familia es el lugar, no el trabajo: SALE', () => {
+    // La primera medición dejaba esto en «por verificar» y el relevo lo
+    // corrigió el 27-dic-2026: «ascensores DE LAS SEDES» es un servicio de
+    // ascensores. La sede dice dónde están, no qué se hace.
     const r = leerObjeto('MANTENIMIENTO DE ASCENSORES DE LA SEDE NORTE')
+    expect(r.veredicto).toBe('fuera_por_objeto')
+    expect(r.familia).toBe('ascensores')
+  })
+
+  it('un ancla de OBRA después de la familia sí deja la duda viva', () => {
+    // La torre de control de un aeropuerto no es «el lugar del ascensor»:
+    // es una estructura que NEG interviene. Acá alguien tiene que leer.
+    const r = leerObjeto(
+      'REALIZAR LAS OBRAS PARA LA ADECUACION ASCENSOR EN TORRE DE CONTROL DEL AEROPUERTO',
+    )
     expect(r.veredicto).toBe('por_verificar')
     expect(r.familia).toBe('ascensores')
     expect(r.motivo).toContain('leer el alcance')
+  })
+
+  it('con edificación Y ancla de obra después, manda la edificación: SALE', () => {
+    // «Torre B de la sede principal» es un ala del edificio, no una torre de
+    // telecomunicaciones: lo que explica por qué se nombra es la sede.
+    const r = leerObjeto(
+      'REVISION ANUAL PARA LA CERTIFICACION DE LOS ASCENSORES, UBICADOS EN LA '
+      + 'TORRE B DE LA SEDE PRINCIPAL Y TORRE C',
+    )
+    expect(r.veredicto).toBe('fuera_por_objeto')
+  })
+
+  it('`INSTALACION` en singular dejó de ser ancla', () => {
+    // «Instalación de redes de acueducto» es acueducto. Con esa palabra como
+    // ancla entraban obras que no son de NEG.
+    const r = leerObjeto(
+      'OBRAS PARA LA OPTIMIZACION E INSTALACION DE NUEVAS REDES HIDRAULICAS Y '
+      + 'DEMAS OBRAS COMPLEMENTARIAS DEL SISTEMA DE ACUEDUCTO DEL CORREGIMIENTO',
+    )
+    expect(r.veredicto).toBe('fuera_por_objeto')
+    expect(r.familia).toBe('acueducto')
+  })
+
+  it('el conector no rescata si lo de ANTES no era nuestro', () => {
+    // «Suministro de asfalto …, incluido el acompañamiento técnico … de la
+    // malla vial»: el conector está, pero el trabajo principal es el asfalto.
+    const r = leerObjeto(
+      'SUMINISTRO DE EMULSION ASFALTICA, INCLUIDO EL ACOMPAÑAMIENTO TECNICO '
+      + 'PARA EL MANTENIMIENTO DE LA MALLA VIAL DE LA LOCALIDAD',
+    )
+    expect(r.veredicto).toBe('fuera_por_objeto')
+    expect(r.familia).toBe('vias')
+  })
+
+  it('«TORRE B» sin sede al lado también es un ala de edificio: SALE', () => {
+    const r = leerObjeto(
+      'ADQUISICION E INSTALACION DE LOS ASCENSORES DE LA TORRE B Y DE UNA PLATAFORMA',
+    )
+    expect(r.veredicto).toBe('fuera_por_objeto')
+  })
+
+  it('«INFRAESTRUCTURAS FÍSICAS» en plural ancla igual que el singular', () => {
+    // Medición del 27-dic-2026: $717 millones en Soacha salían por los
+    // muebles porque el ancla solo existía en singular.
+    const r = leerObjeto(
+      'ADECUACION INTEGRAL DE INFRAESTRUCTURAS FISICAS, DOTACION E '
+      + 'INSTALACION DE MOBILIARIO PARA LAS INSTITUCIONES EDUCATIVAS',
+    )
+    expect(r.veredicto).toBe('adentro')
+    expect(r.familia).toBe('mobiliario')
+  })
+
+  it('`INSTALACIONES` en plural sigue siendo ancla', () => {
+    const r = leerObjeto('MANTENIMIENTO DE LAS INSTALACIONES Y DE SU ASCENSOR')
+    expect(r.veredicto).toBe('adentro')
+  })
+})
+
+describe('filtro por objeto · datacenter y centros de cómputo', () => {
+  // Regla del relevo (27-dic-2026): un datacenter, un centro de cómputo o un
+  // centro de datos COMO INSTALACIÓN nunca sale directo — NEG trabaja ahí.
+  // Equipos sueltos de cómputo, sí.
+
+  it('la infraestructura de los centros de cómputo queda por verificar', () => {
+    const r = leerObjeto(
+      'MANTENIMIENTO PREVENTIVO Y CORRECTIVO DE LA INFRAESTRUCTURA '
+      + 'TECNOLOGICA DE LOS CENTROS DE COMPUTO DE LA FAC',
+    )
+    expect(r.veredicto).toBe('por_verificar')
+    expect(r.motivo).toContain('centro de cómputo')
+  })
+
+  it('equipos sueltos de cómputo siguen saliendo', () => {
+    const r = leerObjeto('ADQUISICION DE COMPUTADORES E IMPRESORAS PARA LA ENTIDAD')
+    expect(r.veredicto).toBe('fuera_por_objeto')
+    expect(r.familia).toBe('computo')
+  })
+
+  it('el datacenter con UPS y subestación queda por verificar', () => {
+    const r = leerObjeto(
+      'MANTENIMIENTO DE LOS SISTEMAS DE AIRES ACONDICIONADOS, UPS, GENERADORES '
+      + 'Y SUBESTACION DEL DATACENTER DE LA FAC',
+    )
+    expect(r.veredicto).toBe('por_verificar')
   })
 })
 

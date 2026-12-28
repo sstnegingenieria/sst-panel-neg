@@ -167,7 +167,12 @@ describe('puerta · el rastro del turno', () => {
       turno_id: 't',
       procesos: [{
         id_secop: 'CO1.NTC.9', referencia: 'X-1', referencia_sin_fase: 'X-1',
-        entidad: 'E', descripcion: 'MANTENIMIENTO DE ASCENSORES DE LA SEDE',
+        entidad: 'E',
+        // Una torre de control NO es «el lugar del ascensor»: es una
+        // estructura que NEG interviene. Por eso queda por verificar, y por
+        // eso sirve de caso para la duda (desde el 27-dic-2026 «ascensores
+        // de la sede» SALE: la sede solo dice dónde está el equipo).
+        descripcion: 'OBRAS PARA LA ADECUACION ASCENSOR EN TORRE DE CONTROL',
         palabra_origen: 'mantenimiento',
       }],
     }, indicePorNoticeUid([])).renglones[0]

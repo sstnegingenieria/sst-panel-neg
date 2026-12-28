@@ -1190,7 +1190,11 @@ describe('codigo_en_secundarios — el cajon de menor confianza', () => {
       'ADQUISICION E INSTALACION DE LOS ASCENSORES DE LA TORRE B Y DE UNA PLATAFORMA',
       TERMINOS_NEG, sec(['72101500', '81101500']))
     expect(c.veredicto).toBe('no')
-    expect(c.senal).toBe('codigo_fuera_de_familia')
+    // La SEÑAL cambio el 27-dic-2026 y la causa nueva es mas honesta: antes
+    // salia por el codigo UNSPSC (el objeto pasaba limpio porque veia
+    // `INSTALACION` como ancla); ahora sale por lo que de verdad dice la
+    // frase —son ascensores de un ala de edificio—. El veredicto es el mismo.
+    expect(c.senal).toBe('objeto_fuera_de_alcance')
   })
 
   it('las palabras de estructura valen SUELTAS, como vienen en la fuente', () => {
