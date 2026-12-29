@@ -254,14 +254,21 @@ describe('ACTO 1b — el criterio de retiro refleja el de entrada (instruccion 2
     expect(hoy(null, CON_LEXICO)).toBe(true)
   })
 
+  it('obra sobre una edificacion con codigo ajeno NO se retira: hoy entraria a «Por verificar»', () => {
+    expect(hoy(FUERA, CON_LEXICO)).toBe(true)
+  })
+
   it('⚠ LA AMPLIACION, dicha de frente: codigo fuera de familia con texto que SI pega se retira', () => {
     // El criterio viejo lo CONSERVABA (su texto pegaba). Hoy no entraria —el
     // codigo manda y esta fuera—, asi que el criterio nuevo lo retira. Es una
     // ampliacion real del conjunto, no un efecto colateral, y por eso el
-    // dry-run la reporta en su propia linea.
-    expect(hoy(FUERA, CON_LEXICO)).toBe(false)
+    // dry-run la reporta en su propia linea. El objeto NO es obra sobre una
+    // edificacion: esos se quedan, ver el caso de arriba.
+    const DE_EQUIPOS = 'MANTENIMIENTO DE EQUIPOS E INFRAESTRUCTURA FISICA'
+    expect(hoy(null, DE_EQUIPOS)).toBe(true)
+    expect(hoy(FUERA, DE_EQUIPOS)).toBe(false)
     const plan = planRetirarPorLexico(
-      [{ id: 'd1', objeto: CON_LEXICO, estado: 'detectada', categoria_unspsc: FUERA }],
+      [{ id: 'd1', objeto: DE_EQUIPOS, estado: 'detectada', categoria_unspsc: FUERA }],
       (o, c) => hoy(c, o), 'RUIDO_LEXICO', ACTOR, AHORA)
     expect(plan.patches).toHaveLength(1)
   })

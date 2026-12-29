@@ -122,6 +122,16 @@ describe('bandeja: solo lo alcanzable', () => {
     expect(screen.queryByText(/Próximos/)).toBeNull()
   })
 
+  it('el código ajeno con objeto de obra sale en su grupo «Por verificar»', async () => {
+    const base = proceso('TORRE', 20)
+    estado.licitaciones = [{ ...base, radar: { ...base.radar, senal: 'obra_con_codigo_ajeno' } }]
+    montar()
+    await waitFor(() => expect(screen.getByText('TORRE')).toBeTruthy())
+    expect(screen.getByRole('heading', { name: /^Por verificar/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Admitir' })).toBeTruthy()
+    expect(screen.queryByText('No hay procesos vigentes sin revisar.')).toBeNull()
+  })
+
   it('confirmado por una persona: sin marca', async () => {
     estado.licitaciones = [enDuda({ respuesta: 'publicado' })]
     montar()

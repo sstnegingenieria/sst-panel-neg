@@ -203,7 +203,8 @@ export default function Licitaciones() {
     () => repartirRadar(esColaDeEntrada ? filtradas : [], hoy, horasUtilesDia),
     [filtradas, esColaDeEntrada, hoy, horasUtilesDia],
   )
-  const hayEnRadar = radar.sinFecha.length + radar.vigentes.length + radar.noAlcanza.length
+  const hayEnRadar = radar.sinFecha.length + radar.vigentes.length
+    + radar.porVerificar.length + radar.noAlcanza.length
   // La sección de «llegaron tarde» también se muestra sin documentos en la
   // cola, cuando la última corrida dejó de crear alguno: la cifra de los que
   // llegan tarde no puede desaparecer porque ya no se creen.
@@ -810,6 +811,32 @@ export default function Licitaciones() {
               ocupado={guardando}
             />
           ))}
+
+          {/* ── Por verificar: código ajeno, objeto de obra ── */}
+          {radar.porVerificar.length > 0 && (
+            <section className="space-y-2 pt-4">
+              <h2 className="text-sm font-semibold text-gray-700">
+                Por verificar
+                <span className="ml-2 font-normal text-gray-400">{radar.porVerificar.length}</span>
+              </h2>
+              <p className="text-xs text-gray-500">
+                La entidad los publicó con un código que no es de NEG, pero el objeto habla de
+                obra en una edificación, una torre de comunicaciones o espacio público. Lee el
+                alcance y admite o descarta.
+              </p>
+              {radar.porVerificar.map(l => (
+                <Fila
+                  key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia}
+                  puedeGestionar={puedeGestionar} uidQueMira={user?.uid} enRadar
+                  onConfirmarSecop={puedeGestionar ? r => responderSecop(l, r) : undefined}
+                  onAdmitir={puedeGestionar ? () => setAdmitiendo(l) : undefined}
+                  onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
+                  onManifestacion={puedeGestionar ? iso => registrarManifestacion(l, iso) : undefined}
+                  ocupado={guardando}
+                />
+              ))}
+            </section>
+          )}
 
           {/* ── Plazo apretado ── */}
           {radar.noAlcanza.length > 0 && (

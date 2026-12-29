@@ -306,7 +306,7 @@ describe('clasificarProceso — los cuatro casos de la tabla', () => {
     // es un término de BLOQUEO y el texto ya no coincide, así que el ejemplo
     // dejó de servir para lo que el test prueba: se cambió el OBJETO, no la
     // expectativa. El caso vetado se prueba aparte, abajo.
-    const c = clasificarProceso('V1.81112200', 'MANTENIMIENTO DE LA INFRAESTRUCTURA FISICA DEL EDIFICIO', TERMINOS_NEG)
+    const c = clasificarProceso('V1.81112200', 'MANTENIMIENTO DE EQUIPOS E INFRAESTRUCTURA FISICA DEL EDIFICIO', TERMINOS_NEG)
     expect(c.veredicto).toBe('no')
     expect(c.senal).toBe('codigo_fuera_de_familia')
     // Pero NO se pierde la discrepancia: queda contada.
@@ -835,7 +835,7 @@ describe('agregado de la corrida', () => {
     const base: FilaSecop = {
       ...una('minima_limpia'),
       codigo_principal_de_categoria: 'V1.81112200',
-      descripci_n_del_procedimiento: 'MANTENIMIENTO Y ADECUACION DE LA INFRAESTRUCTURA FISICA',
+      descripci_n_del_procedimiento: 'MANTENIMIENTO DE EQUIPOS E INFRAESTRUCTURA FISICA',
     }
     const muchas: FilaSecop[] = []
     for (let i = 0; i < 40; i++) muchas.push({ ...base, id_del_proceso: `CO1.REQ.FAKE${i}` })
@@ -1214,7 +1214,7 @@ describe('codigo_en_secundarios — el cajon de menor confianza', () => {
     // Sin codigo secundario aceptado, hablar de antenas no basta: el texto de
     // telecom solo se consulta en la via del secundario.
     const c = clasificarProceso('V1.43221700',
-      'MANTENIMIENTO DE ANTENAS Y TORRES DE TELECOMUNICACIONES', TERMINOS_NEG, sec(['43211500']))
+      'MANTENIMIENTO DE ANTENAS DE TELECOMUNICACIONES', TERMINOS_NEG, sec(['43211500']))
     expect(c.veredicto).toBe('no')
     expect(c.senal).toBe('codigo_fuera_de_familia')
   })
@@ -1309,8 +1309,8 @@ describe('codigo_en_secundarios — el cajon de menor confianza', () => {
   it('sin secundarios, nada cambia respecto a antes', () => {
     const conLista = clasificarProceso('V1.72141100', OBJ_NEG, TERMINOS_NEG, sec([]))
     const sinLista = clasificarProceso('V1.72141100', OBJ_NEG, TERMINOS_NEG)
-    expect(conLista.senal).toBe('codigo_fuera_de_familia')
-    expect(sinLista.senal).toBe('codigo_fuera_de_familia')
+    expect(conLista.senal).toBe('obra_con_codigo_ajeno')
+    expect(sinLista.senal).toBe('obra_con_codigo_ajeno')
     expect(conLista.veredicto).toBe(sinLista.veredicto)
   })
 
@@ -1476,8 +1476,10 @@ describe('clases fuera del alcance de NEG — la puerta de salida', () => {
   it('LA FUGA DEL SECUNDARIO: una clase excluida no rescata por la puerta de atras', () => {
     // Principal fuera de familia + texto que coincide + secundario de la clase
     // excluida. Antes entraba como `probable` porque el secundario no pasaba por
-    // la lista; ahora ese secundario no vale como rescate.
-    const c = clasificarProceso('V1.90101600', OBJ_NEG, TERMINOS_NEG, {
+    // la lista; ahora ese secundario no vale como rescate. El objeto no es obra
+    // sobre una edificación, que se quedaría a la vista por su cuenta.
+    const c = clasificarProceso('V1.90101600',
+      'MANTENIMIENTO DE EQUIPOS E INFRAESTRUCTURA FISICA DE LA SEDE', TERMINOS_NEG, {
       secundarios: ['72151000'],
     })
     expect(c.veredicto).toBe('no')
@@ -1597,13 +1599,18 @@ describe('el filtro por objeto dentro del clasificador — la inversión de orde
     expect(c.familia_objeto).toBe('ascensores')
   })
 
-  it('NINGÚN objeto mete un proceso cuyo código no es de NEG', () => {
-    // La otra mitad de la asimetría. El objeto habla el idioma de NEG y el
-    // ancla está presente; el código sigue mandando para DEJAR AFUERA.
-    const c = clasificarProceso(
+  it('con un código ajeno, el objeto nunca da un «sí»: a lo sumo se queda a la vista', () => {
+    // La obra sobre una edificación no se bota por el código, pero tampoco se
+    // da por buena: entra para que alguien la lea.
+    const obra = clasificarProceso(
       'V1.43211500', 'MANTENIMIENTO DE LA CUBIERTA DEL EDIFICIO SEDE', TERMINOS_NEG)
-    expect(c.veredicto).toBe('no')
-    expect(c.senal).toBe('codigo_fuera_de_familia')
+    expect(obra.veredicto).toBe('probable')
+    expect(obra.senal).toBe('obra_con_codigo_ajeno')
+    // Y lo que no es obra sobre una edificación sigue fuera por código.
+    const equipos = clasificarProceso(
+      'V1.43211500', 'MANTENIMIENTO DE EQUIPOS DE LA SEDE', TERMINOS_NEG)
+    expect(equipos.veredicto).toBe('no')
+    expect(equipos.senal).toBe('codigo_fuera_de_familia')
   })
 
   it('el objeto ilegible no nace, y se distingue del que sí se decidió', () => {

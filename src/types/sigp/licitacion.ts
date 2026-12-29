@@ -403,6 +403,12 @@ export type SenalClasificacion =
    * la bandeja puede separarlo en vez de mezclarlo.
    */
   | 'codigo_en_secundarios'
+  /**
+   * El código es ajeno, pero el objeto es obra sobre una edificación, sobre una
+   * torre o estación de telecomunicaciones o sobre espacio público. Entra al
+   * Radar en el grupo «Por verificar»: alguien lo lee y decide.
+   */
+  | 'obra_con_codigo_ajeno'
   | 'codigo_fuera_de_familia'
   | 'texto_coincide'
   | 'sin_codigo_ni_texto'
@@ -989,6 +995,7 @@ export const SENAL_LABEL: Record<SenalClasificacion, string> = {
   codigo_en_clase_sin_texto: 'Código con adjudicación probada — el texto no dice nada',
   texto_coincide: 'El objeto coincide con el léxico',
   codigo_en_secundarios: 'Código en categoría secundaria',
+  obra_con_codigo_ajeno: 'El código es de otra cosa, el objeto parece obra de NEG',
   codigo_fuera_de_familia: 'Código fuera de la familia',
   codigo_en_clase_excluida: 'Clase fuera del alcance de NEG',
   texto_vetado: 'El objeto habla de algo que NEG no hace',
