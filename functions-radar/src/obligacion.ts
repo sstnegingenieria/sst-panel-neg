@@ -183,6 +183,7 @@ function proyectarProceso(
       url_proceso: texto(raw.url_proceso),
       cronograma,
       confirmacion_secop: raw.confirmacion_secop as DatosDePublicacion['confirmacion_secop'],
+      id_secop: texto(raw.id_secop),
     }),
     publicado_en_secop_el: typeof raw.publicado_en_secop_el === 'string'
       ? raw.publicado_en_secop_el : null,

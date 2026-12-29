@@ -46,7 +46,7 @@ import { noticeUidDeUrl, claveEntidadReferencia } from './puertaLote'
 // La regla de republicados es la MISMA que usa el botón. Vive aparte para que
 // no haya dos criterios de «esto ya está» que puedan divergir.
 import { indiceRepublicacion, resolverRepublicacion, diaEnPalabras } from './republicados'
-import { llevaAlIngreso, sinConfirmarEnSecop, yaSePublico } from './publicacionSecop'
+import { sinConfirmarEnSecop, tieneEnlaceDirecto, yaSePublico } from './publicacionSecop'
 import { fmtMoney } from './formato'
 import {
   SENAL_LABEL, esLicitacionActiva, ESTADOS_QUE_AVISAN, ESTADOS_FUENTE_DETENIDOS,
@@ -351,10 +351,6 @@ export const SUBCAMPOS_DE_PERSONA: Record<string, readonly string[]> = {
 export function preservandoLoDePersona(
   campo: string, antes: unknown, ahora: unknown,
 ): unknown {
-  // Un enlace que abre el proceso no se cambia por la página de ingreso: el
-  // dato abierto puede ir días atrás de lo que ya se comprobó.
-  if (campo === 'url_proceso' && typeof antes === 'string' && antes !== ''
-    && llevaAlIngreso(ahora as string) && !llevaAlIngreso(antes)) return antes
   const propios = SUBCAMPOS_DE_PERSONA[campo]
   if (!propios) return ahora
   if (antes === null || typeof antes !== 'object' || Array.isArray(antes)) return ahora
@@ -605,9 +601,16 @@ export function patchRadarSobreExistente(
   for (const campo of CAMPOS_REFRESCABLES) {
     const antes = (existente as Record<string, unknown>)[campo]
     // Lo que el origen trae, con las fechas de persona a salvo.
-    const ahora = preservandoLoDePersona(
+    let ahora = preservandoLoDePersona(
       campo, antes, (nuevo as Record<string, unknown>)[campo],
     )
+    // Un enlace que abre el proceso no se pierde porque el dato abierto vaya
+    // atrás. Solo mientras sea el MISMO aviso: al republicarse, manda el nuevo.
+    if (campo === 'url_proceso'
+      && (!existente.id_secop || existente.id_secop === nuevo.id_secop)
+      && tieneEnlaceDirecto(antes as string) && !tieneEnlaceDirecto(ahora as string)) {
+      ahora = antes
+    }
     if (!igual(antes, ahora)) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       ;(patch as any)[campo] = ahora

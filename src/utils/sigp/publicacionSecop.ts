@@ -44,6 +44,13 @@ export interface ConfirmacionSecop<T = unknown> {
   en: T
   /** Solo con «no aparece»: el 'YYYY-MM-DD' en que se vuelve a preguntar. */
   volver_a_preguntar: string | null
+  /** El aviso del dato abierto sobre el que se respondió: si el proceso se
+   *  republica, la respuesta deja de valer sin que nadie la borre. */
+  id_secop: string | null
+  /** La respondió la búsqueda, no una persona mirando. */
+  via?: 'buscador'
+  /** Lo que se había respondido antes de que el buscador lo encontrara. */
+  anterior?: ConfirmacionSecop<T>
 }
 
 export interface DatosDePublicacion {
@@ -51,7 +58,16 @@ export interface DatosDePublicacion {
   estado_fuente?: string | null
   url_proceso?: string | null
   cronograma?: { publicacion?: unknown } | null
-  confirmacion_secop?: Pick<ConfirmacionSecop, 'respuesta' | 'volver_a_preguntar'> | null
+  id_secop?: string | null
+  confirmacion_secop?: (Pick<ConfirmacionSecop, 'respuesta' | 'volver_a_preguntar'>
+    & { id_secop?: string | null }) | null
+}
+
+/** La respuesta guardada, si todavía habla del aviso que el documento tiene. */
+function respuestaVigente(l: DatosDePublicacion) {
+  const c = l.confirmacion_secop
+  if (!c) return null
+  return c.id_secop && l.id_secop && c.id_secop !== l.id_secop ? null : c
 }
 
 export const tieneEnlaceDirecto = (url: string | null | undefined): boolean =>
@@ -75,14 +91,14 @@ export function figuraComoBorrador(l: DatosDePublicacion): boolean {
 
 /** Figura como borrador y nadie ha dicho que ya está: los avisos llevan nota. */
 export const sinConfirmarEnSecop = (l: DatosDePublicacion): boolean =>
-  figuraComoBorrador(l) && l.confirmacion_secop?.respuesta !== 'publicado'
+  figuraComoBorrador(l) && respuestaVigente(l)?.respuesta !== 'publicado'
 
 export type SituacionSecop = 'sin_duda' | 'por_confirmar' | 'no_aparece'
 
 /** `no_aparece` caduca solo: llegado el día, se vuelve a preguntar. */
 export function situacionEnSecop(l: DatosDePublicacion, hoyIso: string): SituacionSecop {
   if (!sinConfirmarEnSecop(l)) return 'sin_duda'
-  const c = l.confirmacion_secop
+  const c = respuestaVigente(l)
   return c?.respuesta === 'no_aparece' && !!c.volver_a_preguntar && hoyIso < c.volver_a_preguntar
     ? 'no_aparece' : 'por_confirmar'
 }
@@ -102,6 +118,7 @@ export function patchConfirmacionSecop<T>(
   actor: { uid: string; nombre?: string | null },
   ahora: T,
   hoyIso: string,
+  idSecop: string | null,
 ) {
   const confirmacion_secop: ConfirmacionSecop<T> = {
     respuesta,
@@ -109,6 +126,7 @@ export function patchConfirmacionSecop<T>(
     por_nombre: actor.nombre ?? '',
     en: ahora,
     volver_a_preguntar: respuesta === 'no_aparece' ? volverAPreguntarEl(hoyIso) : null,
+    id_secop: idSecop,
   }
   return { confirmacion_secop, actualizado_por: actor.uid, actualizado_en: ahora }
 }

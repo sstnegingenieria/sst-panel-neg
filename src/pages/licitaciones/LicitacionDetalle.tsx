@@ -69,6 +69,7 @@ import {
   llevaAlIngreso, patchConfirmacionSecop, situacionEnSecop, TEXTO_PUBLICACION,
 } from '../../utils/sigp/publicacionSecop'
 import MarcaPorConfirmar from './MarcaPorConfirmar'
+import { isoEnBogota } from '../../utils/sigp/calendarioColombia'
 
 type LicDoc = Licitacion & { id: string }
 
@@ -392,13 +393,18 @@ export default function LicitacionDetalle() {
             )}
             <MarcaPorConfirmar numero={lic.numero_proceso} ocupado={aplicando}
               onResponder={puedeGestionar && user?.uid ? r => void persistir(
-                patchConfirmacionSecop(r, { uid: user.uid, nombre: user.nombre }, Timestamp.now(), hoy),
+                patchConfirmacionSecop(
+                  r, { uid: user.uid, nombre: user.nombre }, Timestamp.now(),
+                  isoEnBogota(new Date()), lic.id_secop),
                 'Respuesta guardada') : undefined} />
           </>
         )}
         {lic.confirmacion_secop?.respuesta === 'publicado' && (
           <p className="text-xs text-gray-500">
-            Confirmado en SECOP por {lic.confirmacion_secop.por_nombre || 'un usuario'}
+            {lic.confirmacion_secop.via === 'buscador'
+              ? 'Lo encontró el buscador, en el turno de '
+              : 'Confirmado en SECOP por '}
+            {lic.confirmacion_secop.por_nombre || 'un usuario'}
             {' · '}{fFecha(lic.confirmacion_secop.en)}
           </p>
         )}

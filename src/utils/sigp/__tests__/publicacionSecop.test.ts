@@ -58,16 +58,27 @@ describe('la respuesta de una persona', () => {
     expect(situacionEnSecop(con('no_aparece', '2027-01-04'), '2027-01-04')).toBe('por_confirmar')
   })
 
+  it('al republicarse, la respuesta del aviso viejo deja de valer', () => {
+    const l = {
+      ...borrador, id_secop: 'CO1.REQ.2',
+      confirmacion_secop: {
+        respuesta: 'publicado' as const, volver_a_preguntar: null, id_secop: 'CO1.REQ.1',
+      },
+    }
+    expect(situacionEnSecop(l, '2026-12-28')).toBe('por_confirmar')
+  })
+
   it('tres días hábiles saltan fin de semana y festivo', () => {
     // Jue 31-dic-2026 → lun 4, mar 5, mié 6 (el 1.º es festivo).
     expect(volverAPreguntarEl('2026-12-31')).toBe('2027-01-06')
   })
 
   it('queda con quién y cuándo', () => {
-    const p = patchConfirmacionSecop('no_aparece', { uid: 'u1', nombre: 'Ana' }, 'AHORA', '2026-12-28')
+    const p = patchConfirmacionSecop(
+      'no_aparece', { uid: 'u1', nombre: 'Ana' }, 'AHORA', '2026-12-28', 'CO1.REQ.1')
     expect(p.confirmacion_secop).toEqual({
       respuesta: 'no_aparece', por: 'u1', por_nombre: 'Ana', en: 'AHORA',
-      volver_a_preguntar: '2026-12-31',
+      volver_a_preguntar: '2026-12-31', id_secop: 'CO1.REQ.1',
     })
     expect(p.actualizado_por).toBe('u1')
   })
@@ -127,9 +138,18 @@ describe('se confirma solo', () => {
       .patch.publicado_en_secop_el).toBeUndefined()
   })
 
-  it('el radar no cambia un enlace directo por el de ingreso', () => {
-    expect(patchRadarSobreExistente(doc({ url_proceso: DIRECTO }), doc({}), '2026-12-29')
-      .patch.url_proceso).toBeUndefined()
+  it('el radar no pierde un enlace directo del mismo aviso', () => {
+    for (const url_proceso of [INGRESO, '']) {
+      expect(patchRadarSobreExistente(
+        doc({ url_proceso: DIRECTO, id_secop: 'R1' }), doc({ url_proceso, id_secop: 'R1' }),
+        '2026-12-29').patch.url_proceso).toBeUndefined()
+    }
+  })
+
+  it('pero al republicarse manda el del aviso nuevo', () => {
+    expect(patchRadarSobreExistente(
+      doc({ url_proceso: DIRECTO, id_secop: 'R1' }), doc({ id_secop: 'R2' }), '2026-12-29')
+      .patch.url_proceso).toBe(INGRESO)
   })
 
   it('el buscador lo encuentra: trae el enlace al que estaba en duda', () => {

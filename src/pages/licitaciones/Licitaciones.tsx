@@ -71,6 +71,7 @@ import {
 } from '../../utils/sigp/publicacionSecop'
 import type { RespuestaSecop } from '../../utils/sigp/publicacionSecop'
 import MarcaPorConfirmar from './MarcaPorConfirmar'
+import { isoEnBogota } from '../../utils/sigp/calendarioColombia'
 
 const fFecha = (ts: { toDate?: () => Date } | null | undefined): string => {
   const d = ts?.toDate?.()
@@ -415,7 +416,10 @@ export default function Licitaciones() {
     if (!user?.uid) return
     await persistirTriage(
       l,
-      patchConfirmacionSecop(r, { uid: user.uid, nombre: user.nombre }, Timestamp.now(), hoy),
+      // El día se toma al clic: una pestaña de ayer contaría desde ayer.
+      patchConfirmacionSecop(
+        r, { uid: user.uid, nombre: user.nombre }, Timestamp.now(),
+        isoEnBogota(new Date()), l.id_secop),
       r === 'publicado'
         ? `${l.numero_proceso} · confirmado como publicado`
         : `${l.numero_proceso} · pasa a «Próximos»; se vuelve a preguntar`,

@@ -27,7 +27,9 @@ import { diaEnPalabras } from './republicados'
 import { sinRecibirOfertas } from './faseSecop'
 import type { SinOfertas } from './faseSecop'
 import { ETIQUETA_FUERA_DE_ZONA, esZonaPrincipal } from './semaforo'
-import { demasiadoSinPublicar, situacionEnSecop } from './publicacionSecop'
+import {
+  demasiadoSinPublicar, sinConfirmarEnSecop, situacionEnSecop,
+} from './publicacionSecop'
 
 /** Licitación con su id de documento (lo que consume la UI). */
 export type LicitacionConId = Licitacion & { id: string }
@@ -132,7 +134,8 @@ export const CAPACIDAD_SEMANAL_DEFAULT = 5
 export function seccionDe(
   l: Pick<Licitacion, 'estado'>
     & Partial<Pick<Licitacion,
-      'radar' | 'migrado' | 'de_prueba' | 'cronograma' | 'fase_actual' | 'estado_fuente'>>,
+      'radar' | 'migrado' | 'de_prueba' | 'cronograma' | 'fase_actual' | 'estado_fuente'
+      | 'origen' | 'url_proceso' | 'id_secop' | 'confirmacion_secop'>>,
   hoy: string = isoLocal(new Date()),
 ): SeccionBandeja {
   // ── `migrado` SE EVALÚA PRIMERO, y el orden es el cambio (26-dic-2026) ─────
@@ -155,6 +158,9 @@ export function seccionDe(
     if (canceladoEnLaFuente(l)) return 'canceladas'
     // Lo vencido sale del Radar y de su contador: el Radar es lo que todavía
     // se puede alcanzar. No se borra ni cambia de estado: cambia de vista.
+    // Con la publicación en duda, las fechas son las previstas: no sacan a
+    // nadie del Radar hasta que alguien confirme.
+    if (sinConfirmarEnSecop(l)) return 'radar'
     return l.cronograma && fechaDeVencimiento({ ...l, cronograma: l.cronograma }, hoy) !== null
       ? 'vencidas' : 'radar'
   }
