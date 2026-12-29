@@ -166,7 +166,8 @@ describe('revisar', () => {
     for (const extra of [{ fecha_cierre_servidor: 1 }, { data: { fase_permiso: 'completado' } }]) {
       const p = await permiso({ pdf_cierre_url: null, pdf_cierre_storage_path: null, ...extra });
       await marcado(p, 'cierre_app_anterior');
-      expect(p.almacen.lecturas).toEqual([]);
+      // Solo abre pdf_url (una vez) para saber si está cortado; `marcado` corre dos.
+      expect(p.almacen.lecturas).toEqual([p.a.ruta, p.a.ruta]);
     }
   });
 

@@ -188,7 +188,11 @@ function linea({ id, datos, plan }) {
     const total = apertura.paginas + cierre.paginas_usadas.length;
     const cual = plan.aperturaElegida === 'vigente' ? 'vigente' : 'anterior';
     const fuera = plan.descartadas.length ? `; descartadas ${plan.descartadas.length}` : '';
-    return `${cabeza} SÍ  apertura ${cual} ${apertura.paginas} págs. + cierre (${forma}) = ${total}${fuera}`;
+    const { sello } = plan;
+    const marca = sello.estado === 'puesto'
+      ? `sello en pág. ${sello.pagina} → pág. ${sello.apunta_a}`
+      : `sello ${sello.estado} (${sello.motivo})`;
+    return `${cabeza} SÍ  apertura ${cual} ${apertura.paginas} págs. + cierre (${forma}) = ${total}${fuera}; ${marca}`;
   }
   if (plan.accion === 'revisar') {
     return `${cabeza} NO  revisar: ${plan.motivo}${plan.detalle ? ` (${plan.detalle})` : ''}`;
@@ -202,7 +206,14 @@ function resumen(planes) {
     const k = plan.accion === 'unir' ? 'unificable' : plan.accion === 'revisar' ? `revisar:${plan.motivo}` : plan.razon;
     cuenta[k] = (cuenta[k] || 0) + 1;
   }
-  return Object.entries(cuenta).sort().map(([k, v]) => `  ${String(v).padStart(3)}  ${k}`).join('\n');
+  const sellos = {};
+  for (const { plan } of planes) {
+    if (plan.accion !== 'unir') continue;
+    const k = plan.sello.estado === 'puesto' ? 'puesto' : `${plan.sello.estado}:${plan.sello.motivo}`;
+    sellos[k] = (sellos[k] || 0) + 1;
+  }
+  const filas = (c) => Object.entries(c).sort().map(([k, v]) => `  ${String(v).padStart(3)}  ${k}`).join('\n');
+  return Object.keys(sellos).length ? `${filas(cuenta)}\nSello en los unificables:\n${filas(sellos)}` : filas(cuenta);
 }
 
 // ── Respaldo y restauración ─────────────────────────────────────────────────

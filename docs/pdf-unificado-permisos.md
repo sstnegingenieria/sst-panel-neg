@@ -9,7 +9,7 @@ las páginas. `pdf_url` y `revision_sst` no se tocan.
 | campo | contenido |
 |---|---|
 | `pdf_unificado_url`, `pdf_unificado_storage_path`, `pdf_unificado_sha256` | el permiso completo (solo en estado `ok`) |
-| `unificacion` | `estado` (`ok` \| `revisar`), `motivo`, claves, versión del algoritmo, fecha, apertura y cierre usados (ruta, generación, SHA-256, páginas), `apertura_vigente_url`, `aperturas_descartadas` |
+| `unificacion` | `estado` (`ok` \| `revisar`), `motivo`, claves, versión del algoritmo, fecha, apertura y cierre usados (ruta, generación, SHA-256, páginas), `apertura_vigente_url`, `aperturas_descartadas`, `sello` |
 | `unificacion_historial` | las 20 evaluaciones anteriores |
 
 Ningún cliente puede escribir estos campos (reglas, PR aparte).
@@ -23,12 +23,38 @@ las creadas en Storage después del cierre (`fecha_cierre_servidor`, si no
 quedan, la más reciente; una `envio_atrasado` no desplaza a las demás. Si no
 queda ninguna: `sin_apertura_original` y no se une nada.
 
+Las correcciones posteriores al cierre no entran en el unificado (decisión del
+dueño; a futuro irán como anexo fechado, que no existe todavía).
+
+La apertura se reconoce por **no** traer un cierre: no depende de la tabla ni de
+la casilla de firma de cierre, así que vale con solo el título «CIERRE DEL
+PERMISO DE TRABAJO: SE ANEXA AL FINAL AL CERRAR EL PERMISO».
+
+## El sello
+
+La apertura trae el recuadro de cierre en blanco. En el unificado, y solo en él,
+se dibuja debajo un recuadro verde «CIERRE: VER PÁGINA X DE ESTE PDF» (X =
+páginas de la apertura + 1) con la nota de que no hace parte del permiso
+firmado. Los originales y el contenido de cada página no cambian.
+
+Se pone solo si hay **un** renglón «CIERRE DEL PERMISO DE TRABAJO … PENDIENTE»
+o «… EN DOCUMENTO APARTE», en la última página de la apertura, carta y sin
+rotar, con los cuatro rótulos vacíos en orden y «Firma supervisor:», sin más
+imagen que el logo ni texto hasta el pie. Si algo no cumple, se une **sin**
+sello (nunca en coordenadas fijas y nunca es motivo de revisión).
+`unificacion.sello = {estado: puesto|omitido|no_aplica, pagina, apunta_a,
+motivo}`; las aperturas sin recuadro («SE ANEXA AL FINAL») son `no_aplica`.
+
 ## Motivos de `revisar`
 
 `falta_apertura`, `sin_apertura_original`, `cierre_app_anterior`,
 `cierre_completo_ambiguo`, `pdf_url_ajeno`, `ruta_invalida`,
 `origen_no_encontrado`, `pdf_ilegible`. Son permanentes: se marcan y no se
 reintentan. Un fallo de red o un 5xx sí se reintenta (hasta 24 h).
+
+Un PDF sin el final del archivo (`%%EOF`, subida cortada) es `pdf_ilegible`,
+aunque alguna librería alcance a abrirlo. En los cierres de la app anterior se
+abre `pdf_url` una sola vez para saberlo.
 
 ## Archivos
 
@@ -43,6 +69,19 @@ npm ci; npm --prefix functions-sst ci
 npm test                      # incluye functions-sst/test
 npm run test:emulator:sst     # Firestore y Storage emulados
 ```
+
+Corrida completa (regla 11 de `CLAUDE.md`): lee producción (solo GET, llave de
+lectura), siembra los emuladores, pasa todos los permisos dos veces por el código
+de la función y mide tiempo y memoria; después mide el peor caso admitido.
+
+```powershell
+npx firebase emulators:exec --project demo-neg --only firestore,storage "node functions-sst/scripts/medir-corrida.js"
+```
+
+Corrida del 29-dic-2026: 36 permisos (165 MiB de PDF), sin errores ni
+reescrituras; el más lento 1,4 s de 120 s; memoria pico **282 MiB** de 512
+(45 % de margen). Peor caso sintético (dos PDF de casi 25 MB): 4,8 s y
+**299 MiB** (42 % de margen).
 
 ## Despliegue (lo ejecuta el dueño)
 

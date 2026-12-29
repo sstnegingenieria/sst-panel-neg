@@ -62,4 +62,23 @@ const completo = (marca = 'V', paginas = 4) =>
     [[690, TITULO], [664, 'Hora de cierre 2 pm']],
   ], `completo ${marca}`);
 
-module.exports = { pdf, apertura, soloCierre, completo, TITULO };
+const VACIO = '_ _ _ _ _ _ _ _ _ _ _';
+const ROTULOS = ['Hora de cierre', 'Supervisor de cierre', 'Condición final', 'Observaciones'];
+
+/** El recuadro de cierre en blanco, con la disposición que dibuja la app. */
+const recuadro = (sufijo = '— EN DOCUMENTO APARTE', { y = 690, valores = [] } = {}) => [
+  [y, `${TITULO} ${sufijo}`],
+  ...ROTULOS.map((r, i) => [y - 27 - i * 17.5, `${r} ${valores[i] ?? VACIO}`]),
+  [y - 114, 'Firma supervisor:'],
+];
+
+/** Apertura de la app con su recuadro solo en la última página. */
+const aperturaConRecuadro = (sufijo, paginas = 3, marca = 'A') =>
+  pdf([
+    ...Array.from({ length: paginas - 1 }, () => datosGenerales(marca)),
+    recuadro(sufijo),
+  ], `apertura ${marca}`);
+
+module.exports = {
+  pdf, apertura, soloCierre, completo, recuadro, aperturaConRecuadro, datosGenerales, TITULO,
+};

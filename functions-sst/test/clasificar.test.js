@@ -34,6 +34,9 @@ describe('clasificar el cierre por contenido', () => {
   it.each([
     ['en un renglón', [[[690, `${TITULO}: SE ANEXA AL FINAL AL CERRAR EL PERMISO`]]]],
     ['partido en dos', [[[690, `${TITULO}: SE ANEXA AL FINAL AL`], [676, 'CERRAR EL PERMISO']]]],
+    ['partido tras los dos puntos', [[[690, `${TITULO}:`], [676, 'SE ANEXA AL FINAL AL CERRAR EL PERMISO']]]],
+    // La apertura nueva lleva solo el título: sin tabla ni casilla de firma.
+    ['solo el título, bajo el resto del permiso', [[[690, 'fila del permiso'], [120, `${TITULO}: SE ANEXA AL FINAL AL CERRAR EL PERMISO`]]]],
   ])('el título nuevo de la apertura (%s) tampoco es un cierre', async (_n, ultima) => {
     const c = await clase(await pdf([[[690, 'datos']], ...ultima]));
     expect(c.clase).toBe('sin_cierre');

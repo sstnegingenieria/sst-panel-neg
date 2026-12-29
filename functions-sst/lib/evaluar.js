@@ -9,7 +9,7 @@
 
 const crypto = require('crypto');
 const { VERSION_ALGORITMO, TIPOS_PERMISO, MAX_BYTES_ORIGEN, MOTIVOS } = require('./constantes');
-const { abrirPdf, unir, PdfIlegible } = require('./pdf');
+const { abrirPdf, unirConSello, PdfIlegible } = require('./pdf');
 const { clasificar, COMPLETO, SOLO_CIERRE, AMBIGUO } = require('./clasificar');
 const { rutaValida, rutaDeUrl } = require('./rutas');
 const {
@@ -55,6 +55,22 @@ function revisar(datos, { motivo, detalle = null, claveRutas, apertura, cierre, 
   };
 }
 
+/** ¿El PDF guardado en `ruta` existe pero no se puede abrir (subida cortada)? */
+async function estaDanado(almacen, ruta, id) {
+  if (!rutaValida(ruta, id)) return false;
+  const meta = await almacen.metadata(ruta);
+  if (!meta || meta.size > MAX_BYTES_ORIGEN) return false;
+  const bytes = await almacen.descargar(ruta, meta.generation);
+  if (!bytes) return false;
+  try {
+    await abrirPdf(bytes);
+    return false;
+  } catch (e) {
+    if (!(e instanceof PdfIlegible)) throw e;
+    return true;
+  }
+}
+
 /**
  * @param {object} p
  * @param {string} p.id           id del formulario
@@ -75,10 +91,19 @@ async function evaluar({ id, datos, almacen, bucket, hostEmulador }) {
   if (!cierre.url) {
     const cerrado = !!datos.fecha_cierre_servidor || datos.data?.fase_permiso === 'completado';
     if (!cerrado) return nada('sin_cierre');
+    const rutaPdf = rutaEnUrl(datos.pdf_url);
+    const claveRutas = claveDe(['sin_pdf_cierre', rutaPdf, vigente.ruta]);
+    const apertura = vigente.url || vigente.ruta ? vigente : null;
+    // El archivo solo se abre la primera vez que se ven estas rutas.
+    const previa = datos.unificacion;
+    const yaDanado = previa?.clave_rutas === claveRutas && previa.motivo === MOTIVOS.PDF_ILEGIBLE;
+    const yaVisto = previa?.clave_rutas === claveRutas && previa.motivo === MOTIVOS.CIERRE_APP_ANTERIOR;
+    const danado = yaDanado || (!yaVisto && await estaDanado(almacen, rutaPdf, id));
     return revisar(datos, {
-      motivo: MOTIVOS.CIERRE_APP_ANTERIOR,
-      claveRutas: claveDe(['sin_pdf_cierre', rutaEnUrl(datos.pdf_url), vigente.ruta]),
-      apertura: vigente.url || vigente.ruta ? vigente : null,
+      motivo: danado ? MOTIVOS.PDF_ILEGIBLE : MOTIVOS.CIERRE_APP_ANTERIOR,
+      detalle: danado ? 'pdf_url' : null,
+      claveRutas,
+      apertura,
       cierre: null,
     });
   }
@@ -166,7 +191,7 @@ async function evaluar({ id, datos, almacen, bucket, hostEmulador }) {
 
   let unido;
   try {
-    unido = await unir(apertura.doc, cierre.doc, clase.paginas);
+    unido = await unirConSello(apertura, cierre.doc, clase.paginas);
   } catch (e) {
     if (!(e instanceof PdfIlegible)) throw e;
     return marca(MOTIVOS.PDF_ILEGIBLE, 'union', claveRutas);
@@ -186,13 +211,14 @@ async function evaluar({ id, datos, almacen, bucket, hostEmulador }) {
     aperturaVigenteUrl,
     aperturaElegida: apertura.vigente ? 'vigente' : 'anterior',
     descartadas,
+    sello: unido.sello,
     apertura: lado(apertura),
     cierre: {
       ...lado(cierre),
       es_completo: clase.clase === COMPLETO,
       paginas_usadas: clase.paginas.map((i) => i + 1),
     },
-    bytes: { apertura: apertura.bytes, cierre: cierre.bytes, unificado: unido },
+    bytes: { apertura: apertura.bytes, cierre: cierre.bytes, unificado: unido.bytes },
   };
 }
 

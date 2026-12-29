@@ -53,6 +53,7 @@ function camposDelPlan(datos, plan, subida, { fecha, borrar }) {
         estado: 'ok',
         motivo: null,
         clave: plan.clave,
+        sello: plan.sello,
         apertura: { ...plan.apertura, copia_storage_path: subida.copias.apertura },
         cierre: { ...plan.cierre, copia_storage_path: subida.copias.cierre },
       }
