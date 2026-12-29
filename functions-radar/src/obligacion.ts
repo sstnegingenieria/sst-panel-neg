@@ -86,7 +86,10 @@ import {
   rutaAvisoLicitacion, rutaNotificacion, validarRutaEscrituraObligacion,
 } from '../../src/utils/sigp/obligacionRutas'
 import { sinRecibirOfertas } from '../../src/utils/sigp/faseSecop'
-import { aunNoPublicado, recienPublicado } from '../../src/utils/sigp/publicacionSecop'
+import {
+  recienPublicado, sinConfirmarEnSecop,
+} from '../../src/utils/sigp/publicacionSecop'
+import type { DatosDePublicacion } from '../../src/utils/sigp/publicacionSecop'
 
 if (getApps().length === 0) initializeApp()
 
@@ -174,11 +177,12 @@ function proyectarProceso(
     // abierto.
     manifestacion_iso: diaCivilDe(cronograma.manifestacion),
     modalidad: texto(raw.modalidad),
-    sin_publicar: aunNoPublicado({
+    por_confirmar_en_secop: sinConfirmarEnSecop({
       origen: texto(raw.origen),
       estado_fuente: texto(raw.estado_fuente),
       url_proceso: texto(raw.url_proceso),
       cronograma,
+      confirmacion_secop: raw.confirmacion_secop as DatosDePublicacion['confirmacion_secop'],
     }),
     publicado_en_secop_el: typeof raw.publicado_en_secop_el === 'string'
       ? raw.publicado_en_secop_el : null,
@@ -186,7 +190,6 @@ function proyectarProceso(
       fase_actual: raw.fase_actual as string | null | undefined,
       radar: raw.radar as { fase: string | null } | null | undefined,
       estado_fuente: raw.estado_fuente as string | null | undefined,
-      publicado: cronograma.publicacion != null,
       cierre_iso: diaCivilDe(cronograma.cierre),
     }, hoyIso) !== null,
   }

@@ -31,6 +31,7 @@
  *     `puedePresentar` de `utils/sigp/cumplimiento.ts` — el MISMO que usa la
  *     UI para deshabilitar el botón, con test de que no divergen.
  */
+import type { ConfirmacionSecop } from '../../utils/sigp/publicacionSecop'
 import type { Timestamp } from 'firebase/firestore'
 import type { Rol } from './roles'
 import { ROLES_CIERRA_REVISION_GERENCIA, ROLES_ASIGNA_LICITACION, esAsignableALicitacion } from './permisos'
@@ -718,6 +719,8 @@ export interface Licitacion {
   estado_fuente_visto_en?: string | null
   /** 'YYYY-MM-DD' en que dejó de estar sin publicar. Lo escribe solo el radar. */
   publicado_en_secop_el?: string | null
+  /** Respuesta a «¿ya está en SECOP?». La escribe el panel, nunca el radar. */
+  confirmacion_secop?: ConfirmacionSecop<Timestamp> | null
 
   // ── Estado del proceso ──
   estado: EstadoLicitacion

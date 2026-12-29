@@ -79,6 +79,8 @@ import {
   claveEntidadReferencia, indiceRepublicacion, resolverRepublicacion,
   type IndiceRepublicacion,
 } from './republicados'
+import { sinConfirmarEnSecop } from './publicacionSecop'
+import type { DatosDePublicacion } from './publicacionSecop'
 import type {
   AvisoRepublicacion, EstadoLicitacion, MotivoDescarte,
 } from '../../types/sigp/licitacion'
@@ -787,4 +789,33 @@ function rechazo(turno_id: string, motivo: string): PlanLote {
     resumen: `No se recibió nada: ${motivo}`,
     sin_novedades: false, falla: null, cubierto_desde_iso: null,
   }
+}
+
+// ── Lo que ya estaba «por confirmar» ──────────────────────────────────
+
+export interface ConfirmadoPorElBuscador {
+  readonly id: string
+  readonly numero_proceso: string
+  readonly url_ficha: string
+}
+
+/**
+ * La única excepción a «la puerta no toca lo que ya existe»: el buscador solo
+ * muestra lo publicado, así que un renglón que empareja con un proceso en duda
+ * la resuelve y trae el enlace que faltaba.
+ */
+export function confirmadosPorElLote(
+  plan: PlanLote,
+  docs: ReadonlyArray<DatosDePublicacion & { id: string; numero_proceso: string }>,
+): ConfirmadoPorElBuscador[] {
+  if (plan.rechazado) return []
+  const porId = new Map(docs.map(d => [d.id, d]))
+  const salida = new Map<string, ConfirmadoPorElBuscador>()
+  for (const r of plan.renglones) {
+    if (r.destino !== 'ya_estaba' || r.ya_estaba_en === null || !r.fila?.url_ficha) continue
+    const d = porId.get(r.ya_estaba_en)
+    if (!d || !sinConfirmarEnSecop(d)) continue
+    salida.set(d.id, { id: d.id, numero_proceso: d.numero_proceso, url_ficha: r.fila.url_ficha })
+  }
+  return [...salida.values()]
 }

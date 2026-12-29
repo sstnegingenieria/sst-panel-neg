@@ -44,6 +44,7 @@ import type { Rol } from '../../types/sigp/roles'
 import {
   diaSemanaDe, fechaIsoAUtc, sumarDias, festivosDe, nacioVencidaEntreDias, diaEnBogota,
 } from './calendarioColombia'
+import { TEXTO_PUBLICACION } from './publicacionSecop'
 
 // ── 1 · Qué se vigila ───────────────────────────────────────────────────────
 
@@ -441,8 +442,9 @@ export interface ProcesoParaAviso {
   manifestacion_iso?: string | null
   /** La modalidad: solo en menor cuantía hay manifestación que avisar. */
   modalidad?: string
-  /** La entidad todavía no lo publica en SECOP: no hay plazo que avisar. */
-  sin_publicar?: boolean
+  /** El dato abierto lo da como borrador y nadie lo ha confirmado: se avisa
+   *  igual, con esa nota. */
+  por_confirmar_en_secop?: boolean
   publicado_en_secop_el?: string | null
 }
 
@@ -560,7 +562,6 @@ export type MotivoSinAviso =
   | 'sin_manifestacion'     // no es menor cuantía, o ya manifestó/se descartó
   | 'sin_fecha_manifestacion'  // menor cuantía sin plazo conocido
   | 'manifestacion_vencida'    // el plazo ya pasó: no hay M0 que mandar
-  | 'sin_publicar'             // la entidad todavía no lo publica en SECOP
 
 export interface PlanAviso {
   licitacion_id: string
@@ -603,9 +604,6 @@ export function planearAviso(
 
   if (!sigueVigilado(p.estado)) {
     return { ...base, motivo: 'no_vigilado' }
-  }
-  if (p.sin_publicar) {
-    return { ...base, motivo: 'sin_publicar' }
   }
   if (p.sin_recibir_ofertas) {
     return { ...base, motivo: 'sin_ofertas_aun' }
@@ -680,7 +678,6 @@ export function planearAvisoManifestacion(
       || !ESTADOS_CON_MANIFESTACION_PENDIENTE.includes(p.estado)) {
     return { ...base, motivo: 'sin_manifestacion' }
   }
-  if (p.sin_publicar) return { ...base, motivo: 'sin_publicar' }
   const fecha = p.manifestacion_iso ?? null
   if (fecha === null) return { ...base, motivo: 'sin_fecha_manifestacion' }
   if (fechaIsoAUtc(fecha) === null || fechaIsoAUtc(hoyIso) === null) {
@@ -743,6 +740,9 @@ export interface AvisoCierre {
   dia_corrida: string
 }
 
+const notaSecop = (p: ProcesoParaAviso): string =>
+  p.por_confirmar_en_secop ? TEXTO_PUBLICACION.nota_aviso : ''
+
 export function construirAviso(
   uid: string, plan: PlanAviso, p: ProcesoParaAviso, hoyIso: string,
 ): AvisoCierre {
@@ -751,7 +751,7 @@ export function construirAviso(
     user_id: uid,
     tipo: TIPO_AVISO_CIERRE,
     titulo: tituloAviso(nivel, plan.utiles, p),
-    mensaje: mensajeAviso(nivel, plan.utiles, p),
+    mensaje: mensajeAviso(nivel, plan.utiles, p) + notaSecop(p),
     leido: false,
     leido_en: null,
     licitacion_id: p.id,

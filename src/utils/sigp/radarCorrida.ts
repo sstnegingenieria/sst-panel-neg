@@ -46,7 +46,7 @@ import { noticeUidDeUrl, claveEntidadReferencia } from './puertaLote'
 // La regla de republicados es la MISMA que usa el botón. Vive aparte para que
 // no haya dos criterios de «esto ya está» que puedan divergir.
 import { indiceRepublicacion, resolverRepublicacion, diaEnPalabras } from './republicados'
-import { aunNoPublicado, yaSePublico } from './publicacionSecop'
+import { llevaAlIngreso, sinConfirmarEnSecop, yaSePublico } from './publicacionSecop'
 import { fmtMoney } from './formato'
 import {
   SENAL_LABEL, esLicitacionActiva, ESTADOS_QUE_AVISAN, ESTADOS_FUENTE_DETENIDOS,
@@ -351,6 +351,10 @@ export const SUBCAMPOS_DE_PERSONA: Record<string, readonly string[]> = {
 export function preservandoLoDePersona(
   campo: string, antes: unknown, ahora: unknown,
 ): unknown {
+  // Un enlace que abre el proceso no se cambia por la página de ingreso: el
+  // dato abierto puede ir días atrás de lo que ya se comprobó.
+  if (campo === 'url_proceso' && typeof antes === 'string' && antes !== ''
+    && llevaAlIngreso(ahora as string) && !llevaAlIngreso(antes)) return antes
   const propios = SUBCAMPOS_DE_PERSONA[campo]
   if (!propios) return ahora
   if (antes === null || typeof antes !== 'object' || Array.isArray(antes)) return ahora
@@ -644,7 +648,8 @@ export function patchRadarSobreExistente(
     }
     // Estaba sin publicar y ahora la fuente lo prueba: se anota UNA vez, para
     // poder anunciarlo. Un cambio de estado sin enlace ni fecha no cuenta.
-    if (aunNoPublicado(existente) && yaSePublico(nuevo)) {
+    // Si una persona ya lo confirmó, no hay nada que anunciar.
+    if (sinConfirmarEnSecop(existente) && yaSePublico(nuevo)) {
       patch.publicado_en_secop_el = hoy
       cambios.push('publicado_en_secop_el')
     }

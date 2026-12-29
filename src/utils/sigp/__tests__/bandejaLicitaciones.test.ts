@@ -1822,9 +1822,9 @@ describe('lo que todavía no recibe ofertas', () => {
     expect(porQueNoAlcanza(l, HOY_P, HU)?.motivo).toBe('plazo_vencido')
   })
 
-  it('un borrador sin publicar tampoco vence por su fecha', () => {
+  it('un borrador del dato abierto vence como cualquiera: puede estar publicado', () => {
     const l = conCierreIso('2026-12-01', { estado_fuente: 'borrador' })
-    expect(seccionDe(l, HOY_P)).toBe('radar')
+    expect(seccionDe(l, HOY_P)).toBe('vencidas')
   })
 
   it('sin fase actual y con la fecha pasada se comporta como siempre', () => {

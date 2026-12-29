@@ -27,7 +27,7 @@ import { diaEnPalabras } from './republicados'
 import { sinRecibirOfertas } from './faseSecop'
 import type { SinOfertas } from './faseSecop'
 import { ETIQUETA_FUERA_DE_ZONA, esZonaPrincipal } from './semaforo'
-import { aunNoPublicado, demasiadoSinPublicar } from './publicacionSecop'
+import { demasiadoSinPublicar, situacionEnSecop } from './publicacionSecop'
 
 /** Licitación con su id de documento (lo que consume la UI). */
 export type LicitacionConId = Licitacion & { id: string }
@@ -210,7 +210,6 @@ export function sinOfertasAun(l: DatosSinOfertas, hoy: string): SinOfertas | nul
     fase_actual: l.fase_actual,
     radar: l.radar,
     estado_fuente: l.estado_fuente,
-    publicado: l.cronograma.publicacion != null,
     cierre_iso: cierreIsoDe(l),
   }, hoy)
 }
@@ -307,7 +306,6 @@ export function pideVerificarManifestacion(
 
 export const TEXTO_ALCANZABLE = {
   pliego: 'Proyecto de pliego: aún no recibe ofertas',
-  borrador: 'Aún en borrador: no recibe ofertas',
   cierre_provisional: 'Cierre provisional',
   verificar_continua: 'Verificar en SECOP si continúa',
   verificar_manifestacion: 'Verifica en SECOP si todavía se puede manifestar interés',
@@ -1155,7 +1153,7 @@ export interface RepartoRadar {
    * vista**: es lo que distingue esta cola de un vencido cualquiera.
    */
   revisionGerencia: LicitacionConId[]
-  /** La entidad todavía no lo publica: no se trabaja ni vence. */
+  /** Alguien miró SECOP y «aún no aparece». Se vuelve a preguntar solo. */
   proximos: LicitacionConId[]
   /** Más de 60 días así: sale de «Próximos», con ese motivo. Sin escribir nada. */
   proximosSalieron: LicitacionConId[]
@@ -1196,9 +1194,9 @@ export function repartirRadar(
   const proximos: LicitacionConId[] = []
   const proximosSalieron: LicitacionConId[] = []
   for (const l of ls) {
-    // Primero: sin publicar no hay plazo que correr, ni «no alcanza», ni
-    // manifestación que se haya dejado pasar.
-    if (aunNoPublicado(l)) {
+    // Solo baja lo que una PERSONA dijo que no aparece. Lo que está apenas por
+    // confirmar se queda en su sitio: la duda no lo esconde.
+    if (situacionEnSecop(l, hoy) === 'no_aparece') {
       (demasiadoSinPublicar(l.creado_en, hoy) ? proximosSalieron : proximos).push(l)
       continue
     }

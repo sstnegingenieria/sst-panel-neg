@@ -65,7 +65,10 @@ import ModalPresentar from '../../components/sigp/licitaciones/ModalPresentar'
 import ModalResultado from '../../components/sigp/licitaciones/ModalResultado'
 import ModalOverride from '../../components/sigp/licitaciones/ModalOverride'
 import ModalDescartar from '../../components/sigp/licitaciones/ModalDescartar'
-import { aunNoPublicado, llevaAlIngreso, TEXTO_PUBLICACION } from '../../utils/sigp/publicacionSecop'
+import {
+  llevaAlIngreso, patchConfirmacionSecop, situacionEnSecop, TEXTO_PUBLICACION,
+} from '../../utils/sigp/publicacionSecop'
+import MarcaPorConfirmar from './MarcaPorConfirmar'
 
 type LicDoc = Licitacion & { id: string }
 
@@ -375,13 +378,29 @@ export default function LicitacionDetalle() {
           {lic.entidad.orden ? ` · ${lic.entidad.orden}` : ''}
           {lic.entidad.ciudad ? ` · ${lic.entidad.ciudad}` : ''}
         </p>
-        {aunNoPublicado(lic) ? (
-          <p className="text-xs text-amber-900">{TEXTO_PUBLICACION.sin_abrir}</p>
-        ) : llevaAlIngreso(lic.url_proceso) ? (
-          <p className="text-xs text-gray-500">{TEXTO_PUBLICACION.sin_enlace}</p>
+        {llevaAlIngreso(lic.url_proceso) ? (
+          situacionEnSecop(lic, hoy) === 'sin_duda'
+            && <p className="text-xs text-gray-500">{TEXTO_PUBLICACION.sin_enlace}</p>
         ) : lic.url_proceso && (
           <a href={lic.url_proceso} target="_blank" rel="noreferrer"
             className="text-xs text-brand-700 hover:underline">Ver en SECOP ↗</a>
+        )}
+        {situacionEnSecop(lic, hoy) !== 'sin_duda' && (
+          <>
+            {situacionEnSecop(lic, hoy) === 'no_aparece' && (
+              <p className="text-xs text-amber-900">{TEXTO_PUBLICACION.sin_abrir}</p>
+            )}
+            <MarcaPorConfirmar numero={lic.numero_proceso} ocupado={aplicando}
+              onResponder={puedeGestionar && user?.uid ? r => void persistir(
+                patchConfirmacionSecop(r, { uid: user.uid, nombre: user.nombre }, Timestamp.now(), hoy),
+                'Respuesta guardada') : undefined} />
+          </>
+        )}
+        {lic.confirmacion_secop?.respuesta === 'publicado' && (
+          <p className="text-xs text-gray-500">
+            Confirmado en SECOP por {lic.confirmacion_secop.por_nombre || 'un usuario'}
+            {' · '}{fFecha(lic.confirmacion_secop.en)}
+          </p>
         )}
       </header>
 

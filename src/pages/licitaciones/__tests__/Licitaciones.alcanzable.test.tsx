@@ -76,39 +76,57 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('bandeja: solo lo alcanzable', () => {
-  it('el proyecto de pliego y el borrador salen con su marca y sin plazo', async () => {
+  it('el proyecto de pliego sale con su marca y sin plazo', async () => {
     estado.licitaciones = [
       // A dos días de la fecha provisional: no puede leerse «quedan N días».
       { ...proceso('PLIEGO', 2), fase_actual: 'Presentación de observaciones' },
       // Fecha provisional pasada hace un mes: sigue en el Radar.
       { ...proceso('PLIEGOVIEJO', -30), fase_actual: 'Presentación de observaciones' },
-      // Borrador que ya se puede abrir: tiene enlace directo.
-      { ...proceso('BORRADOR', 30), estado_fuente: 'borrador',
-        url_proceso: 'https://community.secop.gov.co/x?noticeUID=CO1.NTC.1' },
     ]
     montar()
     await waitFor(() => expect(screen.getByText('PLIEGO')).toBeTruthy())
     expect(screen.getByText('PLIEGOVIEJO')).toBeTruthy()
     expect(screen.getAllByText('Proyecto de pliego: aún no recibe ofertas')).toHaveLength(2)
-    expect(screen.getByText('Aún en borrador: no recibe ofertas')).toBeTruthy()
-    expect(screen.getAllByText(/^Cierre provisional/)).toHaveLength(3)
+    expect(screen.getAllByText(/^Cierre provisional/)).toHaveLength(2)
     expect(screen.getByText('Verificar en SECOP si continúa')).toBeTruthy()
     expect(screen.queryByText(/^Cierra /)).toBeNull()
     expect(screen.queryByText(/Plazo apretado|Justo al filo|El plazo ya pasó/)).toBeNull()
   })
 
-  it('lo que la entidad aún no publica va aparte, sin plazo ni enlace al ingreso', async () => {
-    estado.licitaciones = [
-      { ...proceso('SINPUBLICAR', 2), estado_fuente: 'borrador',
-        url_proceso: 'https://community.secop.gov.co/STS/Users/Login/Index' },
-    ]
+  const enDuda = (confirmacion_secop?: unknown) => ({
+    ...proceso('ENDUDA', 20), estado_fuente: 'borrador',
+    url_proceso: 'https://community.secop.gov.co/STS/Users/Login/Index', confirmacion_secop,
+  })
+
+  it('por confirmar: sigue en su sitio, con la marca, sus plazos y sin el ingreso', async () => {
+    estado.licitaciones = [enDuda()]
     montar()
-    await waitFor(() => expect(screen.getByText('SINPUBLICAR')).toBeTruthy())
-    expect(screen.getByText('Próximos: la entidad aún no lo publica')).toBeTruthy()
-    expect(screen.getByText(/Todavía no se puede abrir en SECOP/)).toBeTruthy()
-    expect(screen.getByText(/Cierre previsto/)).toBeTruthy()
+    await waitFor(() => expect(screen.getByText(/Por confirmar en SECOP/)).toBeTruthy())
+    expect(screen.getByRole('button', { name: 'copiar' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Ya está publicado' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Aún no aparece' })).toBeTruthy()
+    expect(screen.queryByText(/Próximos/)).toBeNull()
+    expect(screen.queryByText(/no recibe ofertas|^Cierre provisional/)).toBeNull()
     expect(screen.queryByText('Abrir en SECOP')).toBeNull()
-    expect(screen.queryByText(/Plazo apretado|Justo al filo|El plazo ya pasó/)).toBeNull()
+  })
+
+  it('«aún no aparece» baja a Próximos, y al cumplirse el plazo vuelve a preguntar', async () => {
+    estado.licitaciones = [enDuda({ respuesta: 'no_aparece', volver_a_preguntar: '2999-01-01' })]
+    montar()
+    await waitFor(() => expect(screen.getByText(/Próximos: la entidad aún no lo publica/)).toBeTruthy())
+    expect(screen.queryByText(/Por confirmar en SECOP/)).toBeNull()
+    cleanup()
+    estado.licitaciones = [enDuda({ respuesta: 'no_aparece', volver_a_preguntar: '2020-01-01' })]
+    montar()
+    await waitFor(() => expect(screen.getByText(/Por confirmar en SECOP/)).toBeTruthy())
+    expect(screen.queryByText(/Próximos/)).toBeNull()
+  })
+
+  it('confirmado por una persona: sin marca', async () => {
+    estado.licitaciones = [enDuda({ respuesta: 'publicado' })]
+    montar()
+    await waitFor(() => expect(screen.getByText('ENDUDA')).toBeTruthy())
+    expect(screen.queryByText(/Por confirmar en SECOP|Próximos/)).toBeNull()
   })
 
   it('con Activas vacía abre en Radar, sin lo vencido y con las marcas', async () => {

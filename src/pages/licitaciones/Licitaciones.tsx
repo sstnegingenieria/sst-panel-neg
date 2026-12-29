@@ -66,8 +66,11 @@ import { evaluarVentana, isoLocal, frasesSorteo } from '../../utils/sigp/ventana
 import { fmtMoney } from '../../utils/sigp/formato'
 import { diaEnPalabras } from '../../utils/sigp/saludRadar'
 import {
-  aunNoPublicado, llevaAlIngreso, recienPublicado, TEXTO_PUBLICACION,
+  llevaAlIngreso, patchConfirmacionSecop, recienPublicado, situacionEnSecop,
+  TEXTO_PUBLICACION,
 } from '../../utils/sigp/publicacionSecop'
+import type { RespuestaSecop } from '../../utils/sigp/publicacionSecop'
+import MarcaPorConfirmar from './MarcaPorConfirmar'
 
 const fFecha = (ts: { toDate?: () => Date } | null | undefined): string => {
   const d = ts?.toDate?.()
@@ -404,6 +407,18 @@ export default function Licitaciones() {
       l,
       patchRegistrarManifestacion(l, { uid: user.uid }, Timestamp.now(), limite),
       `${l.numero_proceso} · fecha de manifestación registrada`,
+    )
+  }
+
+  // Quién y cuándo quedan en el documento; la marca se quita o la fila baja.
+  const responderSecop = async (l: LicitacionConId, r: RespuestaSecop) => {
+    if (!user?.uid) return
+    await persistirTriage(
+      l,
+      patchConfirmacionSecop(r, { uid: user.uid, nombre: user.nombre }, Timestamp.now(), hoy),
+      r === 'publicado'
+        ? `${l.numero_proceso} · confirmado como publicado`
+        : `${l.numero_proceso} · pasa a «Próximos»; se vuelve a preguntar`,
     )
   }
 
@@ -784,6 +799,7 @@ export default function Licitaciones() {
             <Fila
               key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia}
               puedeGestionar={puedeGestionar} uidQueMira={user?.uid} enRadar
+              onConfirmarSecop={puedeGestionar ? r => responderSecop(l, r) : undefined}
               onAdmitir={puedeGestionar ? () => setAdmitiendo(l) : undefined}
               onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
               onManifestacion={puedeGestionar ? iso => registrarManifestacion(l, iso) : undefined}
@@ -807,7 +823,9 @@ export default function Licitaciones() {
               {radar.noAlcanza.map(({ l, porque }) => (
                 <Fila
                   key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia}
-                  puedeGestionar={puedeGestionar} uidQueMira={user?.uid} enRadar atenuada noAlcanza={porque}
+                  puedeGestionar={puedeGestionar} uidQueMira={user?.uid} enRadar
+                  atenuada noAlcanza={porque}
+                  onConfirmarSecop={puedeGestionar ? r => responderSecop(l, r) : undefined}
                   onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
                   onManifestacion={puedeGestionar ? iso => registrarManifestacion(l, iso) : undefined}
                   ocupado={guardando}
@@ -828,6 +846,7 @@ export default function Licitaciones() {
                 <Fila
                   key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia} atenuada
                   puedeGestionar={puedeGestionar} uidQueMira={user?.uid} enRadar
+                  onConfirmarSecop={puedeGestionar ? r => responderSecop(l, r) : undefined}
                   onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
                   ocupado={guardando}
                 />
@@ -846,6 +865,7 @@ export default function Licitaciones() {
                   <Fila
                     key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia} atenuada
                     puedeGestionar={puedeGestionar} uidQueMira={user?.uid} enRadar
+                    onConfirmarSecop={puedeGestionar ? r => responderSecop(l, r) : undefined}
                     onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
                     ocupado={guardando}
                   />
@@ -1128,6 +1148,8 @@ interface FilaProps {
   onManifestacion?: (iso: string) => void
   onLiberar?: () => void
   onAdmitir?: () => void
+  /** Responder «¿ya está en SECOP?». */
+  onConfirmarSecop?: (r: RespuestaSecop) => void
   onDescartar?: () => void
   /** Hay una escritura en vuelo: no se acepta un segundo clic. */
   ocupado?: boolean
@@ -1135,12 +1157,13 @@ interface FilaProps {
 
 function Fila({
   l, hoy, horasUtilesDia, enCapacidad, atenuada, enRadar, noAlcanza, uidQueMira,
-  onSubir, onLiberar, onAdmitir, onDescartar, onManifestacion, ocupado,
+  onSubir, onLiberar, onAdmitir, onDescartar, onManifestacion, onConfirmarSecop, ocupado,
 }: FilaProps) {
   const [fechaManif, setFechaManif] = useState('')
   const sinOfertas = sinOfertasAun(l, hoy)
   // En pliego confirmado la manifestación todavía no abre: no hay qué verificar.
-  const sinPublicar = aunNoPublicado(l)
+  const situacionSecop = situacionEnSecop(l, hoy)
+  const sinPublicar = situacionSecop === 'no_aparece'
   const verificarManif = !sinPublicar && enRadar === true && pideVerificarManifestacion(l)
     && !esFaseDeObservaciones(l.fase_actual)
   const sinCierre = enRadar === true && cierreIsoDe(l) === null
@@ -1414,7 +1437,20 @@ function Fila({
       </div>
 
       {sinPublicar && (
-        <p className="mt-1 text-[11px] text-amber-900">{TEXTO_PUBLICACION.sin_abrir}</p>
+        <p className="mt-1 text-[11px] text-amber-900">
+          {TEXTO_PUBLICACION.sin_abrir}
+          {onConfirmarSecop && (
+            <button type="button" disabled={ocupado}
+              onClick={() => onConfirmarSecop('publicado')}
+              className="ml-2 underline hover:no-underline disabled:opacity-40">
+              {TEXTO_PUBLICACION.ya_esta}
+            </button>
+          )}
+        </p>
+      )}
+      {situacionSecop === 'por_confirmar' && (
+        <MarcaPorConfirmar numero={l.numero_proceso} ocupado={ocupado}
+          onResponder={onConfirmarSecop} />
       )}
       {difieren && (
         <p className="mt-1 text-[11px] text-gray-500">
@@ -1434,7 +1470,9 @@ function Fila({
             {TEXTO_ALCANZABLE.verificar_manifestacion}
           </span>
           {llevaAlIngreso(l.url_proceso)
-            ? <span className="text-amber-900">{TEXTO_PUBLICACION.sin_enlace}</span>
+            // Con la marca puesta, ella ya dice cómo buscarlo.
+            ? situacionSecop === 'sin_duda'
+              && <span className="text-amber-900">{TEXTO_PUBLICACION.sin_enlace}</span>
             : l.url_proceso && (
               <a href={l.url_proceso} target="_blank" rel="noreferrer"
                 className="text-brand-700 hover:underline">Abrir en SECOP</a>

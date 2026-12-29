@@ -19,16 +19,18 @@
 // construye marcado a partir de ellos.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Timestamp, doc, runTransaction } from 'firebase/firestore'
+import { Timestamp, doc, runTransaction, updateDoc } from 'firebase/firestore'
 import { db } from '../../firebase/config'
 import { useAuth } from '../../contexts/AuthContext'
 import { toast } from '../../components/shared/Toast'
 import { useLicitaciones } from '../../hooks/sigp/useLicitaciones'
 import {
-  planearLote, indicePorNoticeUid, fichasDelMensaje,
+  planearLote, indicePorNoticeUid, fichasDelMensaje, confirmadosPorElLote,
   EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO,
   type PlanLote, type Renglon, type DocExistente, type FichasLeidas,
 } from '../../utils/sigp/puertaLote'
+import { patchConfirmacionSecop } from '../../utils/sigp/publicacionSecop'
+import { isoEnBogota } from '../../utils/sigp/calendarioColombia'
 import { construirLicitacionDePuerta, docIdPuerta } from '../../utils/sigp/puertaEscritura'
 import { fechaEnPalabras } from '../../utils/sigp/bandejaLicitaciones'
 
@@ -159,6 +161,30 @@ export default function PuertaBuscador() {
       return s
     })
   }
+
+  // Se confirma solo, sin esperar el clic del turno: no crea nada, así que no
+  // depende del radar que adopta.
+  const yaConfirmados = useRef(new Set<string>())
+  const [confirmados, setConfirmados] = useState<string[]>([])
+  useEffect(() => {
+    if (!user?.uid || plan === null) return
+    const actor = { uid: user.uid, nombre: user.nombre }
+    for (const c of confirmadosPorElLote(plan, licitaciones)) {
+      if (yaConfirmados.current.has(c.id)) continue
+      yaConfirmados.current.add(c.id)
+      const hoy = isoEnBogota(new Date())
+      void updateDoc(doc(db, 'licitaciones', c.id), {
+        ...patchConfirmacionSecop('publicado', actor, Timestamp.now(), hoy),
+        url_proceso: c.url_ficha,
+        publicado_en_secop_el: hoy,
+      })
+        .then(() => setConfirmados(v => [...v, c.numero_proceso]))
+        .catch(() => {
+          yaConfirmados.current.delete(c.id)
+          toast(`No se pudo confirmar ${c.numero_proceso}`, 'error')
+        })
+    }
+  }, [plan, licitaciones, user?.uid, user?.nombre])
 
   const confirmar = async () => {
     if (!user?.uid || plan === null || plan.rechazado) return
@@ -304,6 +330,13 @@ export default function PuertaBuscador() {
               </p>
             )}
           </div>
+
+          {confirmados.length > 0 && (
+            <p className="bg-brand-50 border border-brand-200 rounded-lg p-4 text-sm text-brand-800">
+              Estaban por confirmar y el buscador los encontró: quedaron como publicados,
+              con su enlace. {confirmados.join(' · ')}
+            </p>
+          )}
 
           {/* ── A QUIÉNES GASTARLES UNA FICHA (D del 27-dic-2026) ──────────
               La extensión lee como máximo 8 fichas por turno y el panel decide

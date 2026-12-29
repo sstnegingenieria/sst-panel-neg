@@ -1,11 +1,15 @@
 import { describe, it, expect } from 'vitest'
 import {
-  aunNoPublicado, demasiadoSinPublicar, llevaAlIngreso, recienPublicado, yaSePublico,
+  demasiadoSinPublicar, figuraComoBorrador, llevaAlIngreso, patchConfirmacionSecop,
+  recienPublicado, situacionEnSecop, volverAPreguntarEl, yaSePublico,
 } from '../publicacionSecop'
 import { repartirRadar, type LicitacionConId } from '../bandejaLicitaciones'
 import { patchRadarSobreExistente } from '../radarCorrida'
-import { planearAviso, planearAvisoManifestacion, construirAvisoRadar } from '../obligacionCierre'
+import {
+  planearAviso, planearAvisoManifestacion, construirAviso, construirAvisoRadar,
+} from '../obligacionCierre'
 import type { ProcesoParaAviso } from '../obligacionCierre'
+import { confirmadosPorElLote, type PlanLote } from '../puertaLote'
 import { diaEnPalabras } from '../republicados'
 import type { LicitacionDetectada } from '../secopMapeo'
 
@@ -13,33 +17,26 @@ const INGRESO = 'https://community.secop.gov.co/STS/Users/Login/Index'
 const DIRECTO = 'https://community.secop.gov.co/Public/Tendering/OpportunityDetail/Index?noticeUID=CO1.NTC.1'
 const ts = (iso: string) => ({ toDate: () => new Date(iso) })
 
-/** Los dos casos reales del 28-dic: ninguno trae enlace ni fecha de publicación. */
+/** El caso real: publicado en SECOP y todavía «Borrador» en el dato abierto. */
 const borrador = {
   origen: 'secop_ii', estado_fuente: 'borrador', url_proceso: INGRESO,
   cronograma: { publicacion: null },
 }
-const enAprobacion = { ...borrador, estado_fuente: 'en_aprobacion' }
 
-describe('aún no publicado', () => {
-  it('borrador sin enlace ni fecha: sí', () => {
-    expect(aunNoPublicado(borrador)).toBe(true)
+describe('lo que el dato abierto permite decir', () => {
+  it('borrador o en aprobación sin prueba: figura como borrador', () => {
+    expect(figuraComoBorrador(borrador)).toBe(true)
+    expect(figuraComoBorrador({ ...borrador, estado_fuente: 'en_aprobacion' })).toBe(true)
   })
 
-  it('en aprobación, que el portal sí muestra: no', () => {
-    expect(aunNoPublicado(enAprobacion)).toBe(false)
-  })
-
-  it('con fecha de publicación o con enlace directo: no', () => {
-    expect(aunNoPublicado({ ...borrador, cronograma: { publicacion: '2026-12-01' } })).toBe(false)
-    expect(aunNoPublicado({ ...borrador, url_proceso: DIRECTO })).toBe(false)
-  })
-
-  it('lo que metió una persona no se toca', () => {
-    expect(aunNoPublicado({ ...borrador, origen: 'manual' })).toBe(false)
+  it('con fecha de publicación o enlace directo no hay duda; lo manual no se toca', () => {
+    expect(figuraComoBorrador({ ...borrador, cronograma: { publicacion: '2026-12-23' } })).toBe(false)
+    expect(figuraComoBorrador({ ...borrador, url_proceso: DIRECTO })).toBe(false)
+    expect(figuraComoBorrador({ ...borrador, origen: 'manual' })).toBe(false)
   })
 
   it('cambiar de estado no es prueba de publicación', () => {
-    expect(yaSePublico(enAprobacion)).toBe(false)
+    expect(yaSePublico({ ...borrador, estado_fuente: 'en_aprobacion' })).toBe(false)
     expect(yaSePublico({ ...borrador, url_proceso: DIRECTO })).toBe(true)
   })
 
@@ -48,8 +45,34 @@ describe('aún no publicado', () => {
     expect(llevaAlIngreso(DIRECTO)).toBe(false)
     expect(llevaAlIngreso('https://otro-portal.example/proceso/1')).toBe(false)
   })
+})
 
-  it('sale a los 61 días, no a los 60', () => {
+describe('la respuesta de una persona', () => {
+  const con = (respuesta: 'publicado' | 'no_aparece', volver: string | null = null) =>
+    ({ ...borrador, confirmacion_secop: { respuesta, volver_a_preguntar: volver } })
+
+  it('quita la marca, o la baja hasta el día de volver a preguntar', () => {
+    expect(situacionEnSecop(borrador, '2026-12-28')).toBe('por_confirmar')
+    expect(situacionEnSecop(con('publicado'), '2026-12-28')).toBe('sin_duda')
+    expect(situacionEnSecop(con('no_aparece', '2027-01-04'), '2027-01-03')).toBe('no_aparece')
+    expect(situacionEnSecop(con('no_aparece', '2027-01-04'), '2027-01-04')).toBe('por_confirmar')
+  })
+
+  it('tres días hábiles saltan fin de semana y festivo', () => {
+    // Jue 31-dic-2026 → lun 4, mar 5, mié 6 (el 1.º es festivo).
+    expect(volverAPreguntarEl('2026-12-31')).toBe('2027-01-06')
+  })
+
+  it('queda con quién y cuándo', () => {
+    const p = patchConfirmacionSecop('no_aparece', { uid: 'u1', nombre: 'Ana' }, 'AHORA', '2026-12-28')
+    expect(p.confirmacion_secop).toEqual({
+      respuesta: 'no_aparece', por: 'u1', por_nombre: 'Ana', en: 'AHORA',
+      volver_a_preguntar: '2026-12-31',
+    })
+    expect(p.actualizado_por).toBe('u1')
+  })
+
+  it('lo que no aparece sale a los 61 días, no a los 60', () => {
     const creado = ts('2026-10-01T12:00:00Z')
     expect(demasiadoSinPublicar(creado, '2026-11-30')).toBe(false)
     expect(demasiadoSinPublicar(creado, '2026-12-01')).toBe(true)
@@ -62,57 +85,84 @@ describe('aún no publicado', () => {
   })
 })
 
-describe('en el Radar van aparte', () => {
-  const fila = (id: string, extra: Record<string, unknown>) => ({
+describe('en el Radar', () => {
+  const fila = (id: string, extra: Record<string, unknown> = {}) => ({
     id, ...borrador, modalidad: 'menor_cuantia', estado: 'detectada', radar: null,
     entidad: { departamento: 'Cundinamarca', ciudad: 'Fusagasugá' },
     cronograma: { publicacion: null, manifestacion: null, sorteo: null, cierre: null },
     creado_en: ts('2026-12-28T11:30:00Z'), ...extra,
   }) as unknown as LicitacionConId
+  const noAparece = {
+    confirmacion_secop: { respuesta: 'no_aparece', volver_a_preguntar: '2027-01-02' },
+  }
 
-  it('ni trabajables ni vencidos, y los viejos salen', () => {
+  it('solo baja lo que alguien dijo que no aparece', () => {
     const r = repartirRadar([
-      fila('nuevo', {}),
-      fila('viejo', { creado_en: ts('2026-09-01T12:00:00Z') }),
+      fila('duda'),
+      fila('baja', noAparece),
+      fila('viejo', { ...noAparece, creado_en: ts('2026-09-01T12:00:00Z') }),
     ], '2026-12-28', 4)
-    expect(r.proximos.map(l => l.id)).toEqual(['nuevo'])
+    expect(r.proximos.map(l => l.id)).toEqual(['baja'])
     expect(r.proximosSalieron.map(l => l.id)).toEqual(['viejo'])
-    expect([...r.vigentes, ...r.sinFecha, ...r.noAlcanza, ...r.revisionGerencia]).toEqual([])
+    expect([...r.sinFecha, ...r.vigentes].map(l => l.id)).toEqual(['duda'])
   })
 })
 
-describe('el radar anota cuándo se publicó', () => {
+describe('se confirma solo', () => {
   const doc = (extra: Record<string, unknown>) => ({
     ...borrador, cronograma: { publicacion: null, cierre: null }, ...extra,
   }) as unknown as LicitacionDetectada
 
-  it('una sola vez, cuando aparece el enlace', () => {
+  it('el dato abierto trae el enlace: se anota una vez', () => {
     const { patch } = patchRadarSobreExistente(
       doc({}), doc({ url_proceso: DIRECTO, estado_fuente: 'publicado' }), '2026-12-29')
     expect(patch.publicado_en_secop_el).toBe('2026-12-29')
   })
 
-  it('no la pone si solo cambió el estado, ni a lo ya publicado', () => {
+  it('no anuncia lo que solo cambió de estado ni lo que ya confirmó una persona', () => {
     expect(patchRadarSobreExistente(doc({}), doc({ estado_fuente: 'en_aprobacion' }), '2026-12-29')
       .patch.publicado_en_secop_el).toBeUndefined()
-    const publicado = doc({ url_proceso: DIRECTO, estado_fuente: 'publicado' })
-    expect(patchRadarSobreExistente(publicado, publicado, '2026-12-29')
+    const confirmado = doc({ confirmacion_secop: { respuesta: 'publicado' } })
+    expect(patchRadarSobreExistente(confirmado, doc({ url_proceso: DIRECTO }), '2026-12-29')
       .patch.publicado_en_secop_el).toBeUndefined()
+  })
+
+  it('el radar no cambia un enlace directo por el de ingreso', () => {
+    expect(patchRadarSobreExistente(doc({ url_proceso: DIRECTO }), doc({}), '2026-12-29')
+      .patch.url_proceso).toBeUndefined()
+  })
+
+  it('el buscador lo encuentra: trae el enlace al que estaba en duda', () => {
+    const plan = {
+      rechazado: false,
+      renglones: [
+        { destino: 'ya_estaba', ya_estaba_en: 'a', fila: { url_ficha: DIRECTO } },
+        { destino: 'ya_estaba', ya_estaba_en: 'b', fila: { url_ficha: DIRECTO } },
+        { destino: 'por_verificar', ya_estaba_en: null, fila: { url_ficha: DIRECTO } },
+      ],
+    } as unknown as PlanLote
+    expect(confirmadosPorElLote(plan, [
+      { id: 'a', numero_proceso: 'A', ...borrador },
+      { id: 'b', numero_proceso: 'B', ...borrador, url_proceso: DIRECTO },
+    ])).toEqual([{ id: 'a', numero_proceso: 'A', url_ficha: DIRECTO }])
   })
 })
 
-describe('sin publicar no hay avisos de vencimiento', () => {
+describe('los avisos se conservan', () => {
   const p: ProcesoParaAviso = {
     id: 'x', consecutivo: '', numero_proceso: 'N-1', entidad_nombre: 'E', objeto: 'O',
     estado: 'detectada', cierre_iso: '2026-12-29', creado_en_iso: '2026-12-01',
     manifestacion_iso: '2026-12-29', modalidad: 'menor_cuantia',
-    sin_recibir_ofertas: false, sin_publicar: true,
+    sin_recibir_ofertas: false, por_confirmar_en_secop: true,
   }
 
-  it('ni de cierre ni de manifestación', () => {
-    expect(planearAviso(p, null, '2026-12-28')).toMatchObject({ enviar: false, motivo: 'sin_publicar' })
-    expect(planearAvisoManifestacion(p, null, '2026-12-28'))
-      .toMatchObject({ enviar: false, motivo: 'sin_publicar' })
+  it('de cierre y de manifestación, con la nota', () => {
+    const cierre = planearAviso(p, null, '2026-12-28')
+    expect(cierre.enviar).toBe(true)
+    expect(planearAvisoManifestacion(p, null, '2026-12-28').enviar).toBe(true)
+    expect(construirAviso('u', cierre, p, '2026-12-28').mensaje).toContain('Por confirmar en SECOP')
+    expect(construirAviso('u', cierre, { ...p, por_confirmar_en_secop: false }, '2026-12-28').mensaje)
+      .not.toContain('Por confirmar')
   })
 })
 
