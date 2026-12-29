@@ -42,9 +42,13 @@ export interface VerificacionSst {
   contratista_nombre: string
   estado: EstadoProyecto       // sincronizado por la Cloud Function
   obra_id: string              // pry_{proyectoId} — enlace a la obra-espejo
-  /** El gate — escrito SOLO por sst/residente_sst. Ausente = pendiente. */
+  /** El gate — escrito por sst/residente_sst/gestion_integral. Ausente = pendiente. */
   sst_gate?: SstGateProyecto
   historial?: EntradaHistorialGate[]
+  /** Lo que LEE el contratista (máx. 500). Separado de la observación interna
+   *  (`sst_gate.observacion` / `historial[].motivo`), que nunca se le expone.
+   *  Sin datos de salud ni personales (Ley 1581). */
+  observacion_contratista?: string
   /** [R6] Mantenida por la CF: true mientras el contratista tenga ≥1
    *  asignación VIVA (ni cancelada ni liquidada) en el proyecto. La huérfana
    *  NO se borra (su historial es evidencia de avales dados): sale de la
@@ -99,6 +103,23 @@ export function gateAgregadoDe(
   if (vivas.some(d => estadoDe(d) === 'con_novedad')) return { estado: 'con_novedad', detalle }
   if (vivas.some(d => estadoDe(d) !== 'al_dia')) return { estado: 'pendiente', detalle }
   return { estado: 'al_dia', detalle }
+}
+
+export const MAX_OBSERVACION_CONTRATISTA = 500
+export const AVISO_SIN_DATOS_PERSONALES = 'No incluyas datos de salud ni datos personales'
+/** Para novedades registradas antes de que existiera el campo. */
+export const TEXTO_GENERICO_CONTRATISTA = 'Revisa la sección Por corregir en la app'
+
+/** Lo que puede mostrársele al contratista de este doc (null = nada). Jamás
+ *  sale de la observación interna. */
+export function observacionParaContratista(
+  v: Pick<VerificacionSst, 'sst_gate' | 'observacion_contratista'>,
+): string | null {
+  const estado = v.sst_gate?.estado
+  const nota = v.observacion_contratista?.trim()
+  if (estado === 'con_novedad') return nota || TEXTO_GENERICO_CONTRATISTA
+  if (estado === 'al_dia') return nota || null
+  return null
 }
 
 /** Id determinístico de la proyección por contratista [R1]. */
