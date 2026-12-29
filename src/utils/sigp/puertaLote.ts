@@ -171,19 +171,15 @@ export const LA_FICHA_DECIDE_EL_PISO = false
  * ── EL OTRO INTERRUPTOR: ¿YA ESTÁ DESPLEGADO EL RADAR QUE ADOPTA? ──────────
  *
  * La puerta crea documentos con un identificador propio (`pub_CO1.NTC.…`) que
- * el radar no conoce: él identifica por `CO1.REQ`. Para que no haya dos
- * documentos del mismo proceso, el radar aprendió a RECONOCER lo que creó la
- * puerta antes de crear —la adopción inversa— y ese cambio todavía no está
- * en producción.
+ * no es el que usa el radar (`CO1.REQ`). Para que no haya dos documentos del
+ * mismo proceso, el radar RECONOCE lo que creó la puerta antes de crear —la
+ * adopción inversa—.
  *
- * Confirmar un turno antes del despliegue dejaría documentos que la corrida
- * de mañana volvería a crear: duplicados, justo lo que Giovanny fijó que no
- * puede pasar. Por eso el botón de confirmar queda bloqueado, con el motivo
- * escrito en pantalla, y no por una decisión de quien lo mira.
- *
- * Se pone en `true` el día que el radar con adopción quede desplegado.
+ * Está en `true` porque ese radar ya está desplegado. Si alguna vez se vuelve a
+ * una versión del radar sin adopción, esto tiene que volver a `false`: lo
+ * confirmado desde la puerta nacería otra vez en la corrida siguiente.
  */
-export const EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO = false
+export const EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO = true
 
 /** Cómo se llama cada zona en pantalla, para explicar un piso sin un mapa. */
 const ETIQUETA_ZONA: Readonly<Record<string, string>> = {
