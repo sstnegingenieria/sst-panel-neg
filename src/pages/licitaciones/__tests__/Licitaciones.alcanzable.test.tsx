@@ -32,6 +32,7 @@ vi.mock('../../../hooks/sigp/useLicitaciones', () => ({
     capacidad: 5, horasUtilesDia: 4, fechaEntrega: '2020-01-01',
   }),
   useRadarNacieronVencidas: () => null,
+  useSaludRadar: () => null,
 }))
 vi.mock('../../../utils/sigp/tareas', () => ({ listarAsignables: async () => [] }))
 

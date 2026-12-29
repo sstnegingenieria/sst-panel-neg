@@ -18,7 +18,7 @@ import { toast } from '../../components/shared/Toast'
 import Modal from '../../components/shared/Modal'
 import SelectField from '../../components/shared/SelectField'
 import {
-  useLicitaciones, useConfigLicitaciones, useRadarNacieronVencidas,
+  useLicitaciones, useConfigLicitaciones, useRadarNacieronVencidas, useSaludRadar,
 } from '../../hooks/sigp/useLicitaciones'
 import {
   gestionaLicitacionesUI, asignaLicitacionUI, esAsignableALicitacion, veVencidosUI,
@@ -62,6 +62,7 @@ import type {
 import { esFaseDeObservaciones, pideVerificarSiContinua } from '../../utils/sigp/faseSecop'
 import { evaluarVentana, isoLocal, frasesSorteo } from '../../utils/sigp/ventanaLicitacion'
 import { fmtMoney } from '../../utils/sigp/formato'
+import { diaEnPalabras } from '../../utils/sigp/saludRadar'
 
 const fFecha = (ts: { toDate?: () => Date } | null | undefined): string => {
   const d = ts?.toDate?.()
@@ -115,6 +116,7 @@ export default function Licitaciones() {
   const { licitaciones, cargando, cargada, error, recargar } = useLicitaciones(true)
   const { capacidad, horasUtilesDia, fechaEntrega } = useConfigLicitaciones(true)
   const nacieronVencidas = useRadarNacieronVencidas(true)
+  const saludRadar = useSaludRadar(true)
 
   const [busqueda, setBusqueda] = useState('')
   const [filtroMotivo, setFiltroMotivo] = useState('')
@@ -417,6 +419,17 @@ export default function Licitaciones() {
           <p className="text-sm text-gray-500 mt-0.5">
             Procesos de contratación pública seguidos por NEG.
           </p>
+          {/* SIEMPRE a la vista, pase lo que pase: es la línea que contesta
+              «¿esto está al día?». Sale de `ultima_corrida`, que solo se
+              escribe cuando la corrida llegó al final — una que se murió a
+              mitad no la mueve. */}
+          <p className="text-xs text-gray-400 mt-0.5">
+            {saludRadar === null
+              ? 'Última corrida completa: —'
+              : saludRadar.ultima_completa === null
+                ? 'Última corrida completa: sin registro'
+                : `Última corrida completa: ${diaEnPalabras(saludRadar.ultima_completa)}`}
+          </p>
         </div>
         {puedeGestionar && (
           <Link
@@ -427,6 +440,49 @@ export default function Licitaciones() {
           </Link>
         )}
       </header>
+
+      {/* ── 86 · LA CORRIDA NO SE MUERE EN SILENCIO ──
+          Va ARRIBA de las pills y fuera de toda pestaña a propósito: el
+          28-dic-2026 la corrida de las 6:30 murió en el refresco y el Radar
+          siguió mostrándose normal durante horas. Lo único que había para
+          notarlo era una fecha en un documento que nadie abre.
+
+          Dos líneas, siempre:
+           · en rojo, solo si la última corrida no terminó, y DÓNDE murió;
+           · en gris, siempre, cuándo fue la última corrida COMPLETA — que es
+             la que de verdad dice si el Radar está al día. */}
+      {saludRadar?.incompleta != null && (
+        <div className="p-3 rounded-lg bg-red-50 border border-red-300 text-sm text-red-800">
+          <p className="font-semibold">
+            La última corrida del radar no terminó:
+            {' '}{diaEnPalabras(saludRadar.incompleta.iniciada_en)}, en el tramo
+            {' '}«{saludRadar.incompleta.que_hacia}».
+          </p>
+          <p className="text-xs mt-1 text-red-700">
+            Lo que alcanzó a escribir quedó escrito y la marca NO avanzó, así que la
+            próxima corrida vuelve por la misma ventana. Mientras tanto, el Radar
+            puede estar mostrando menos de lo que hay.
+          </p>
+        </div>
+      )}
+      {saludRadar != null
+        && (saludRadar.tramos_fallidos.length > 0 || saludRadar.saltados.length > 0) && (
+        <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-sm text-amber-900">
+          <p className="font-semibold">La última corrida quedó incompleta.</p>
+          {saludRadar.tramos_fallidos.length > 0 && (
+            <p className="text-xs mt-1">
+              Tramos que fallaron: {saludRadar.tramos_fallidos.join(', ')}.
+            </p>
+          )}
+          {saludRadar.saltados.length > 0 && (
+            <p className="text-xs mt-1">
+              Procesos que no se pudieron escribir ({saludRadar.saltados.length}):
+              {' '}{saludRadar.saltados.slice(0, 8).join(' · ')}
+              {saludRadar.saltados.length > 8 ? ' …' : ''}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* ── Pills de sección ── */}
       <div className="flex flex-wrap items-center gap-2">
