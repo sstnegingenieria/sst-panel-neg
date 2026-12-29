@@ -10,7 +10,8 @@
     "test:ui": "vitest --ui",
     "test:watch": "vitest",
     "test:emulator": "firebase emulators:exec --project demo-neg --only functions,firestore,auth,storage \"vitest run --config vitest.emulator.config.ts\"",
-    "typecheck:emulator": "tsc -p tsconfig.emulator.json"
+    "typecheck:emulator": "tsc -p tsconfig.emulator.json",
+    "test:emulator:sst": "firebase emulators:exec --project demo-neg --only firestore,storage \"node --test functions-sst/test-emulador/unificar.emu.js\""
   },
   "dependencies": {
     "@pdf-lib/fontkit": "^1.1.1",

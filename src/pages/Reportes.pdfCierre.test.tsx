@@ -48,13 +48,67 @@ describe('Reportes — PDF de cierre', () => {
     expect(enlaces('Sin PDF')).toEqual([])
   })
 
-  it('el Excel lleva la columna del PDF de cierre', async () => {
+  it('el Excel lleva el PDF del permiso y sus soportes', async () => {
     render(<Reportes />)
     await waitFor(() => expect(screen.getByRole('table')).toBeInTheDocument())
     fireEvent.click(screen.getByText(/Excel \(\.xlsx\)/))
     const porObra = Object.fromEntries(estado.hojas[0].map(r => [r['Obra / Proyecto'], r]))
-    expect(porObra['Dos PDF']['URL PDF']).toBe('https://x/a')
-    expect(porObra['Dos PDF']['URL PDF cierre']).toBe('https://x/c')
-    expect(porObra['Uno solo']['URL PDF cierre']).toBe('')
+    expect(porObra['Dos PDF']['PDF del permiso']).toBe('https://x/a')
+    expect(porObra['Dos PDF']['Soporte apertura']).toBe('https://x/a')
+    expect(porObra['Dos PDF']['Soporte cierre']).toBe('https://x/c')
+    expect(porObra['Dos PDF']['Estado de unificación']).toBe('')
+    expect(porObra['Uno solo']['PDF del permiso']).toBe('https://x/u')
+    expect(porObra['Uno solo']['Soporte cierre']).toBe('')
+  })
+})
+
+describe('Reportes — permiso unificado', () => {
+  const lados = { pdf_url: 'https://x/a', pdf_apertura_url: 'https://x/a', pdf_cierre_url: 'https://x/c' }
+  const unificacion = {
+    estado: 'ok', apertura: { url: 'https://x/a' }, cierre: { url: 'https://x/c' },
+    apertura_vigente_url: 'https://x/a', aperturas_descartadas: [],
+  }
+  const unificado = { ...lados, pdf_unificado_url: 'https://x/todo', pdf_unificado_sha256: 'ab12', unificacion }
+
+  beforeEach(() => {
+    estado.hojas = []
+    estado.docs = [
+      { id: 'ok', data: f('Unificado', unificado) },
+      { id: 'viejo', data: f('Desactualizado', { ...unificado, pdf_cierre_url: 'https://x/c2' }) },
+      {
+        id: 'rev',
+        data: f('Por revisar', {
+          ...lados, unificacion: { ...unificacion, estado: 'revisar', motivo: 'pdf_ilegible' },
+        }),
+      },
+    ]
+  })
+
+  it('el enlace principal es el permiso completo; si cambió algo, los originales', async () => {
+    render(<Reportes />)
+    await waitFor(() => expect(screen.getByRole('table')).toBeInTheDocument())
+    expect(enlaces('Unificado')).toEqual([
+      ['Permiso completo', 'https://x/todo'], ['Apertura', 'https://x/a'], ['Cierre', 'https://x/c'],
+    ])
+    expect(enlaces('Desactualizado')).toEqual([['Apertura', 'https://x/a'], ['Cierre', 'https://x/c2']])
+    expect(enlaces('Por revisar')).toEqual([['Apertura', 'https://x/a'], ['Cierre', 'https://x/c']])
+  })
+
+  it('el Excel lleva estado de unificación y SHA-256', async () => {
+    render(<Reportes />)
+    await waitFor(() => expect(screen.getByRole('table')).toBeInTheDocument())
+    fireEvent.click(screen.getByText(/Excel \(\.xlsx\)/))
+    const porObra = Object.fromEntries(estado.hojas[0].map(r => [r['Obra / Proyecto'], r]))
+    expect(porObra['Unificado']).toMatchObject({
+      'PDF del permiso': 'https://x/todo',
+      'Soporte apertura': 'https://x/a',
+      'Soporte cierre': 'https://x/c',
+      'Estado de unificación': 'Unificado',
+      'SHA-256': 'ab12',
+    })
+    expect(porObra['Desactualizado']).toMatchObject({
+      'PDF del permiso': 'https://x/a', 'Estado de unificación': 'En proceso', 'SHA-256': '',
+    })
+    expect(porObra['Por revisar']['Estado de unificación']).toBe('Por revisar: uno de los PDF no se pudo leer.')
   })
 })

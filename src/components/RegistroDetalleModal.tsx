@@ -6,7 +6,9 @@ import { puedeAprobarRegistros } from '../types/sigp/permisos'
 import type { Obra } from './ObrasTable'
 import { getEstadoGeo } from '../utils/geo'
 import { SeccionCierrePermiso } from './CierrePermiso'
-import { documentosPdfDe, avisoPdfCierre } from '../types/formulario'
+import {
+  documentosPdfDe, avisoPdfCierre, estadoUnificacion, MOTIVOS_UNIFICACION,
+} from '../types/formulario'
 
 interface Props {
   formulario: Formulario
@@ -166,14 +168,8 @@ export default function RegistroDetalleModal({ formulario: f, obra, onClose, onV
               actualizar).
             </p>
           )}
-          {documentosPdfDe(f).map(d => (
-            <PdfViewer
-              key={`${f.id}-${d.titulo}`}
-              titulo={d.titulo}
-              url={d.url}
-              onAbrir={() => onPdfDescargado?.(f.id)}
-            />
-          ))}
+          <AvisoUnificacion f={f} />
+          <DocumentosPdf f={f} onAbrir={() => onPdfDescargado?.(f.id)} />
 
           {/* ── Revisión SST / Visto bueno ──────────────────────────────────── */}
           <section className="border border-gray-200 rounded-xl p-5 space-y-4">
@@ -328,6 +324,71 @@ function PdfViewer({ titulo, url, onAbrir }: { titulo: string; url: string; onAb
         />
       )}
     </section>
+  )
+}
+
+/** Por qué no hay (o no está al día) el permiso en un solo PDF. */
+function AvisoUnificacion({ f }: { f: Formulario }) {
+  const estado = estadoUnificacion(f)
+  const motivo = f.unificacion?.motivo
+  const caja = 'rounded-lg p-3 text-sm border'
+
+  if (estado === 'en_proceso') {
+    return (
+      <p role="status" className={`${caja} bg-gray-50 border-gray-200 text-gray-600`}>
+        Unificación en proceso. Mientras tanto se muestran los PDF originales.
+      </p>
+    )
+  }
+  // El cierre de la app anterior ya lo explica el aviso de cierre.
+  if (estado === 'revisar' && !(motivo === 'cierre_app_anterior' && avisoPdfCierre(f))) {
+    return (
+      <p role="status" className={`${caja} bg-amber-50 border-amber-200 text-amber-800`}>
+        <strong>Permiso sin unificar:</strong>{' '}
+        {MOTIVOS_UNIFICACION[motivo ?? ''] ?? 'requiere revisión.'} Se muestran los PDF originales.
+      </p>
+    )
+  }
+  if (estado === 'vigente' && f.unificacion?.aperturaDescartada) {
+    return (
+      <p role="status" className={`${caja} bg-amber-50 border-amber-200 text-amber-800`}>
+        <strong>El permiso completo usa la apertura original.</strong> Hay una apertura refirmada
+        o generada después del cierre que no se incluyó.
+      </p>
+    )
+  }
+  return null
+}
+
+/** El principal con visor; los soportes del permiso completo, como enlaces. */
+function DocumentosPdf({ f, onAbrir }: { f: Formulario; onAbrir: () => void }) {
+  const docs = documentosPdfDe(f)
+  const hayPrincipal = docs.some(d => d.principal)
+  const soportes = hayPrincipal ? docs.filter(d => !d.principal) : []
+
+  return (
+    <>
+      {docs.filter(d => !soportes.includes(d)).map(d => (
+        <PdfViewer key={`${f.id}-${d.titulo}`} titulo={d.titulo} url={d.url} onAbrir={onAbrir} />
+      ))}
+      {soportes.length > 0 && (
+        <ul className="flex flex-wrap gap-x-4 gap-y-1">
+          {soportes.map(d => (
+            <li key={d.titulo}>
+              <a
+                href={d.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={onAbrir}
+                className="text-xs text-brand-700 hover:text-brand-800 hover:underline"
+              >
+                {d.titulo}
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   )
 }
 

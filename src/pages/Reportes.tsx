@@ -5,7 +5,9 @@ import { toast } from '../components/shared/Toast'
 import { Formulario, TIPO_LABELS, normalizarDoc } from '../components/RegistrosTable'
 import StatCard from '../components/StatCard'
 import * as XLSX from 'xlsx'
-import { documentosPdfDe } from '../types/formulario'
+import {
+  documentosPdfDe, estadoUnificacion, MOTIVOS_UNIFICACION,
+} from '../types/formulario'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -23,6 +25,33 @@ function fmtHora(iso?: string) {
   return d.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })
 }
 
+function textoUnificacion(f: Formulario) {
+  switch (estadoUnificacion(f)) {
+    case 'vigente':
+      return f.unificacion?.aperturaDescartada
+        ? 'Unificado con la apertura original (hay una posterior al cierre)'
+        : 'Unificado'
+    case 'en_proceso':
+      return 'En proceso'
+    case 'revisar':
+      return `Por revisar: ${MOTIVOS_UNIFICACION[f.unificacion?.motivo ?? ''] ?? f.unificacion?.motivo ?? ''}`
+    default:
+      return ''
+  }
+}
+
+/** Columnas de documentos: el principal y los soportes que lo componen. */
+function columnasPdf(f: Formulario) {
+  const unificado = estadoUnificacion(f) === 'vigente'
+  return {
+    'PDF del permiso':       (unificado ? f.pdf_unificado_url : f.pdf_url) ?? '',
+    'Soporte apertura':      (unificado ? f.unificacion?.aperturaUrl : f.pdf_apertura_url) ?? '',
+    'Soporte cierre':        f.pdf_cierre_url ?? '',
+    'Estado de unificación': textoUnificacion(f),
+    'SHA-256':               (unificado ? f.pdf_unificado_sha256 : undefined) ?? '',
+  }
+}
+
 function toRows(formularios: Formulario[]) {
   return formularios.map(f => ({
     'Fecha':              fmtFecha(f.timestamp_creacion),
@@ -37,8 +66,7 @@ function toRows(formularios: Formulario[]) {
     'Revisado por':       f.revision_sst?.revisado_por ?? '',
     'Fecha revisión':     fmtFecha(f.revision_sst?.fecha_revision),
     'Observación SST':    f.revision_sst?.observacion ?? '',
-    'URL PDF':            f.pdf_url ?? '',
-    'URL PDF cierre':     f.pdf_cierre_url ?? '',
+    ...columnasPdf(f),
   }))
 }
 
@@ -51,7 +79,7 @@ function exportarExcel(formularios: Formulario[], nombre: string) {
   const cols = [
     { wch: 12 }, { wch: 8 }, { wch: 22 }, { wch: 28 }, { wch: 22 },
     { wch: 14 }, { wch: 28 }, { wch: 16 }, { wch: 16 }, { wch: 22 },
-    { wch: 14 }, { wch: 30 }, { wch: 50 }, { wch: 50 },
+    { wch: 14 }, { wch: 30 }, { wch: 50 }, { wch: 50 }, { wch: 50 }, { wch: 40 }, { wch: 66 },
   ]
   ws['!cols'] = cols
 
@@ -102,6 +130,11 @@ const ENLACE_PDF: Record<string, string> = {
   'Documento PDF (otra versión)': 'Otra versión',
   'PDF de apertura': 'Apertura',
   'PDF de cierre': 'Cierre',
+  'Permiso completo': 'Permiso completo',
+  'Soporte: apertura': 'Apertura',
+  'Soporte: apertura no incluida': 'Apertura no incluida',
+  'Soporte: otra versión': 'Otra versión',
+  'Soporte: cierre': 'Cierre',
 }
 
 const REVISION_LABEL: Record<string, string> = {
@@ -480,7 +513,7 @@ export default function Reportes() {
                                   rel="noopener noreferrer"
                                   title={d.titulo}
                                   onClick={() => handlePdfDescargado(f.id)}
-                                  className="text-brand-600 hover:text-brand-800 text-xs underline whitespace-nowrap"
+                                  className={`text-brand-600 hover:text-brand-800 text-xs underline whitespace-nowrap ${d.principal ? 'font-semibold' : ''}`}
                                 >
                                   {ENLACE_PDF[d.titulo] ?? d.titulo}
                                 </a>
