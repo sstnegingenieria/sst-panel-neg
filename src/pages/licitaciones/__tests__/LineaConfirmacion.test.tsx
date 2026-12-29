@@ -17,10 +17,13 @@ describe('la línea de «ya está publicado»', () => {
     expect(deshacer).toHaveBeenCalledOnce()
   })
 
-  it('lo que encontró el buscador no se deshace: trae el enlace', () => {
+  it('lo que encontró el buscador se deshace igual', () => {
+    const deshacer = vi.fn()
     render(<LineaConfirmacion respuesta={de('publicado', 'buscador')} fecha="hoy"
-      onDeshacer={vi.fn()} />)
-    expect(screen.queryByRole('button')).toBeNull()
+      onDeshacer={deshacer} />)
+    expect(screen.getByText(/Lo encontró el buscador/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Deshacer' }))
+    expect(deshacer).toHaveBeenCalledOnce()
   })
 
   it('deshecho: queda dicho quién y cuándo', () => {

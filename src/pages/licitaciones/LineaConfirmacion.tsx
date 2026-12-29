@@ -17,7 +17,7 @@ export default function LineaConfirmacion({ respuesta, fecha, ocupado, onDeshace
         ? `${TEXTO_PUBLICACION.deshecho}: `
         : delBuscador ? 'Lo encontró el buscador, en el turno de ' : 'Confirmado en SECOP por '}
       {respuesta.por_nombre || 'un usuario'}{' · '}{fecha}
-      {respuesta.respuesta === 'publicado' && !delBuscador && onDeshacer && (
+      {respuesta.respuesta === 'publicado' && onDeshacer && (
         <button type="button" disabled={ocupado} onClick={onDeshacer}
           className="ml-2 text-brand-700 hover:underline disabled:opacity-40">
           {TEXTO_PUBLICACION.deshacer}

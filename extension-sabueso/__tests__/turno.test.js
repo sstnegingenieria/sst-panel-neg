@@ -61,7 +61,10 @@ describe('límites', () => {
     const { registro, lote } = await correr({ palabras: ['a'], buscar: () => conFilas(true) });
     expect(registro.verMas).toBe(4);
     expect(aviso(lote, 'hueco')).toEqual([
-      { codigo: 'hueco', hueco: true, palabra: 'a', fecha_mas_antigua_iso: '2026-01-10T10:00:00-05:00' },
+      {
+        codigo: 'hueco', hueco: true, palabra: 'a', motivo: 'tope',
+        desde_iso: '2026-01-01T00:00:00-05:00', fecha_mas_antigua_iso: '2026-01-10T10:00:00-05:00',
+      },
     ]);
   });
   it('deja de pedir «Ver más» al alcanzar la fecha del último turno', async () => {
@@ -124,12 +127,28 @@ describe('fallas', () => {
       expect(lote.cobertura.every((c) => c.completa)).toBe(true);
     });
 
-    it('una palabra con HUECO no queda completa: su fecha no debe avanzar', async () => {
-      // Quedan más páginas por ver y no se alcanzó la fecha: el tramo no se
-      // cubrió entero, así que la próxima vez hay que volver a buscarlo.
+    // Los resultados vienen del más nuevo al más viejo: con la fecha quieta, el
+    // turno siguiente releería las mismas filas y el hueco no se cerraría nunca.
+    it('al TOPE la palabra queda completa y el hueco queda dicho', async () => {
       const { lote } = await correr({ buscar: () => conFilas(true) });
-      const conHueco = lote.cobertura.filter((c) => !c.completa);
-      expect(conHueco.length).toBeGreaterThan(0);
+      expect(lote.cobertura.every((c) => c.completa)).toBe(true);
+      expect(aviso(lote, 'hueco').map((a) => a.palabra)).toEqual(['a', 'b', 'c']);
+    });
+
+    it('cortada por una FALLA, la palabra no queda completa', async () => {
+      for (const estado of ['pendiente', 'captcha']) {
+        const { lote } = await correr({
+          palabras: ['a'], buscar: () => conFilas(true), verMas: () => ({ estado }),
+        });
+        expect(lote.cobertura[0].completa).toBe(false);
+      }
+    });
+
+    it('cuenta las búsquedas lanzadas: un captcha antes de la primera deja cero', async () => {
+      const antes = await correr({ buscar: () => ({ estado: 'captcha', sinBuscar: true }) });
+      expect(antes.lote.busquedas).toBe(0);
+      const despues = await correr({ buscar: () => ({ estado: 'captcha' }) });
+      expect(despues.lote.busquedas).toBe(1);
     });
 
     it('la palabra que el turno nunca alcanzó no aparece en la cobertura', async () => {

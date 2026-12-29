@@ -2,7 +2,7 @@
 import { CAMPOS, ESTADO_PUBLICADO } from './constantes.js';
 import { filasDeResultados, leerResultados } from './parser.js';
 import { detectarCaptcha } from './captcha.js';
-import { plano } from './texto.js';
+import { plano, visible } from './texto.js';
 
 const VIEJO = 'data-neg-viejo';
 export const MARCA_CLIC = 'data-neg-clic';
@@ -16,15 +16,6 @@ export function escribirCampo(el, valor) {
   for (const tipo of ['input', 'keyup', 'change', 'blur']) {
     el.dispatchEvent(new Evento(tipo, { bubbles: true }));
   }
-}
-
-function visible(el) {
-  const vista = el.ownerDocument.defaultView;
-  for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
-    const estilo = vista.getComputedStyle(n);
-    if (n.hidden || estilo.display === 'none' || estilo.visibility === 'hidden') return false;
-  }
-  return true;
 }
 
 function avisosSinResultados(doc) {
@@ -77,6 +68,12 @@ export function prepararVerMas(doc) {
   doc.querySelectorAll(`[${MARCA_CLIC}]`).forEach((n) => n.removeAttribute(MARCA_CLIC));
   enlace?.setAttribute(MARCA_CLIC, '1');
   return { hay: !!enlace, filas: filasDeResultados(doc).length };
+}
+
+/** Envío manual: lee lo que la persona buscó. No busca, no hace clic. */
+export function leerEnPantalla(doc) {
+  const palabra = doc.getElementById(CAMPOS.descripcion)?.value.trim() || 'manual';
+  return { captcha: detectarCaptcha(doc), ...leerResultados(doc, palabra) };
 }
 
 export function leerPagina(doc, { palabra }) {

@@ -15,6 +15,16 @@ export function textoVisible(nodo) {
 const dos = (n) => String(n).padStart(2, '0');
 const DESFASE_COLOMBIA_MS = 5 * 3600 * 1000;
 
+/** ¿Se ve? Ni él ni un antepasado está oculto. */
+export function visible(el) {
+  const vista = el.ownerDocument.defaultView ?? globalThis;
+  for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+    const estilo = vista.getComputedStyle(n);
+    if (n.hidden || estilo.display === 'none' || estilo.visibility === 'hidden') return false;
+  }
+  return true;
+}
+
 /** Date -> ISO-8601 con offset -05:00. */
 export function aIsoColombia(fecha) {
   const d = new Date(fecha.getTime() - DESFASE_COLOMBIA_MS);

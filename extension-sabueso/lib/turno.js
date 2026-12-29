@@ -4,14 +4,24 @@ import { LIMITES } from '../limites.js';
 import { TIPOS } from './constantes.js';
 import { aIsoColombia, fechaParaBuscador } from './texto.js';
 
+const A_MANO = 'busca tú y oprime «Enviar lo que veo al panel»';
+
+// Una frase cada uno: qué pasó y qué hacer.
 export const MENSAJES = Object.freeze({
-  captcha: 'Apareció un captcha. La búsqueda se detuvo; no se intentó resolverlo.',
-  estructura_cambiada: 'La página de SECOP cambió de estructura. No se siguió a ciegas.',
-  sin_respuesta: 'SECOP no respondió a tiempo. La búsqueda se detuvo sin reintentar.',
-  error_pagina: 'No se pudo leer la pestaña de SECOP. La búsqueda se detuvo.',
-  limite_turnos_dia: `Ya se hicieron los ${LIMITES.MAX_TURNOS_DIA} turnos permitidos hoy.`,
-  ocupado: 'Ya hay una búsqueda en curso.',
+  captcha: `SECOP pidió un captcha y la búsqueda automática se detuvo: si quieres, resuélvelo, ${A_MANO}.`,
+  estructura_cambiada: 'La página de SECOP cambió y la búsqueda se detuvo: avisa a soporte antes de volver a intentarlo.',
+  sin_respuesta: `SECOP no respondió a tiempo y la búsqueda se detuvo: espera un rato o ${A_MANO}.`,
+  error_pagina: 'No se pudo leer la pestaña de SECOP y la búsqueda se detuvo: ciérrala y vuelve a oprimir el ícono.',
+  limite_turnos_dia: `Ya se hicieron los ${LIMITES.MAX_TURNOS_DIA} turnos de hoy: vuelve mañana o ${A_MANO}.`,
+  ocupado: 'Ya hay una búsqueda en curso: espera a que termine.',
+  sin_filas: 'No veo resultados en la pantalla: busca primero y vuelve a oprimir el botón.',
 });
+
+const horaColombia = (ms) => aIsoColombia(new Date(ms)).slice(11, 16);
+
+export const mensajePausa = (hasta) =>
+  `SECOP pidió un captcha y la búsqueda automática queda en pausa hasta las ${horaColombia(hasta)}: `
+  + `mientras tanto, ${A_MANO}.`;
 
 class Alto extends Error {
   constructor(motivo, detalle = {}) {
@@ -61,6 +71,8 @@ export async function ejecutarTurno({
   const usadas = [];
   const avisos = [];
   let motivo = null;
+  /** Cuántas veces se llegó a oprimir «Buscar»: con cero, el turno no cuenta. */
+  let busquedas = 0;
 
   const revisar = (r) => {
     if (r.estado === 'captcha') throw new Alto('captcha');
@@ -89,6 +101,7 @@ export async function ejecutarTurno({
       porPalabra.push(acumulado);
 
       let r = await pagina.buscar(palabra, fechaParaBuscador(desdePalabra));
+      if (!r.sinBuscar) busquedas++;
       if (r.procesos) acumulado.procesos = r.procesos;
       revisar(r);
       if (r.estado === 'pendiente') throw new Alto('sin_respuesta', { palabra });
@@ -121,12 +134,16 @@ export async function ejecutarTurno({
           break;
         }
       }
+      // Por el TOPE la fecha avanza igual: los resultados vienen del más nuevo al
+      // más viejo, así que repetir la misma fecha volvería a leer las mismas filas
+      // y el hueco no se cerraría nunca. Por una FALLA la fecha se conserva.
+      acumulado.completa = !fallo;
       if ((r.hayVerMas || fallo) && !alcanzo()) {
-        // Quedó un hueco: la palabra NO se cubrió hasta su fecha. Su cobertura
-        // no avanza, y la próxima vez vuelve a empezar desde la misma.
-        avisos.push({ codigo: 'hueco', hueco: true, palabra, fecha_mas_antigua_iso: masAntigua() });
-      } else {
-        acumulado.completa = true;
+        avisos.push({
+          codigo: 'hueco', hueco: true, palabra, motivo: fallo ? 'sin_respuesta' : 'tope',
+          desde_iso: acumulado.desde_iso,
+          fecha_mas_antigua_iso: masAntigua(),
+        });
       }
     }
   } catch (e) {
@@ -176,6 +193,7 @@ export async function ejecutarTurno({
     procesos,
     avisos,
     limites_aplicados: { ...LIMITES },
+    busquedas,
     ok: motivo === null,
     motivo,
   };

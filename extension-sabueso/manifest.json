@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "NEG Sabueso — Buscador SECOP II",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Lee, a la vista de la persona, los resultados del buscador público de SECOP II y los entrega al panel de NEG.",
   "host_permissions": [
     "https://community.secop.gov.co/Public/*",
@@ -12,7 +12,10 @@
   "background": { "service_worker": "background.js", "type": "module" },
   "content_scripts": [
     {
-      "matches": ["https://community.secop.gov.co/Public/Tendering/ContractNoticeManagement/Index*"],
+      "matches": [
+        "https://community.secop.gov.co/Public/Tendering/ContractNoticeManagement/Index*",
+        "https://community.secop.gov.co/Public/Common/GoogleReCaptcha/*"
+      ],
       "js": ["content-buscador.js"],
       "run_at": "document_idle"
     },

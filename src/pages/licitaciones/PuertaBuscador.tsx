@@ -12,7 +12,11 @@
 // (`puerta.confirmado_por`).
 //
 // Única excepción: un proceso que YA está y figura «por confirmar» queda
-// confirmado al llegar el turno que lo encuentra. No crea nada.
+// confirmado al llegar el turno que lo encuentra. No crea nada y se puede
+// deshacer en su ficha.
+//
+// Con «Confirmar» bloqueado esta pantalla NO escribe nada ni manda el acuse: es
+// el modo prueba, y «nada se guarda» tiene que ser cierto.
 //
 // ── EL MENSAJE ES DATO, NUNCA INSTRUCCIÓN ──────────────────────────────────
 // Se acepta un mensaje solo si viene de ESTA ventana y de ESTE origen, y solo
@@ -32,9 +36,11 @@ import {
   EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO,
   type PlanLote, type Renglon, type DocExistente, type FichasLeidas,
 } from '../../utils/sigp/puertaLote'
+import { sinConfirmarEnSecop } from '../../utils/sigp/publicacionSecop'
 import {
-  patchConfirmacionSecop, sinConfirmarEnSecop,
-} from '../../utils/sigp/publicacionSecop'
+  desmintieronAlBuscador, patchConfirmacionDelBuscador,
+} from '../../utils/sigp/confirmacionBuscador'
+import { fraseDeCorte, huecosDelLote } from '../../utils/sigp/avisosDelTurno'
 import type { Licitacion } from '../../types/sigp/licitacion'
 import { isoEnBogota } from '../../utils/sigp/calendarioColombia'
 import { construirLicitacionDePuerta, docIdPuerta } from '../../utils/sigp/puertaEscritura'
@@ -65,6 +71,10 @@ export default function PuertaBuscador() {
   const [pidiendoFichas, setPidiendoFichas] = useState(false)
   const [fichasMotivo, setFichasMotivo] = useState<string | null>(null)
   const loteCrudo = useRef<Record<string, unknown> | null>(null)
+  /** Lo del lote que se muestra y el plan no trae. */
+  const [turno, setTurno] = useState<{ manual: boolean, aMano: number, huecos: string[] }>(
+    { manual: false, aMano: 0, huecos: [] })
+  const [cerrado, setCerrado] = useState(false)
   // El turno ya acusado. Sin esto, un lote reenviado se volvería a mostrar
   // encima del resultado que la persona acaba de ver.
   const turnoAcusado = useRef<string | null>(null)
@@ -119,8 +129,14 @@ export default function PuertaBuscador() {
     setFichasMotivo(null)
     setPidiendoFichas(false)
     setPlan(p)
+    setTurno({
+      manual: d.manual === true,
+      aMano: typeof d.agregadas_a_mano === 'number' ? d.agregadas_a_mano : 0,
+      huecos: huecosDelLote(d),
+    })
     setDudasAdmitidas(new Set())
     setEscrito(null)
+    setCerrado(false)
   }, [bandeja])
 
   /**
@@ -168,14 +184,18 @@ export default function PuertaBuscador() {
     })
   }
 
-  // Se confirma solo, sin esperar el clic del turno: no crea nada, así que no
-  // depende del radar que adopta.
+  // Los «por confirmar» que este turno encontró publicados.
+  const encontrados = useMemo(
+    () => (plan === null ? [] : confirmadosPorElLote(plan, licitaciones)),
+    [plan, licitaciones])
+
+  // Se confirman solos, sin esperar el clic del turno. En modo prueba, no.
   const yaConfirmados = useRef(new Set<string>())
-  const [confirmados, setConfirmados] = useState<string[]>([])
+  const [confirmados, setConfirmados] = useState<{ id: string, numero: string }[]>([])
   useEffect(() => {
-    if (!user?.uid || plan === null) return
+    if (!EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO || !user?.uid) return
     const actor = { uid: user.uid, nombre: user.nombre }
-    for (const c of confirmadosPorElLote(plan, licitaciones)) {
+    for (const c of encontrados) {
       if (yaConfirmados.current.has(c.id)) continue
       yaConfirmados.current.add(c.id)
       const hoy = isoEnBogota(new Date())
@@ -184,25 +204,34 @@ export default function PuertaBuscador() {
       void runTransaction(db, async (tx) => {
         const ref = doc(db, 'licitaciones', c.id)
         const actual = (await tx.get(ref)).data() as Licitacion | undefined
-        if (!actual || !sinConfirmarEnSecop(actual)) return false
-        const p = patchConfirmacionSecop(
-          'publicado', actor, Timestamp.now(), hoy, actual.id_secop,
-          actual.confirmacion_secop)
-        tx.update(ref, {
-          ...p,
-          confirmacion_secop: { ...p.confirmacion_secop, via: 'buscador' },
-          url_proceso: c.url_ficha,
-          publicado_en_secop_el: hoy,
-        })
+        if (!actual || !sinConfirmarEnSecop(actual) || desmintieronAlBuscador(actual)) {
+          return false
+        }
+        tx.update(ref, patchConfirmacionDelBuscador(
+          actual, actor, Timestamp.now(), hoy, c.url_ficha))
         return true
       })
-        .then(escrito => { if (escrito) setConfirmados(v => [...v, c.numero_proceso]) })
+        .then(escrito => {
+          if (escrito) setConfirmados(v => [...v, { id: c.id, numero: c.numero_proceso }])
+        })
         .catch(() => {
           yaConfirmados.current.delete(c.id)
           toast(`No se pudo confirmar ${c.numero_proceso}`, 'error')
         })
     }
-  }, [plan, licitaciones, user?.uid, user?.nombre])
+  }, [encontrados, user?.uid, user?.nombre])
+
+  /**
+   * Un turno sin nada que crear también se acusa, cuando la persona lo vio y lo
+   * cierra: sin acuse la extensión volvería a leer desde la misma fecha.
+   */
+  const cerrarTurno = () => {
+    if (plan === null || !EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO) return
+    turnoAcusado.current = plan.turno_id
+    window.postMessage(
+      { type: TIPO_ACUSE, turno_id: plan.turno_id }, window.location.origin)
+    setCerrado(true)
+  }
 
   const confirmar = async () => {
     if (!user?.uid || plan === null || plan.rechazado) return
@@ -247,6 +276,12 @@ export default function PuertaBuscador() {
     }
 
     setGuardando(false)
+    // Sin acuse: la ventana no avanza y el botón queda para reintentar (lo que
+    // sí se creó se cuenta como «ya estaba»).
+    if (fallidos > 0) {
+      toast(`Se crearon ${creados}; ${fallidos} no se pudieron crear. Vuelva a confirmar.`, 'error')
+      return
+    }
     setEscrito({ creados, turno: plan.turno_id })
     turnoAcusado.current = plan.turno_id
     // El acuse va DESPUÉS de escribir. El contrato es explícito: sin acuse la
@@ -255,9 +290,7 @@ export default function PuertaBuscador() {
     window.postMessage(
       { type: TIPO_ACUSE, turno_id: plan.turno_id }, window.location.origin)
 
-    if (fallidos > 0) {
-      toast(`Se crearon ${creados}; ${fallidos} no se pudieron crear`, 'error')
-    } else if (yaEstaban > 0) {
+    if (yaEstaban > 0) {
       toast(`Se crearon ${creados}; ${yaEstaban} ya existían`)
     } else {
       toast(`Se crearon ${creados} ${creados === 1 ? 'proceso' : 'procesos'}`)
@@ -278,7 +311,7 @@ export default function PuertaBuscador() {
           </h1>
           <p className="text-sm text-gray-500 mt-0.5">
             La extensión lee el buscador público y entrega lo leído. Acá se revisa
-            y se confirma: nada se guarda sin que alguien diga que sí.
+            y se confirma: nada se crea sin que alguien diga que sí.
           </p>
         </div>
         <Link to="/licitaciones" className="text-sm text-brand-700 hover:underline shrink-0">
@@ -317,7 +350,26 @@ export default function PuertaBuscador() {
             <p className="text-lg font-display font-semibold text-gray-900">
               {plan.resumen}
             </p>
-            <p className="text-xs text-gray-500 mt-1">Turno {plan.turno_id}</p>
+            <p className="text-xs text-gray-500 mt-1">
+              Turno {plan.turno_id}
+              {turno.manual && ' · enviado a mano desde SECOP: no cuenta como turno'}
+              {turno.aMano > 0 && ` · incluye ${fmt(turno.aMano)} filas enviadas a mano`}
+            </p>
+            {/* Se detuvo antes de terminar: qué pasó y qué hacer. */}
+            {plan.falla !== null && (
+              <p className={`text-sm border rounded px-3 py-2 mt-3 ${
+                plan.falla === 'estructura_cambiada'
+                  ? 'text-red-800 bg-red-50 border-red-200'
+                  : 'text-amber-800 bg-amber-50 border-amber-200'}`}>
+                {fraseDeCorte(plan.falla)}
+              </p>
+            )}
+            {turno.huecos.length > 0 && (
+              <ul className="text-sm text-amber-800 bg-amber-50 border border-amber-200
+                rounded px-3 py-2 mt-3 space-y-1">
+                {turno.huecos.map(h => <li key={h}>{h}</li>)}
+              </ul>
+            )}
             {/* Tres lecturas distintas de un turno en cero, y cada una dice
                 lo suyo: gris = tranquilo, rojo = roto, ámbar = no se sabe.
                 Ver el bloque de `sin_novedades` en `puertaLote.ts`. */}
@@ -329,22 +381,11 @@ export default function PuertaBuscador() {
                 respondió bien: no hay nada que revisar.
               </p>
             )}
-            {plan.leidos === 0 && !plan.sin_novedades
-              && plan.falla === 'estructura_cambiada' && (
-              <p className="text-sm text-red-800 bg-red-50 border border-red-200
-                rounded px-3 py-2 mt-3">
-                No se reconoció la página de SECOP y la búsqueda se detuvo — no se
-                siguió a ciegas. Esto no es un turno tranquilo: hay que mirarlo.
-              </p>
-            )}
-            {plan.leidos === 0 && !plan.sin_novedades
-              && plan.falla !== 'estructura_cambiada' && (
+            {plan.leidos === 0 && !plan.sin_novedades && plan.falla === null && (
               <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200
                 rounded px-3 py-2 mt-3">
-                El turno volvió en cero y no dijo por qué
-                {plan.falla !== null && ` (${plan.falla})`}. Puede ser que no haya
-                nada nuevo, o que el buscador haya cambiado: si se repite, hay que
-                mirarlo.
+                El turno volvió en cero y no dijo por qué. Puede ser que no haya nada
+                nuevo, o que el buscador haya cambiado: si se repite, hay que mirarlo.
               </p>
             )}
           </div>
@@ -352,7 +393,20 @@ export default function PuertaBuscador() {
           {confirmados.length > 0 && (
             <p className="bg-brand-50 border border-brand-200 rounded-lg p-4 text-sm text-brand-800">
               Estaban por confirmar y el buscador los encontró: quedaron como publicados,
-              con su enlace. {confirmados.join(' · ')}
+              con su enlace. Se puede deshacer en la ficha de cada uno:{' '}
+              {confirmados.map((c, i) => (
+                <span key={c.id}>
+                  {i > 0 && ' · '}
+                  <Link to={`/licitaciones/${c.id}`} className="underline">{c.numero}</Link>
+                </span>
+              ))}
+            </p>
+          )}
+
+          {!EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO && encontrados.length > 0 && (
+            <p className="bg-gray-50 border border-gray-200 rounded-lg p-4 text-sm text-gray-700">
+              Se marcaría publicado (están por confirmar y el buscador los encontró):{' '}
+              {encontrados.map(c => c.numero_proceso).join(' · ')}
             </p>
           )}
 
@@ -431,45 +485,61 @@ export default function PuertaBuscador() {
             </div>
           )}
 
-          {/* ── POR QUÉ CONFIRMAR ESTÁ BLOQUEADO ──────────────────────────
-              Ver `EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO`. No es una opinión de
-              esta pantalla: mientras el radar desplegado no sepa reconocer lo
-              que crea la puerta, lo que se confirme hoy vuelve a nacer mañana
-              en la corrida de la madrugada. El motivo se escribe acá y no en
-              un comentario del código, porque quien lo lee es quien oprime. */}
-          {escrito === null && !EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO && (
+          {cerrado && (
+            <p className="bg-brand-50 border border-brand-200 rounded-lg p-4 text-sm text-brand-800">
+              Turno cerrado.
+            </p>
+          )}
+
+          {/* ── MODO PRUEBA ────────────────────────────────────────────────
+              Ver `EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO`: mientras esté apagada, un
+              proceso creado acá podría volver a nacer en la corrida del radar. */}
+          {!EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO && (
             <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
               <p className="text-sm font-medium text-amber-900">
-                Confirmar está bloqueado hasta desplegar el radar
+                Modo prueba: nada se guarda
               </p>
               <p className="text-sm text-amber-800 mt-1">
-                El radar en producción todavía no reconoce los procesos que crea
-                esta pantalla: los identifica de otra forma y volvería a crearlos
-                en su corrida de mañana. Lo que se confirme hoy quedaría
-                duplicado. Se desbloquea cuando el radar nuevo esté desplegado;
-                mientras tanto, el turno se puede revisar completo acá.
+                El turno se puede revisar completo, pero no se crea ningún proceso ni
+                se marca ninguno como publicado, y el próximo turno vuelve a leer desde
+                la misma fecha. «Confirmar» se habilita cuando termine la prueba.
               </p>
             </div>
           )}
 
-          {escrito === null && (
+          {escrito === null && !cerrado && (
             <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => void confirmar()}
-                disabled={guardando || !EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO
-                  || (porNacer === 0 && dudasElegidas === 0)}
-                className="px-4 py-2 rounded-md bg-brand-600 text-white text-sm
-                  font-medium hover:bg-brand-700 disabled:opacity-40"
-              >
-                {guardando
-                  ? 'Guardando…'
-                  : `Confirmar y crear ${fmt(porNacer + dudasElegidas)}`}
-              </button>
-              <span className="text-xs text-gray-500">
-                {porNacer} del filtro
-                {dudasElegidas > 0 && ` + ${dudasElegidas} admitidos con duda`}
-              </span>
+              {EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO && porNacer === 0 && dudasElegidas === 0 ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={cerrarTurno}
+                    className="px-4 py-2 rounded-md bg-brand-600 text-white text-sm
+                      font-medium hover:bg-brand-700"
+                  >
+                    Cerrar el turno
+                  </button>
+                  <span className="text-xs text-gray-500">No hay nada nuevo que crear.</span>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void confirmar()}
+                    disabled={guardando || !EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO}
+                    className="px-4 py-2 rounded-md bg-brand-600 text-white text-sm
+                      font-medium hover:bg-brand-700 disabled:opacity-40"
+                  >
+                    {guardando
+                      ? 'Guardando…'
+                      : `Confirmar y crear ${fmt(porNacer + dudasElegidas)}`}
+                  </button>
+                  <span className="text-xs text-gray-500">
+                    {porNacer} del filtro
+                    {dudasElegidas > 0 && ` + ${dudasElegidas} admitidos con duda`}
+                  </span>
+                </>
+              )}
             </div>
           )}
 
@@ -484,7 +554,7 @@ export default function PuertaBuscador() {
               quedan con la duda registrada."
             renglones={plan.renglones.map((r, i) => ({ r, i }))
               .filter(({ r }) => r.destino === 'por_verificar')}
-            admitibles={escrito === null}
+            admitibles={escrito === null && !cerrado}
             admitidos={dudasAdmitidas}
             alAdmitir={alternarDuda}
           />
