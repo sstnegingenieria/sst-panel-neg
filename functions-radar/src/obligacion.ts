@@ -74,6 +74,7 @@ import {
   construirAviso, idAviso, proyeccionSiguiente, proyeccionVacia,
   resumenVacio, resumenLegibleObligacion,
   ROLES_AVISO_RADAR, hayQueAvisarDelRadar, construirAvisoRadar, idAvisoRadar,
+  ROLES_POR_NIVEL, DIAS_PARA_AVISAR_PUBLICADO, construirAvisoPublicado, idAvisoPublicado,
 } from '../../src/utils/sigp/obligacionCierre'
 import type {
   ProcesoParaAviso, ProyeccionAviso, UsuarioParaAviso, ResumenObligacion, NivelAviso,
@@ -85,6 +86,7 @@ import {
   rutaAvisoLicitacion, rutaNotificacion, validarRutaEscrituraObligacion,
 } from '../../src/utils/sigp/obligacionRutas'
 import { sinRecibirOfertas } from '../../src/utils/sigp/faseSecop'
+import { aunNoPublicado, recienPublicado } from '../../src/utils/sigp/publicacionSecop'
 
 if (getApps().length === 0) initializeApp()
 
@@ -172,6 +174,14 @@ function proyectarProceso(
     // abierto.
     manifestacion_iso: diaCivilDe(cronograma.manifestacion),
     modalidad: texto(raw.modalidad),
+    sin_publicar: aunNoPublicado({
+      origen: texto(raw.origen),
+      estado_fuente: texto(raw.estado_fuente),
+      url_proceso: texto(raw.url_proceso),
+      cronograma,
+    }),
+    publicado_en_secop_el: typeof raw.publicado_en_secop_el === 'string'
+      ? raw.publicado_en_secop_el : null,
     sin_recibir_ofertas: sinRecibirOfertas({
       fase_actual: raw.fase_actual as string | null | undefined,
       radar: raw.radar as { fase: string | null } | null | undefined,
@@ -310,6 +320,7 @@ export async function corridaDeLaObligacion(): Promise<void> {
   // Va DESPUÉS de los avisos de plazo y en su propio try: que la campana del
   // radar falle no puede costarle su aviso a un proceso que cierra mañana.
   const avisadosRadar = await avisarSiElRadarSeQuedoAMitad(db, usuarios, hoyIso, ahora)
+  await avisarLosRecienPublicados(db, procesos, usuarios, hoyIso, ahora)
 
   // ── 6. El registro de la corrida ──
   await registrarCorrida(db, resumen, ahora)
@@ -374,6 +385,35 @@ async function avisarSiElRadarSeQuedoAMitad(
     // La campana del radar jamás le cuesta su aviso a un proceso que cierra.
     logger.error('obligación: falló el aviso de radar caído', { error: String(e) })
     return 0
+  }
+}
+
+/**
+ * «Ya se publicó»: lo que se prometió en pantalla a quien esperaba el proceso.
+ *
+ * `create` y no `set`: la ventana de aviso es de varios días y reescribir
+ * volvería a marcar como no leído lo que ya se leyó.
+ */
+async function avisarLosRecienPublicados(
+  db: Firestore, procesos: readonly ProcesoParaAviso[],
+  usuarios: readonly UsuarioParaAviso[], hoyIso: string, ahora: Timestamp,
+): Promise<void> {
+  const nuevos = procesos.filter((p) =>
+    recienPublicado(p.publicado_en_secop_el, hoyIso, DIAS_PARA_AVISAR_PUBLICADO))
+  if (nuevos.length === 0) return
+  const dest = resolverDestinatarios(usuarios, ROLES_POR_NIVEL.T3)
+  for (const p of nuevos) {
+    for (const uid of dest.uids) {
+      try {
+        await refEscritura(db, rutaNotificacion(idAvisoPublicado(p.id, uid)))
+          .create({ ...construirAvisoPublicado(uid, p, hoyIso), fecha: ahora })
+      } catch (e) {
+        // 6 = ALREADY_EXISTS: ya se avisó otro día.
+        if ((e as { code?: number }).code !== 6) {
+          logger.error('obligación: falló el aviso de publicado', { id: p.id, error: String(e) })
+        }
+      }
+    }
   }
 }
 

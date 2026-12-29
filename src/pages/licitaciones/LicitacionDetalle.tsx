@@ -65,12 +65,15 @@ import ModalPresentar from '../../components/sigp/licitaciones/ModalPresentar'
 import ModalResultado from '../../components/sigp/licitaciones/ModalResultado'
 import ModalOverride from '../../components/sigp/licitaciones/ModalOverride'
 import ModalDescartar from '../../components/sigp/licitaciones/ModalDescartar'
+import { aunNoPublicado, llevaAlIngreso, TEXTO_PUBLICACION } from '../../utils/sigp/publicacionSecop'
 
 type LicDoc = Licitacion & { id: string }
 
 const fFecha = (ts: { toDate?: () => Date } | null | undefined): string => {
   const d = ts?.toDate?.()
-  return d ? d.toLocaleDateString('es-CO', { day: '2-digit', month: 'long', year: 'numeric' }) : '—'
+  return d ? d.toLocaleDateString('es-CO', {
+    day: '2-digit', month: 'long', year: 'numeric', timeZone: 'America/Bogota',
+  }) : '—'
 }
 const isoDe = (ts: { toDate?: () => Date } | null | undefined): string | null => {
   const d = ts?.toDate?.()
@@ -372,7 +375,11 @@ export default function LicitacionDetalle() {
           {lic.entidad.orden ? ` · ${lic.entidad.orden}` : ''}
           {lic.entidad.ciudad ? ` · ${lic.entidad.ciudad}` : ''}
         </p>
-        {lic.url_proceso && (
+        {aunNoPublicado(lic) ? (
+          <p className="text-xs text-amber-900">{TEXTO_PUBLICACION.sin_abrir}</p>
+        ) : llevaAlIngreso(lic.url_proceso) ? (
+          <p className="text-xs text-gray-500">{TEXTO_PUBLICACION.sin_enlace}</p>
+        ) : lic.url_proceso && (
           <a href={lic.url_proceso} target="_blank" rel="noreferrer"
             className="text-xs text-brand-700 hover:underline">Ver en SECOP ↗</a>
         )}

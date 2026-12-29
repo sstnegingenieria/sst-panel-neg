@@ -854,6 +854,7 @@ describe('repartirRadar', () => {
     // si alguien lo reintroduce sin pintarlo.
     expect(repartirRadar([], HOY, HU)).toEqual({
       sinFecha: [], vigentes: [], noAlcanza: [], revisionGerencia: [],
+      proximos: [], proximosSalieron: [],
     })
   })
 })

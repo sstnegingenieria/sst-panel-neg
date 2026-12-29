@@ -716,6 +716,8 @@ export interface Licitacion {
    * «Cancelado en SECOP · visto el …» y por eso se llama así.
    */
   estado_fuente_visto_en?: string | null
+  /** 'YYYY-MM-DD' en que dejó de estar sin publicar. Lo escribe solo el radar. */
+  publicado_en_secop_el?: string | null
 
   // ── Estado del proceso ──
   estado: EstadoLicitacion

@@ -65,16 +65,21 @@ import { esFaseDeObservaciones, pideVerificarSiContinua } from '../../utils/sigp
 import { evaluarVentana, isoLocal, frasesSorteo } from '../../utils/sigp/ventanaLicitacion'
 import { fmtMoney } from '../../utils/sigp/formato'
 import { diaEnPalabras } from '../../utils/sigp/saludRadar'
+import {
+  aunNoPublicado, llevaAlIngreso, recienPublicado, TEXTO_PUBLICACION,
+} from '../../utils/sigp/publicacionSecop'
 
 const fFecha = (ts: { toDate?: () => Date } | null | undefined): string => {
   const d = ts?.toDate?.()
-  return d ? d.toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'
+  return d ? d.toLocaleDateString('es-CO', {
+    day: '2-digit', month: 'short', year: 'numeric', timeZone: 'America/Bogota',
+  }) : '—'
 }
 type Marca = { toDate?: () => Date } | null | undefined
 const fFechaHora = (ts: Marca): string => {
   const d = ts?.toDate?.()
   return d ? d.toLocaleString('es-CO', {
-    day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
+    day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Bogota',
   }) : '—'
 }
 const mismoInstante = (a: Marca, b: Marca): boolean =>
@@ -811,6 +816,44 @@ export default function Licitaciones() {
             </section>
           )}
 
+          {/* ── Próximos: la entidad aún no los publica ── */}
+          {radar.proximos.length > 0 && (
+            <section className="space-y-2 pt-4">
+              <h2 className="text-sm font-semibold text-gray-500">
+                {TEXTO_PUBLICACION.proximos}
+                <span className="ml-2 font-normal text-gray-400">{radar.proximos.length}</span>
+              </h2>
+              <p className="text-xs text-gray-500">{TEXTO_PUBLICACION.proximos_detalle}</p>
+              {radar.proximos.map(l => (
+                <Fila
+                  key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia} atenuada
+                  puedeGestionar={puedeGestionar} uidQueMira={user?.uid} enRadar
+                  onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
+                  ocupado={guardando}
+                />
+              ))}
+            </section>
+          )}
+
+          {radar.proximosSalieron.length > 0 && (
+            <details className="pt-4">
+              <summary className="text-sm font-semibold text-gray-500 cursor-pointer">
+                {TEXTO_PUBLICACION.salieron}
+                <span className="ml-2 font-normal text-gray-400">{radar.proximosSalieron.length}</span>
+              </summary>
+              <div className="space-y-2 pt-2">
+                {radar.proximosSalieron.map(l => (
+                  <Fila
+                    key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia} atenuada
+                    puedeGestionar={puedeGestionar} uidQueMira={user?.uid} enRadar
+                    onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
+                    ocupado={guardando}
+                  />
+                ))}
+              </div>
+            </details>
+          )}
+
           {/* ── 15 (8-dic-2026) · Lo que no entró a la cola ──
               Antes esta sección era «Llegaron tarde» y LISTABA filas: las que
               el radar trajo con la manifestación inferida como cerrada, bajo el
@@ -1097,26 +1140,27 @@ function Fila({
   const [fechaManif, setFechaManif] = useState('')
   const sinOfertas = sinOfertasAun(l, hoy)
   // En pliego confirmado la manifestación todavía no abre: no hay qué verificar.
-  const verificarManif = enRadar === true && pideVerificarManifestacion(l)
+  const sinPublicar = aunNoPublicado(l)
+  const verificarManif = !sinPublicar && enRadar === true && pideVerificarManifestacion(l)
     && !esFaseDeObservaciones(l.fase_actual)
   const sinCierre = enRadar === true && cierreIsoDe(l) === null
   const esMiPrioridad = esPrioritarioPara(l, uidQueMira)
   const ventana = evaluarVentana(isoDe(l.cronograma.cierre), l.modalidad, hoy, horasUtilesDia)
   // Informar, no decidir: la fila se queda donde está y dice en qué se mete
   // quien la tome. Mismo criterio que el rojo informado.
-  const alFilo = noAlcanza ? null : avisoAlFilo(l, hoy, horasUtilesDia)
+  const alFilo = noAlcanza || sinPublicar ? null : avisoAlFilo(l, hoy, horasUtilesDia)
   // v1.2 · El chip solo sale en `sin_confirmar`. En «llegaron tarde» y en la
   // cola de gerencia el encabezado de la sección ya lo dice, y repetir ahí
   // «falta la fecha» convertiría en reclamo lo que no lo es: en el primero
   // nadie pudo registrarla, y en el segundo el dato ya no sirve de nada.
-  const faltaManifestacion = !noAlcanza && !verificarManif
+  const faltaManifestacion = !noAlcanza && !verificarManif && !sinPublicar
     && clasificarManifestacion(l, hoy) === 'sin_confirmar'
   const fuente = lecturaDeLaFuente(l)
   const haySorteo = l.cronograma.sorteo !== null
   const sorteo = haySorteo ? frasesSorteo(l.manifestaciones, probabilidadSorteo(l.manifestaciones)) : null
   const gobierna = fechaQueGobierna(l)
   // Una manifestación ya vencida no se anuncia como plazo por cumplir.
-  const correManif = gobierna.por === 'manifestacion'
+  const correManif = !sinPublicar && gobierna.por === 'manifestacion'
     && gobierna.fecha !== null && gobierna.fecha >= hoy
   const manif = l.cronograma.manifestacion
   const manifAbierta = l.cronograma_abierto?.manifestacion
@@ -1305,7 +1349,18 @@ function Fila({
             {`Manifestar interés hasta el ${fManifestacion(manif, manifAbierta)}`}
           </span>
         )}
-        {noAlcanza ? (
+        {recienPublicado(l.publicado_en_secop_el, hoy) && (
+          <span className="px-2 py-0.5 rounded bg-brand-50 text-brand-800 border border-brand-200 font-medium">
+            {TEXTO_PUBLICACION.ya_publicado}
+          </span>
+        )}
+        {sinPublicar ? (
+          <span className="text-gray-500">
+            {l.cronograma.manifestacion
+              ? `Manifestación prevista: ${fManifestacion(manif, manifAbierta)} · ` : ''}
+            Cierre previsto: {fFecha(l.cronograma.cierre)}
+          </span>
+        ) : noAlcanza ? (
           <span
             className="px-2 py-0.5 rounded bg-gray-200 text-gray-700 font-medium"
             title={`Cierre: ${fFecha(l.cronograma.cierre)}`}
@@ -1358,6 +1413,9 @@ function Fila({
         )}
       </div>
 
+      {sinPublicar && (
+        <p className="mt-1 text-[11px] text-amber-900">{TEXTO_PUBLICACION.sin_abrir}</p>
+      )}
       {difieren && (
         <p className="mt-1 text-[11px] text-gray-500">
           {`Manda la registrada: ${fManifestacion(manif, manifAbierta)} · Dato abierto: ${fFechaHora(manifAbierta)} (no coincide con la registrada)`}
@@ -1375,10 +1433,12 @@ function Fila({
           <span className="font-medium text-amber-900">
             {TEXTO_ALCANZABLE.verificar_manifestacion}
           </span>
-          {l.url_proceso && (
-            <a href={l.url_proceso} target="_blank" rel="noreferrer"
-              className="text-brand-700 hover:underline">Abrir en SECOP</a>
-          )}
+          {llevaAlIngreso(l.url_proceso)
+            ? <span className="text-amber-900">{TEXTO_PUBLICACION.sin_enlace}</span>
+            : l.url_proceso && (
+              <a href={l.url_proceso} target="_blank" rel="noreferrer"
+                className="text-brand-700 hover:underline">Abrir en SECOP</a>
+            )}
           {onManifestacion && (
             <span className="ml-auto flex items-center gap-1.5">
               <label className="text-amber-900">

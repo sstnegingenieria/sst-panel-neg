@@ -46,6 +46,7 @@ import { noticeUidDeUrl, claveEntidadReferencia } from './puertaLote'
 // La regla de republicados es la MISMA que usa el botón. Vive aparte para que
 // no haya dos criterios de «esto ya está» que puedan divergir.
 import { indiceRepublicacion, resolverRepublicacion, diaEnPalabras } from './republicados'
+import { aunNoPublicado, yaSePublico } from './publicacionSecop'
 import { fmtMoney } from './formato'
 import {
   SENAL_LABEL, esLicitacionActiva, ESTADOS_QUE_AVISAN, ESTADOS_FUENTE_DETENIDOS,
@@ -290,7 +291,7 @@ export const CAMPOS_PROTEGIDOS = [
  * Acá no se comparan contra nada.
  */
 export const CAMPOS_DEL_PANEL = [
-  'republicacion', 'avisos_fuente', 'estado_fuente_visto_en',
+  'republicacion', 'avisos_fuente', 'estado_fuente_visto_en', 'publicado_en_secop_el',
 ] as const
 
 /**
@@ -640,6 +641,12 @@ export function patchRadarSobreExistente(
     if (nuevo.estado_fuente != null && existente.estado_fuente !== nuevo.estado_fuente) {
       patch.estado_fuente_visto_en = hoy
       cambios.push('estado_fuente_visto_en')
+    }
+    // Estaba sin publicar y ahora la fuente lo prueba: se anota UNA vez, para
+    // poder anunciarlo. Un cambio de estado sin enlace ni fecha no cuenta.
+    if (aunNoPublicado(existente) && yaSePublico(nuevo)) {
+      patch.publicado_en_secop_el = hoy
+      cambios.push('publicado_en_secop_el')
     }
     const nuevos = avisosDeLaFuente(existente, nuevo, hoy)
     if (nuevos.length > 0) {

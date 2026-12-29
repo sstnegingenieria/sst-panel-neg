@@ -27,6 +27,7 @@ import { diaEnPalabras } from './republicados'
 import { sinRecibirOfertas } from './faseSecop'
 import type { SinOfertas } from './faseSecop'
 import { ETIQUETA_FUERA_DE_ZONA, esZonaPrincipal } from './semaforo'
+import { aunNoPublicado, demasiadoSinPublicar } from './publicacionSecop'
 
 /** Licitación con su id de documento (lo que consume la UI). */
 export type LicitacionConId = Licitacion & { id: string }
@@ -1154,6 +1155,10 @@ export interface RepartoRadar {
    * vista**: es lo que distingue esta cola de un vencido cualquiera.
    */
   revisionGerencia: LicitacionConId[]
+  /** La entidad todavía no lo publica: no se trabaja ni vence. */
+  proximos: LicitacionConId[]
+  /** Más de 60 días así: sale de «Próximos», con ese motivo. Sin escribir nada. */
+  proximosSalieron: LicitacionConId[]
 }
 
 /**
@@ -1188,7 +1193,15 @@ export function repartirRadar(
   const vigentes: LicitacionConId[] = []
   const noAlcanza: FilaSinSalida[] = []
   const revisionGerencia: LicitacionConId[] = []
+  const proximos: LicitacionConId[] = []
+  const proximosSalieron: LicitacionConId[] = []
   for (const l of ls) {
+    // Primero: sin publicar no hay plazo que correr, ni «no alcanza», ni
+    // manifestación que se haya dejado pasar.
+    if (aunNoPublicado(l)) {
+      (demasiadoSinPublicar(l.creado_en, hoy) ? proximosSalieron : proximos).push(l)
+      continue
+    }
     if (sinFechaEnElOrigen(l)) { sinFecha.push(l); continue }
     // v1.2 · los dos grupos de la manifestación se evalúan ANTES de
     // `porQueNoAlcanza`, porque los dos caían en «ya no alcanza» y ahí la
@@ -1205,6 +1218,8 @@ export function repartirRadar(
     else vigentes.push(l)
   }
   return {
+    proximos: proximos.sort(ordenarZonaPrincipalPrimero),
+    proximosSalieron: proximosSalieron.sort(ordenarZonaPrincipalPrimero),
     // Zona principal primero en los tres grupos (4-dic-2026): Bogotá y
     // Cundinamarca arriba, y dentro de cada mitad el orden de siempre.
     sinFecha: sinFecha.sort(ordenarZonaPrincipalPrimero),

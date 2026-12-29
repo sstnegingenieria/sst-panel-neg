@@ -42,7 +42,7 @@ import {
 import type { EstadoLicitacion } from '../../types/sigp/licitacion'
 import type { Rol } from '../../types/sigp/roles'
 import {
-  diaSemanaDe, fechaIsoAUtc, sumarDias, festivosDe, nacioVencidaEntreDias,
+  diaSemanaDe, fechaIsoAUtc, sumarDias, festivosDe, nacioVencidaEntreDias, diaEnBogota,
 } from './calendarioColombia'
 
 // ── 1 · Qué se vigila ───────────────────────────────────────────────────────
@@ -441,6 +441,9 @@ export interface ProcesoParaAviso {
   manifestacion_iso?: string | null
   /** La modalidad: solo en menor cuantía hay manifestación que avisar. */
   modalidad?: string
+  /** La entidad todavía no lo publica en SECOP: no hay plazo que avisar. */
+  sin_publicar?: boolean
+  publicado_en_secop_el?: string | null
 }
 
 /** Nombre corto del proceso: el consecutivo si ya se quemó, si no el número. */
@@ -557,6 +560,7 @@ export type MotivoSinAviso =
   | 'sin_manifestacion'     // no es menor cuantía, o ya manifestó/se descartó
   | 'sin_fecha_manifestacion'  // menor cuantía sin plazo conocido
   | 'manifestacion_vencida'    // el plazo ya pasó: no hay M0 que mandar
+  | 'sin_publicar'             // la entidad todavía no lo publica en SECOP
 
 export interface PlanAviso {
   licitacion_id: string
@@ -599,6 +603,9 @@ export function planearAviso(
 
   if (!sigueVigilado(p.estado)) {
     return { ...base, motivo: 'no_vigilado' }
+  }
+  if (p.sin_publicar) {
+    return { ...base, motivo: 'sin_publicar' }
   }
   if (p.sin_recibir_ofertas) {
     return { ...base, motivo: 'sin_ofertas_aun' }
@@ -673,6 +680,7 @@ export function planearAvisoManifestacion(
       || !ESTADOS_CON_MANIFESTACION_PENDIENTE.includes(p.estado)) {
     return { ...base, motivo: 'sin_manifestacion' }
   }
+  if (p.sin_publicar) return { ...base, motivo: 'sin_publicar' }
   const fecha = p.manifestacion_iso ?? null
   if (fecha === null) return { ...base, motivo: 'sin_fecha_manifestacion' }
   if (fechaIsoAUtc(fecha) === null || fechaIsoAUtc(hoyIso) === null) {
@@ -1075,11 +1083,11 @@ export function hayQueAvisarDelRadar(r: RadarParaAviso | null): boolean {
 export function construirAvisoRadar(
   uid: string, r: RadarParaAviso, hoyIso: string,
 ): AvisoRadar {
-  const dia = (r.iniciada_en ?? '').slice(0, 10)
+  const dia = diaEnBogota(r.iniciada_en) ?? ''
   const tramo = r.tramo ?? 'desconocido'
   const completa = r.ultima_completa === null
     ? 'no hay registro de ninguna corrida completa'
-    : `la última corrida completa fue del ${r.ultima_completa.slice(0, 10)}`
+    : `la última corrida completa fue del ${diaEnBogota(r.ultima_completa)}`
   return {
     user_id: uid,
     tipo: TIPO_AVISO_RADAR,
@@ -1102,4 +1110,31 @@ export function construirAvisoRadar(
 export function idAvisoRadar(diaCaido: string, uid: string): string {
   const limpio = (s: string) => s.replace(/[^A-Za-z0-9_.-]/g, '_')
   return ['radar', limpio(diaCaido.slice(0, 10)), limpio(uid)].join('__')
+}
+
+// ── «Ya se publicó» ───────────────────────────────────────────────────
+
+export const TIPO_AVISO_PUBLICADO = 'licitacion_publicada'
+/** Cubre un fin de semana largo: la obligación corre en días hábiles. */
+export const DIAS_PARA_AVISAR_PUBLICADO = 5
+
+export function construirAvisoPublicado(uid: string, p: ProcesoParaAviso, hoyIso: string) {
+  return {
+    user_id: uid,
+    tipo: TIPO_AVISO_PUBLICADO,
+    titulo: `Ya se publicó: ${rotuloProceso(p)}`,
+    mensaje: `${p.entidad_nombre} ya publicó el proceso ${rotuloProceso(p)} en SECOP. `
+      + `${objetoCorto(p.objeto)}`,
+    leido: false,
+    leido_en: null,
+    licitacion_id: p.id,
+    ruta: rutaDeLicitacion(p.id),
+    dia_corrida: hoyIso,
+  }
+}
+
+/** Uno por proceso y persona: nunca se reescribe (no «desmarca» lo leído). */
+export function idAvisoPublicado(licitacionId: string, uid: string): string {
+  const limpio = (s: string) => s.replace(/[^A-Za-z0-9_.-]/g, '_')
+  return ['publicada', limpio(licitacionId), limpio(uid)].join('__')
 }

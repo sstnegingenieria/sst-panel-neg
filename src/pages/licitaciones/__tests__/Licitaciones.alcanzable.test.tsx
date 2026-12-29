@@ -82,7 +82,9 @@ describe('bandeja: solo lo alcanzable', () => {
       { ...proceso('PLIEGO', 2), fase_actual: 'Presentación de observaciones' },
       // Fecha provisional pasada hace un mes: sigue en el Radar.
       { ...proceso('PLIEGOVIEJO', -30), fase_actual: 'Presentación de observaciones' },
-      { ...proceso('BORRADOR', 30), estado_fuente: 'borrador' },
+      // Borrador que ya se puede abrir: tiene enlace directo.
+      { ...proceso('BORRADOR', 30), estado_fuente: 'borrador',
+        url_proceso: 'https://community.secop.gov.co/x?noticeUID=CO1.NTC.1' },
     ]
     montar()
     await waitFor(() => expect(screen.getByText('PLIEGO')).toBeTruthy())
@@ -92,6 +94,20 @@ describe('bandeja: solo lo alcanzable', () => {
     expect(screen.getAllByText(/^Cierre provisional/)).toHaveLength(3)
     expect(screen.getByText('Verificar en SECOP si continúa')).toBeTruthy()
     expect(screen.queryByText(/^Cierra /)).toBeNull()
+    expect(screen.queryByText(/Plazo apretado|Justo al filo|El plazo ya pasó/)).toBeNull()
+  })
+
+  it('lo que la entidad aún no publica va aparte, sin plazo ni enlace al ingreso', async () => {
+    estado.licitaciones = [
+      { ...proceso('SINPUBLICAR', 2), estado_fuente: 'borrador',
+        url_proceso: 'https://community.secop.gov.co/STS/Users/Login/Index' },
+    ]
+    montar()
+    await waitFor(() => expect(screen.getByText('SINPUBLICAR')).toBeTruthy())
+    expect(screen.getByText('Próximos: la entidad aún no lo publica')).toBeTruthy()
+    expect(screen.getByText(/Todavía no se puede abrir en SECOP/)).toBeTruthy()
+    expect(screen.getByText(/Cierre previsto/)).toBeTruthy()
+    expect(screen.queryByText('Abrir en SECOP')).toBeNull()
     expect(screen.queryByText(/Plazo apretado|Justo al filo|El plazo ya pasó/)).toBeNull()
   })
 
