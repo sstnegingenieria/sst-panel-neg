@@ -281,6 +281,21 @@ describe('licitaciones/{id} — update', () => {
     }))
   }, TIMEOUT)
 
+  it('13b. responder «¿ya está en SECOP?» no pide reglas nuevas', async () => {
+    await assertSucceeds(updateDoc(doc(db('karen'), LIC), {
+      confirmacion_secop: {
+        respuesta: 'publicado', por: 'karen', por_nombre: 'Karen', en: null,
+        volver_a_preguntar: null,
+      },
+      url_proceso: 'https://community.secop.gov.co/x?noticeUID=CO1.NTC.1',
+      publicado_en_secop_el: '2026-12-28',
+      actualizado_por: 'karen',
+    }))
+    await assertFails(updateDoc(doc(db('paula'), LIC), {
+      confirmacion_secop: { respuesta: 'no_aparece' }, actualizado_por: 'paula',
+    }))
+  })
+
   it('14. RECHAZO: consecutivo modificado (actor: gerencia_general)', async () => {
     // El doc sembrado nace en '' — se le asigna uno primero para que el caso
     // pruebe la REESCRITURA y no la asignación inicial.

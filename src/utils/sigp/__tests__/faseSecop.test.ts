@@ -21,15 +21,23 @@ describe('sinRecibirOfertas', () => {
     expect(sinRecibirOfertas(base, '2027-01-13')).toBeNull()
   })
 
-  it('borrador: sin publicar y la entidad dice borrador o en aprobación', () => {
-    const borrador = {
-      ...base, radar: { fase: 'Presentación de oferta' }, publicado: false,
-      estado_fuente: 'borrador',
+  // El dato abierto puede decir «borrador» de algo publicado hace días: no
+  // alcanza para quitarle el plazo ni los avisos a nadie.
+  it('un borrador en fase de observaciones conserva plazo y aviso de cierre', () => {
+    const d = {
+      ...base, radar: { fase: 'Presentación de observaciones' },
+      fase_actual: 'Presentación de observaciones',
     }
-    expect(sinRecibirOfertas(borrador, '2027-02-01')).toBe('borrador')
-    expect(sinRecibirOfertas({ ...borrador, estado_fuente: 'en_aprobacion' }, '2027-02-01'))
-      .toBe('borrador')
-    expect(sinRecibirOfertas({ ...borrador, publicado: true }, '2027-02-01')).toBeNull()
+    expect(sinRecibirOfertas({ ...d, estado_fuente: 'borrador' }, '2027-02-01')).toBeNull()
+    expect(sinRecibirOfertas({ ...d, estado_fuente: 'publicado' }, '2027-02-01')).toBe('pliego')
+  })
+
+  it('borrador o en aprobación en el dato abierto NO suspenden el plazo', () => {
+    for (const estado_fuente of ['borrador', 'en_aprobacion']) {
+      expect(sinRecibirOfertas(
+        { ...base, radar: { fase: 'Presentación de oferta' }, estado_fuente }, '2027-02-01'))
+        .toBeNull()
+    }
   })
 
   it('lo cancelado no se protege, y lo que no vino del radar tampoco', () => {

@@ -35,6 +35,7 @@
  * sea igual cae en «duda», que es donde debe caer.
  */
 import { normalizarObjeto } from '../../types/sigp/vocabularioNeg'
+import { diaEnBogota } from './calendarioColombia'
 import {
   ESTADO_LICITACION_LABEL, MOTIVO_DESCARTE_LABEL, esLicitacionActiva,
   type EstadoLicitacion, type MotivoDescarte,
@@ -146,7 +147,9 @@ const MESES = [
  */
 export function diaEnPalabras(iso: string | null | undefined): string | null {
   if (typeof iso !== 'string') return null
-  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  // Con hora es un INSTANTE: su día es el de Bogotá (a las 7 p. m. en UTC ya es mañana).
+  const dia = iso.length > 10 ? (diaEnBogota(iso) ?? iso) : iso
+  const m = dia.match(/^(\d{4})-(\d{2})-(\d{2})/)
   if (m === null) return null
   const mes = MESES[Number(m[2]) - 1]
   if (mes === undefined) return null

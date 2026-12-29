@@ -27,6 +27,9 @@ import { diaEnPalabras } from './republicados'
 import { sinRecibirOfertas } from './faseSecop'
 import type { SinOfertas } from './faseSecop'
 import { ETIQUETA_FUERA_DE_ZONA, esZonaPrincipal } from './semaforo'
+import {
+  demasiadoSinPublicar, sinConfirmarEnSecop, situacionEnSecop,
+} from './publicacionSecop'
 
 /** Licitación con su id de documento (lo que consume la UI). */
 export type LicitacionConId = Licitacion & { id: string }
@@ -131,7 +134,8 @@ export const CAPACIDAD_SEMANAL_DEFAULT = 5
 export function seccionDe(
   l: Pick<Licitacion, 'estado'>
     & Partial<Pick<Licitacion,
-      'radar' | 'migrado' | 'de_prueba' | 'cronograma' | 'fase_actual' | 'estado_fuente'>>,
+      'radar' | 'migrado' | 'de_prueba' | 'cronograma' | 'fase_actual' | 'estado_fuente'
+      | 'origen' | 'url_proceso' | 'id_secop' | 'confirmacion_secop'>>,
   hoy: string = isoLocal(new Date()),
 ): SeccionBandeja {
   // ── `migrado` SE EVALÚA PRIMERO, y el orden es el cambio (26-dic-2026) ─────
@@ -154,6 +158,9 @@ export function seccionDe(
     if (canceladoEnLaFuente(l)) return 'canceladas'
     // Lo vencido sale del Radar y de su contador: el Radar es lo que todavía
     // se puede alcanzar. No se borra ni cambia de estado: cambia de vista.
+    // Con la publicación en duda, las fechas son las previstas: no sacan a
+    // nadie del Radar hasta que alguien confirme.
+    if (sinConfirmarEnSecop(l)) return 'radar'
     return l.cronograma && fechaDeVencimiento({ ...l, cronograma: l.cronograma }, hoy) !== null
       ? 'vencidas' : 'radar'
   }
@@ -209,7 +216,6 @@ export function sinOfertasAun(l: DatosSinOfertas, hoy: string): SinOfertas | nul
     fase_actual: l.fase_actual,
     radar: l.radar,
     estado_fuente: l.estado_fuente,
-    publicado: l.cronograma.publicacion != null,
     cierre_iso: cierreIsoDe(l),
   }, hoy)
 }
@@ -306,7 +312,6 @@ export function pideVerificarManifestacion(
 
 export const TEXTO_ALCANZABLE = {
   pliego: 'Proyecto de pliego: aún no recibe ofertas',
-  borrador: 'Aún en borrador: no recibe ofertas',
   cierre_provisional: 'Cierre provisional',
   verificar_continua: 'Verificar en SECOP si continúa',
   verificar_manifestacion: 'Verifica en SECOP si todavía se puede manifestar interés',
@@ -1154,6 +1159,10 @@ export interface RepartoRadar {
    * vista**: es lo que distingue esta cola de un vencido cualquiera.
    */
   revisionGerencia: LicitacionConId[]
+  /** Alguien miró SECOP y «aún no aparece». Se vuelve a preguntar solo. */
+  proximos: LicitacionConId[]
+  /** Más de 60 días así: sale de «Próximos», con ese motivo. Sin escribir nada. */
+  proximosSalieron: LicitacionConId[]
 }
 
 /**
@@ -1188,7 +1197,15 @@ export function repartirRadar(
   const vigentes: LicitacionConId[] = []
   const noAlcanza: FilaSinSalida[] = []
   const revisionGerencia: LicitacionConId[] = []
+  const proximos: LicitacionConId[] = []
+  const proximosSalieron: LicitacionConId[] = []
   for (const l of ls) {
+    // Solo baja lo que una PERSONA dijo que no aparece. Lo que está apenas por
+    // confirmar se queda en su sitio: la duda no lo esconde.
+    if (situacionEnSecop(l, hoy) === 'no_aparece') {
+      (demasiadoSinPublicar(l.creado_en, hoy) ? proximosSalieron : proximos).push(l)
+      continue
+    }
     if (sinFechaEnElOrigen(l)) { sinFecha.push(l); continue }
     // v1.2 · los dos grupos de la manifestación se evalúan ANTES de
     // `porQueNoAlcanza`, porque los dos caían en «ya no alcanza» y ahí la
@@ -1205,6 +1222,8 @@ export function repartirRadar(
     else vigentes.push(l)
   }
   return {
+    proximos: proximos.sort(ordenarZonaPrincipalPrimero),
+    proximosSalieron: proximosSalieron.sort(ordenarZonaPrincipalPrimero),
     // Zona principal primero en los tres grupos (4-dic-2026): Bogotá y
     // Cundinamarca arriba, y dentro de cada mitad el orden de siempre.
     sinFecha: sinFecha.sort(ordenarZonaPrincipalPrimero),

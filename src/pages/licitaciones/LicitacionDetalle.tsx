@@ -65,12 +65,21 @@ import ModalPresentar from '../../components/sigp/licitaciones/ModalPresentar'
 import ModalResultado from '../../components/sigp/licitaciones/ModalResultado'
 import ModalOverride from '../../components/sigp/licitaciones/ModalOverride'
 import ModalDescartar from '../../components/sigp/licitaciones/ModalDescartar'
+import {
+  llevaAlIngreso, patchConfirmacionSecop, respuestaVigente, situacionEnSecop, TEXTO_PUBLICACION,
+  yaSePublico,
+} from '../../utils/sigp/publicacionSecop'
+import MarcaPorConfirmar from './MarcaPorConfirmar'
+import LineaConfirmacion from './LineaConfirmacion'
+import { isoEnBogota } from '../../utils/sigp/calendarioColombia'
 
 type LicDoc = Licitacion & { id: string }
 
 const fFecha = (ts: { toDate?: () => Date } | null | undefined): string => {
   const d = ts?.toDate?.()
-  return d ? d.toLocaleDateString('es-CO', { day: '2-digit', month: 'long', year: 'numeric' }) : '—'
+  return d ? d.toLocaleDateString('es-CO', {
+    day: '2-digit', month: 'long', year: 'numeric', timeZone: 'America/Bogota',
+  }) : '—'
 }
 const isoDe = (ts: { toDate?: () => Date } | null | undefined): string | null => {
   const d = ts?.toDate?.()
@@ -175,6 +184,8 @@ export default function LicitacionDetalle() {
   // reparte la bandeja decide acá: una sola definición para las dos pantallas.
   const situacionManif = clasificarManifestacion(lic, hoy)
   const puedeCerrarRevision = cierraRevisionGerenciaUI(user?.rol)
+
+  const respuesta = respuestaVigente(lic)
 
   const persistir = async (patch: Record<string, unknown> | null, ok: string) => {
     if (!patch) { toast('El movimiento no es válido desde este estado', 'error'); return false }
@@ -372,9 +383,33 @@ export default function LicitacionDetalle() {
           {lic.entidad.orden ? ` · ${lic.entidad.orden}` : ''}
           {lic.entidad.ciudad ? ` · ${lic.entidad.ciudad}` : ''}
         </p>
-        {lic.url_proceso && (
+        {llevaAlIngreso(lic.url_proceso) ? (
+          situacionEnSecop(lic, hoy) === 'sin_duda'
+            && <p className="text-xs text-gray-500">{TEXTO_PUBLICACION.sin_enlace}</p>
+        ) : lic.url_proceso && (
           <a href={lic.url_proceso} target="_blank" rel="noreferrer"
             className="text-xs text-brand-700 hover:underline">Ver en SECOP ↗</a>
+        )}
+        {situacionEnSecop(lic, hoy) !== 'sin_duda' && (
+          <>
+            {situacionEnSecop(lic, hoy) === 'no_aparece' && (
+              <p className="text-xs text-amber-900">{TEXTO_PUBLICACION.sin_abrir}</p>
+            )}
+            <MarcaPorConfirmar numero={lic.numero_proceso} ocupado={aplicando}
+              onResponder={puedeGestionar && user?.uid ? r => void persistir(
+                patchConfirmacionSecop(
+                  r, { uid: user.uid, nombre: user.nombre }, Timestamp.now(),
+                  isoEnBogota(new Date()), lic.id_secop),
+                'Respuesta guardada') : undefined} />
+          </>
+        )}
+        {respuesta && (
+          <LineaConfirmacion respuesta={respuesta} fecha={fFecha(respuesta.en)} ocupado={aplicando}
+            onDeshacer={!yaSePublico(lic) && puedeGestionar && user?.uid ? () => void persistir(
+              patchConfirmacionSecop(
+                'deshecho', { uid: user.uid, nombre: user.nombre }, Timestamp.now(),
+                isoEnBogota(new Date()), lic.id_secop, respuesta),
+              'Respuesta deshecha') : undefined} />
         )}
       </header>
 

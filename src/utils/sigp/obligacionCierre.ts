@@ -42,8 +42,9 @@ import {
 import type { EstadoLicitacion } from '../../types/sigp/licitacion'
 import type { Rol } from '../../types/sigp/roles'
 import {
-  diaSemanaDe, fechaIsoAUtc, sumarDias, festivosDe, nacioVencidaEntreDias,
+  diaSemanaDe, fechaIsoAUtc, sumarDias, festivosDe, nacioVencidaEntreDias, diaEnBogota,
 } from './calendarioColombia'
+import { TEXTO_PUBLICACION } from './publicacionSecop'
 
 // ── 1 · Qué se vigila ───────────────────────────────────────────────────────
 
@@ -441,6 +442,10 @@ export interface ProcesoParaAviso {
   manifestacion_iso?: string | null
   /** La modalidad: solo en menor cuantía hay manifestación que avisar. */
   modalidad?: string
+  /** El dato abierto lo da como borrador y nadie lo ha confirmado: se avisa
+   *  igual, con esa nota. */
+  por_confirmar_en_secop?: boolean
+  publicado_en_secop_el?: string | null
 }
 
 /** Nombre corto del proceso: el consecutivo si ya se quemó, si no el número. */
@@ -735,6 +740,9 @@ export interface AvisoCierre {
   dia_corrida: string
 }
 
+const notaSecop = (p: ProcesoParaAviso): string =>
+  p.por_confirmar_en_secop ? TEXTO_PUBLICACION.nota_aviso : ''
+
 export function construirAviso(
   uid: string, plan: PlanAviso, p: ProcesoParaAviso, hoyIso: string,
 ): AvisoCierre {
@@ -743,7 +751,7 @@ export function construirAviso(
     user_id: uid,
     tipo: TIPO_AVISO_CIERRE,
     titulo: tituloAviso(nivel, plan.utiles, p),
-    mensaje: mensajeAviso(nivel, plan.utiles, p),
+    mensaje: mensajeAviso(nivel, plan.utiles, p) + notaSecop(p),
     leido: false,
     leido_en: null,
     licitacion_id: p.id,
@@ -1075,11 +1083,11 @@ export function hayQueAvisarDelRadar(r: RadarParaAviso | null): boolean {
 export function construirAvisoRadar(
   uid: string, r: RadarParaAviso, hoyIso: string,
 ): AvisoRadar {
-  const dia = (r.iniciada_en ?? '').slice(0, 10)
+  const dia = diaEnBogota(r.iniciada_en) ?? ''
   const tramo = r.tramo ?? 'desconocido'
   const completa = r.ultima_completa === null
     ? 'no hay registro de ninguna corrida completa'
-    : `la última corrida completa fue del ${r.ultima_completa.slice(0, 10)}`
+    : `la última corrida completa fue del ${diaEnBogota(r.ultima_completa)}`
   return {
     user_id: uid,
     tipo: TIPO_AVISO_RADAR,
@@ -1102,4 +1110,31 @@ export function construirAvisoRadar(
 export function idAvisoRadar(diaCaido: string, uid: string): string {
   const limpio = (s: string) => s.replace(/[^A-Za-z0-9_.-]/g, '_')
   return ['radar', limpio(diaCaido.slice(0, 10)), limpio(uid)].join('__')
+}
+
+// ── «Ya se publicó» ───────────────────────────────────────────────────
+
+export const TIPO_AVISO_PUBLICADO = 'licitacion_publicada'
+/** Cubre un fin de semana largo: la obligación corre en días hábiles. */
+export const DIAS_PARA_AVISAR_PUBLICADO = 5
+
+export function construirAvisoPublicado(uid: string, p: ProcesoParaAviso, hoyIso: string) {
+  return {
+    user_id: uid,
+    tipo: TIPO_AVISO_PUBLICADO,
+    titulo: `Ya se publicó: ${rotuloProceso(p)}`,
+    mensaje: `${p.entidad_nombre} ya publicó el proceso ${rotuloProceso(p)} en SECOP. `
+      + `${objetoCorto(p.objeto)}`,
+    leido: false,
+    leido_en: null,
+    licitacion_id: p.id,
+    ruta: rutaDeLicitacion(p.id),
+    dia_corrida: hoyIso,
+  }
+}
+
+/** Uno por proceso y persona: nunca se reescribe (no «desmarca» lo leído). */
+export function idAvisoPublicado(licitacionId: string, uid: string): string {
+  const limpio = (s: string) => s.replace(/[^A-Za-z0-9_.-]/g, '_')
+  return ['publicada', limpio(licitacionId), limpio(uid)].join('__')
 }

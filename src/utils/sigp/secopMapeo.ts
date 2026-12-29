@@ -1602,6 +1602,8 @@ export interface LicitacionDetectada {
    */
   avisos_fuente?: AvisoFuente[] | null
   estado_fuente_visto_en?: string | null
+  /** El día en que la fuente dio la primera prueba de que ya está publicado. */
+  publicado_en_secop_el?: string | null
 }
 
 /** Metadatos del acto de ingesta — para el reporte y el triage, no para el doc. */
