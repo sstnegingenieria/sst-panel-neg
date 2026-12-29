@@ -584,10 +584,20 @@ service cloud.firestore {
         resource.data.get('user_id', '') == request.auth.uid
       );
 
-      allow create: if isAuthed() &&
-        request.resource.data.get('user_id', '') == request.auth.uid;
+      // PDF ÚNICO DEL PERMISO: estos campos los escribe SOLO la Cloud Function
+      // `unificarPdfPermiso` (Admin SDK: no pasa por reglas). Son evidencia de
+      // qué documento se unió, así que ningún cliente —ni el dueño ni un
+      // revisor— puede crearlos, cambiarlos ni borrarlos.
+      function camposDeUnificacion() {
+        return ['pdf_unificado_url', 'pdf_unificado_storage_path', 'pdf_unificado_sha256',
+                'unificacion', 'unificacion_historial'];
+      }
 
-      // Update — dos vías:
+      allow create: if isAuthed() &&
+        request.resource.data.get('user_id', '') == request.auth.uid &&
+        !request.resource.data.keys().hasAny(camposDeUnificacion());
+
+      // Update — dos vías (ninguna puede tocar los campos de unificación):
       // 1) Revisores (puedeRevisarFormularios): sin restricción — son los
       //    ÚNICOS que fijan revision_sst.estado en 'aprobado'/'rechazado'.
       // 2) El DUEÑO del formulario (la app móvil): sus updates normales
@@ -600,14 +610,17 @@ service cloud.firestore {
       //    revisado_por:null} + corregido_en (+ revision_sst_historial via
       //    arrayUnion). Esto cierra el hueco de que un técnico pudiera
       //    auto-fijarse revision_sst.estado = 'aprobado' (auto-aprobación).
-      allow update: if isAuthed() && (
-        puedeRevisarFormularios() ||
-        (resource.data.get('user_id', '') == request.auth.uid
-          && (!request.resource.data.diff(resource.data)
-                .affectedKeys().hasAny(['revision_sst'])
-              || request.resource.data.get('revision_sst', {})
-                   .get('estado', '') == 'pendiente'))
-      );
+      allow update: if isAuthed()
+        && !request.resource.data.diff(resource.data)
+              .affectedKeys().hasAny(camposDeUnificacion())
+        && (
+          puedeRevisarFormularios() ||
+          (resource.data.get('user_id', '') == request.auth.uid
+            && (!request.resource.data.diff(resource.data)
+                  .affectedKeys().hasAny(['revision_sst'])
+                || request.resource.data.get('revision_sst', {})
+                     .get('estado', '') == 'pendiente'))
+        );
 
       allow delete: if false;
     }
