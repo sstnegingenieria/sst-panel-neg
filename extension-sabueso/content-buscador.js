@@ -1,4 +1,4 @@
-// Botón «Buscar procesos nuevos» en el buscador público.
+// Botones en el buscador público: buscar solo, o enviar lo que la persona buscó.
 (() => {
   if (document.getElementById('neg-sabueso')) return;
   const caja = document.createElement('div');
@@ -8,9 +8,13 @@
   boton.type = 'button';
   boton.textContent = 'Buscar procesos nuevos';
   boton.style.cssText = 'background:#628E3A;color:#fff;border:0;border-radius:6px;padding:8px 14px;font-weight:700;cursor:pointer';
+  const manual = document.createElement('button');
+  manual.type = 'button';
+  manual.textContent = 'Enviar lo que veo al panel';
+  manual.style.cssText = 'display:block;margin-top:6px;background:#fff;color:#4F7330;border:1px solid #628E3A;border-radius:6px;padding:7px 14px;font-weight:700;cursor:pointer';
   const estado = document.createElement('div');
   estado.style.marginTop = '6px';
-  caja.append(boton, estado);
+  caja.append(boton, manual, estado);
   document.body.append(caja);
 
   const decir = (texto, rojo = false) => {
@@ -32,6 +36,16 @@
     });
   });
 
+  manual.addEventListener('click', () => {
+    manual.disabled = true;
+    chrome.runtime.sendMessage({ tipo: 'enviar_visible' }, (r) => {
+      manual.disabled = false;
+      if (chrome.runtime.lastError || !r) return decir('No se pudo enviar: recarga la página y vuelve a intentarlo.', true);
+      if (r.ok) decir(`Enviadas al panel las ${r.procesos} filas que se ven.`);
+      else decir(r.texto, true);
+    });
+  });
+
   chrome.runtime.onMessage.addListener((m) => {
     if (m.tipo === 'progreso') {
       boton.disabled = true;
@@ -48,6 +62,8 @@
     } else if (r.ultimo && Date.now() - r.ultimo.en < 120000) {
       // Un turno que falló apenas recargó la pestaña.
       terminar(r.ultimo);
+    } else if (r.pausa) {
+      decir(r.pausa, true);
     }
   });
 })();

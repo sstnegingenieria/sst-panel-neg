@@ -53,7 +53,9 @@ export const PALABRAS_ROTATIVAS = Object.freeze([
 export const ROTATIVAS_POR_TURNO = 2;
 
 // Ventana del primer turno, cuando todavía no hay un turno confirmado.
-export const DIAS_PRIMER_TURNO = 7;
+export const DIAS_PRIMER_TURNO = 2;
+/** Tras un captcha antes de la primera búsqueda. */
+export const PAUSA_POR_CAPTCHA_MS = 2 * 3600 * 1000;
 
 export const TIPOS = Object.freeze({
   LOTE: 'NEG_SABUESO_LOTE_V1',

@@ -12,7 +12,19 @@ Con **cualquiera** de dos botones; la persona no busca nada a mano:
 - el botón «Buscar procesos nuevos» que la extensión pone dentro del buscador.
 
 La extensión carga el buscador limpio, escribe cada palabra del turno, pone la fecha y el estado
-«Publicado», oprime «Buscar» y recorre «Ver más». Si aparece un captcha, se detiene.
+«Publicado», oprime «Buscar» y recorre «Ver más». El primer turno mira 2 días atrás.
+
+Si SECOP pide un captcha (redirección a `/Public/Common/GoogleReCaptcha/` o un desafío visible;
+que la página cargue el script no cuenta), se detiene y **no reanuda sola**. Si salió antes de la
+primera búsqueda, el turno no se descuenta, no se genera lote y la búsqueda automática queda en
+pausa 2 horas.
+
+### Camino manual: «Enviar lo que veo al panel»
+
+La persona busca ella misma y oprime ese botón del buscador. La extensión solo lee las filas en
+pantalla: no busca, no pulsa «Ver más», no abre fichas. El lote viaja con `manual: true`,
+`palabras_usadas: []` y `cobertura: []`: no cuenta como turno ni mueve fechas. Cada envío reemplaza
+al lote anterior.
 
 ## 1. Transporte
 
@@ -43,7 +55,8 @@ La extensión carga el buscador limpio, escribe cada palabra del turno, pone la 
 
 - **El mismo lote puede llegar más de una vez.** El panel debe ser idempotente por `turno_id`.
 - **Sin acuse, la ventana de búsqueda no avanza**: el turno siguiente vuelve a buscar desde la
-  misma fecha. Acusar solo después de haber escrito. Con `ok: false` acusar después de mostrar
+  misma fecha. Acusar solo después de haber escrito, o cuando la persona cierra un turno que no
+  trajo nada para escribir. Con `ok: false` acusar después de mostrar
   el aviso (un lote con `ok: false` nunca avanza la ventana).
 - El lote pendiente se pierde al cerrar el navegador (no avanza la ventana, se vuelve a buscar).
 
@@ -82,10 +95,14 @@ miércoles, y lo publicado entre el lunes y el miércoles para esa palabra no lo
 veía nadie — un hueco que crecía con cada vuelta de la rotación.
 
 Por eso el lote dice hasta dónde quedó CADA palabra. **Solo avanza la fecha de
-las palabras con `completa: true`**: una palabra cortada por captcha, por el
-tope de «ver más» o porque el turno se detuvo antes de llegar a ella conserva su
-fecha vieja y la próxima vez vuelve a cubrir ese tramo. Una palabra que el turno
-nunca alcanzó NO aparece en la lista — ausencia es lo mismo que no avanzar.
+las palabras con `completa: true`**: una palabra cortada por captcha, por un
+error o porque el turno se detuvo antes de llegar a ella conserva su fecha vieja
+y la próxima vez vuelve a cubrir ese tramo. Una palabra que el turno nunca
+alcanzó NO aparece en la lista — ausencia es lo mismo que no avanzar.
+
+Una palabra que llega al tope de «ver más» **sí queda completa**: los resultados
+vienen del más nuevo al más viejo, y repetir la misma fecha releería las mismas
+filas sin cerrar nunca el hueco. Lo que faltó viaja en el aviso `hueco`.
 
 Una palabra `vacio` queda COMPLETA: la página respondió y dijo que no hay nada.
 
@@ -110,7 +127,7 @@ Lo que sí es falla es no reconocer la estructura, y eso sigue viajando en
 | `false` | `"sin_respuesta"` | lo leído antes | avisar; importar lo leído |
 | `false` | `"error_pagina"` | lo leído antes | avisar; importar lo leído |
 
-El límite diario de turnos se avisa en la página de SECOP y no genera lote.
+El límite diario de turnos y la pausa por captcha se avisan en la página de SECOP y no generan lote.
 
 ### Proceso (siempre las 16 claves)
 
@@ -144,7 +161,7 @@ Objeto con `codigo` y datos según el caso. Ignorar códigos desconocidos.
 
 | `codigo` | campos extra | significado |
 |---|---|---|
-| `hueco` | `hueco: true`, `palabra`, `fecha_mas_antigua_iso` (string\|null) | **mostrar**: pudieron quedar procesos sin leer |
+| `hueco` | `hueco: true`, `palabra`, `motivo` (`tope` \| `sin_respuesta`), `desde_iso`, `fecha_mas_antigua_iso` (string\|null) | **mostrar**: faltó ver de `desde_iso` a `fecha_mas_antigua_iso` |
 | `ver_mas_sin_respuesta` | `palabra` | «Ver más» no agregó filas |
 | `palabra_sin_resultados` | `palabra` | normal |
 | `sin_identificador` | `cantidad` | filas sin `CO1.NTC` |

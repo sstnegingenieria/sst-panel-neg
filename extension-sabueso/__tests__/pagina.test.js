@@ -1,20 +1,47 @@
 import { describe, expect, it } from 'vitest';
 import { detectarCaptcha } from '../lib/captcha.js';
 import {
-  camposFaltantes, enlaceVerMas, escribirCampo, estadoBusqueda, llenarBusqueda, prepararVerMas,
+  camposFaltantes, enlaceVerMas, escribirCampo, estadoBusqueda, leerEnPantalla, llenarBusqueda,
+  prepararVerMas,
 } from '../lib/pagina.js';
 import { aDocumento, fixture, montar } from './ayudas.js';
 
 describe('detectarCaptcha', () => {
   it.each([
     '<iframe src="https://www.google.com/recaptcha/api2/anchor"></iframe>',
-    '<script src="https://js.hcaptcha.com/1/api.js"></script>',
-    '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script>',
+    '<iframe src="https://challenges.cloudflare.com/turnstile/v0/x"></iframe>',
     '<div class="g-recaptcha"></div>',
     '<p>Marque la casilla: No soy un robot</p>',
     '<h1>Verificación de seguridad</h1>',
   ])('detecta %s', (html) => {
     expect(detectarCaptcha(aDocumento(html))).toBe(true);
+  });
+  // Cargar el script no es pedir un captcha: si bastara, TODOS los turnos se detendrían.
+  it.each([
+    '<script src="https://www.google.com/recaptcha/api.js"></script>',
+    '<script src="https://js.hcaptcha.com/1/api.js"></script>',
+    '<script>var captchaKey = "x"; // no soy un robot</script>',
+    '<noscript><iframe src="https://www.google.com/recaptcha/api/fallback"></iframe></noscript>',
+    '<input type="hidden" name="captchaToken">',
+    '<div class="g-recaptcha" data-size="invisible"></div>',
+    '<div class="grecaptcha-badge"><iframe src="https://www.google.com/recaptcha/api2/anchor?size=invisible"></iframe></div>',
+    '<div style="display:none"><iframe src="https://www.google.com/recaptcha/api2/bframe"></iframe></div>',
+    '<div style="visibility:hidden"><div class="g-recaptcha"></div></div>',
+    '<p>Este sitio está protegido por reCAPTCHA</p>',
+    '<div id="neg-sabueso">SECOP pidió un captcha</div>',
+  ])('lo pasivo no detiene: %s', (html) => {
+    expect(detectarCaptcha(montar(`<body>${html}</body>`))).toBe(false);
+  });
+  it('la redirección a la página del captcha basta', () => {
+    const url = 'https://community.secop.gov.co/Public/Common/GoogleReCaptcha/Index?previousUrl=x';
+    expect(detectarCaptcha(aDocumento('<p>Espere</p>'), url)).toBe(true);
+    expect(detectarCaptcha(aDocumento('<p>Espere</p>'), null)).toBe(false);
+  });
+  it('un desafío visible sí detiene, aunque haya además uno pasivo', () => {
+    expect(detectarCaptcha(montar(
+      '<body><div class="g-recaptcha" style="display:none"></div>'
+      + '<iframe src="https://www.google.com/recaptcha/api2/bframe"></iframe></body>',
+    ))).toBe(true);
   });
   it('no confunde la página normal ni el texto de un proceso', () => {
     expect(detectarCaptcha(fixture())).toBe(false);
@@ -43,6 +70,19 @@ describe('formulario y resultados', () => {
     expect(estadoBusqueda(doc)).toBe('pendiente'); // las filas viejas no cuentan
     doc.querySelector('tbody').insertAdjacentHTML('beforeend', '<tr id="n_grdResultList_tr9"><td></td></tr>');
     expect(estadoBusqueda(doc)).toBe('filas');
+  });
+  it('enviar lo que se ve: lee las filas sin escribir ni hacer clic', () => {
+    const doc = montar();
+    const antes = doc.body.innerHTML;
+    let clics = 0;
+    const contar = () => { clics++; };
+    doc.addEventListener('click', contar, true);
+    const r = leerEnPantalla(doc);
+    doc.removeEventListener('click', contar, true);
+    expect(r.procesos.length).toBeGreaterThan(0);
+    expect(r.captcha).toBe(false);
+    expect(clics).toBe(0);
+    expect(doc.body.innerHTML).toBe(antes);
   });
   it('reconoce la respuesta vacía', () => {
     const doc = montar('<p>No existen resultados que coincidan</p>');

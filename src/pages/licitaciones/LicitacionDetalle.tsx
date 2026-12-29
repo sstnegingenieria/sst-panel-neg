@@ -67,10 +67,12 @@ import ModalOverride from '../../components/sigp/licitaciones/ModalOverride'
 import ModalDescartar from '../../components/sigp/licitaciones/ModalDescartar'
 import {
   llevaAlIngreso, patchConfirmacionSecop, respuestaVigente, situacionEnSecop, TEXTO_PUBLICACION,
-  yaSePublico,
 } from '../../utils/sigp/publicacionSecop'
 import MarcaPorConfirmar from './MarcaPorConfirmar'
 import LineaConfirmacion from './LineaConfirmacion'
+import {
+  patchDeshacerConfirmacion, sePuedeDeshacer,
+} from '../../utils/sigp/confirmacionBuscador'
 import { isoEnBogota } from '../../utils/sigp/calendarioColombia'
 
 type LicDoc = Licitacion & { id: string }
@@ -405,10 +407,10 @@ export default function LicitacionDetalle() {
         )}
         {respuesta && (
           <LineaConfirmacion respuesta={respuesta} fecha={fFecha(respuesta.en)} ocupado={aplicando}
-            onDeshacer={!yaSePublico(lic) && puedeGestionar && user?.uid ? () => void persistir(
-              patchConfirmacionSecop(
-                'deshecho', { uid: user.uid, nombre: user.nombre }, Timestamp.now(),
-                isoEnBogota(new Date()), lic.id_secop, respuesta),
+            onDeshacer={sePuedeDeshacer(lic) && puedeGestionar && user?.uid ? () => void persistir(
+              patchDeshacerConfirmacion(
+                lic, { uid: user.uid, nombre: user.nombre }, Timestamp.now(),
+                isoEnBogota(new Date())),
               'Respuesta deshecha') : undefined} />
         )}
       </header>

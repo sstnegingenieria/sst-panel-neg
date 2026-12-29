@@ -80,6 +80,7 @@ import {
   type IndiceRepublicacion,
 } from './republicados'
 import { sinConfirmarEnSecop } from './publicacionSecop'
+import { desmintieronAlBuscador } from './confirmacionBuscador'
 import type { DatosDePublicacion } from './publicacionSecop'
 import type {
   AvisoRepublicacion, EstadoLicitacion, MotivoDescarte,
@@ -814,7 +815,7 @@ export function confirmadosPorElLote(
   for (const r of plan.renglones) {
     if (r.destino !== 'ya_estaba' || r.ya_estaba_en === null || !r.fila?.url_ficha) continue
     const d = porId.get(r.ya_estaba_en)
-    if (!d || !sinConfirmarEnSecop(d)) continue
+    if (!d || !sinConfirmarEnSecop(d) || desmintieronAlBuscador(d)) continue
     salida.set(d.id, { id: d.id, numero_proceso: d.numero_proceso, url_ficha: r.fila.url_ficha })
   }
   return [...salida.values()]

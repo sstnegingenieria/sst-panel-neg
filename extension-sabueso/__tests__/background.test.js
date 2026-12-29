@@ -31,6 +31,7 @@ const respuestas = {
   camposFaltantes: () => [],
   llenarBusqueda: () => ({ faltantes: [] }),
   estadoBusqueda: () => 'filas',
+  prepararVerMas: () => ({ hay: false, filas: ids.length }),
   leerPagina: () => ({
     procesos: ids.map((id) => ({ id_secop: id, publicacion_iso: null, sin_identificador: false })),
     filasIrregulares: 0, hayVerMas: false, filas: ids.length,
@@ -120,20 +121,16 @@ describe('background', () => {
     expect((await turno()).ok).toBe(true);
   });
 
-  it('una palabra INCOMPLETA conserva su fecha vieja', async () => {
-    // Quedan más páginas por ver: esa palabra no se cubrió entera, así que su
-    // fecha no avanza y la próxima vez vuelve a buscar el mismo tramo.
-    const antes = structuredClone(local.datos.desde_por_palabra);
+  it('una palabra que llega al tope de «Ver más» avanza su fecha y avisa el hueco', async () => {
     const previa = respuestas.leerPagina;
     respuestas.leerPagina = () => ({ ...previa(), hayVerMas: true });
     try {
       await turno();
       const lote = alPanel.at(-1);
-      const incompletas = lote.cobertura.filter((c) => !c.completa).map((c) => c.palabra);
-      expect(incompletas.length).toBeGreaterThan(0);
+      expect(lote.avisos.filter((a) => a.codigo === 'hueco').length).toBeGreaterThan(0);
       await delPanel({ type: 'NEG_SABUESO_ACUSE_V1', turno_id: lote.turno_id });
-      for (const p of incompletas) {
-        expect(local.datos.desde_por_palabra[p]).toBe(antes[p]);
+      for (const c of lote.cobertura) {
+        expect(local.datos.desde_por_palabra[c.palabra]).toBe(lote.iniciado_en_iso);
       }
     } finally {
       respuestas.leerPagina = previa;
@@ -172,5 +169,71 @@ describe('background', () => {
     expect(cargas).toEqual([]);
     expect(creadas).toEqual([URL_BUSCADOR]);
     expect(session.datos.ultimo_resultado).toMatchObject({ motivo: 'limite_turnos_dia' });
+  });
+
+  async function alBuscador(tipo) {
+    let respuesta;
+    recibir({ tipo }, { id: 'ext', tab: { id: 1 }, url: SECOP }, (r) => { respuesta = r; });
+    await vi.runAllTimersAsync();
+    return respuesta;
+  }
+
+  it('captcha antes de la primera búsqueda: no cuenta el turno y queda en pausa 2 horas', async () => {
+    vi.setSystemTime(new Date('2026-12-30T08:00:00-05:00'));
+    const { turnos = 0, dia, rotacion } = local.datos;
+    const hoy = dia === '2026-12-30' ? turnos : 0;
+    const previa = respuestas.detectarCaptcha;
+    respuestas.detectarCaptcha = () => true;
+    cargas.length = 0;
+    const entregados = alPanel.length;
+    let r;
+    try {
+      r = await turno();
+    } finally {
+      respuestas.detectarCaptcha = previa;
+    }
+    expect(r).toMatchObject({ ok: false, motivo: 'pausa_captcha' });
+    expect(r.texto).toContain('hasta las 10:00');
+    expect(local.datos.turnos).toBe(hoy);
+    expect(local.datos.rotacion).toBe(rotacion);
+    expect(alPanel).toHaveLength(entregados);
+    // En pausa no se abre nada, ni aunque el captcha ya esté resuelto.
+    cargas.length = 0;
+    vi.setSystemTime(new Date('2026-12-30T09:59:00-05:00'));
+    expect(await turno()).toMatchObject({ motivo: 'pausa_captcha' });
+    expect(cargas).toEqual([]);
+    expect((await alBuscador('estado')).pausa).toContain('10:00');
+  });
+
+  it('en pausa, «Enviar lo que veo» sí entrega, sin contar turno ni mover fechas', async () => {
+    const antes = structuredClone(local.datos);
+    respuestas.leerEnPantalla = () => ({
+      captcha: false, filasIrregulares: 0,
+      procesos: [{ id_secop: ids[0], publicacion_iso: null, sin_identificador: false }],
+    });
+    cargas.length = 0;
+    expect(await alBuscador('enviar_visible')).toMatchObject({ ok: true, procesos: 1 });
+    const lote = alPanel.at(-1);
+    expect(lote).toMatchObject({ manual: true, ok: true, cobertura: [], palabras_usadas: [] });
+    await delPanel({ type: 'NEG_SABUESO_ACUSE_V1', turno_id: lote.turno_id });
+    expect(local.datos).toEqual(antes);
+    expect(cargas).toEqual([]);
+    expect(await delPanel({ type: 'NEG_SABUESO_PEDIR_FICHAS_V1', turno_id: lote.turno_id, ids: [ids[0]] }))
+      .toMatchObject({ fichas: [] });
+    expect(cargas).toEqual([]);
+  });
+
+  it('sin filas a la vista, dice qué hacer y no entrega nada', async () => {
+    const entregados = alPanel.length;
+    respuestas.leerEnPantalla = () => ({ captcha: false, filasIrregulares: 0, procesos: [] });
+    const r = await alBuscador('enviar_visible');
+    expect(r).toMatchObject({ ok: false, motivo: 'sin_filas' });
+    expect(r.texto).toContain('busca primero');
+    expect(alPanel).toHaveLength(entregados);
+  });
+
+  it('el primer turno busca 2 días atrás', async () => {
+    const { DIAS_PRIMER_TURNO } = await import('../lib/constantes.js');
+    expect(DIAS_PRIMER_TURNO).toBe(2);
   });
 });
