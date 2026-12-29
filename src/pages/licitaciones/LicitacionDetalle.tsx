@@ -66,9 +66,11 @@ import ModalResultado from '../../components/sigp/licitaciones/ModalResultado'
 import ModalOverride from '../../components/sigp/licitaciones/ModalOverride'
 import ModalDescartar from '../../components/sigp/licitaciones/ModalDescartar'
 import {
-  llevaAlIngreso, patchConfirmacionSecop, situacionEnSecop, TEXTO_PUBLICACION,
+  llevaAlIngreso, patchConfirmacionSecop, respuestaVigente, situacionEnSecop, TEXTO_PUBLICACION,
+  yaSePublico,
 } from '../../utils/sigp/publicacionSecop'
 import MarcaPorConfirmar from './MarcaPorConfirmar'
+import LineaConfirmacion from './LineaConfirmacion'
 import { isoEnBogota } from '../../utils/sigp/calendarioColombia'
 
 type LicDoc = Licitacion & { id: string }
@@ -182,6 +184,8 @@ export default function LicitacionDetalle() {
   // reparte la bandeja decide acá: una sola definición para las dos pantallas.
   const situacionManif = clasificarManifestacion(lic, hoy)
   const puedeCerrarRevision = cierraRevisionGerenciaUI(user?.rol)
+
+  const respuesta = respuestaVigente(lic)
 
   const persistir = async (patch: Record<string, unknown> | null, ok: string) => {
     if (!patch) { toast('El movimiento no es válido desde este estado', 'error'); return false }
@@ -399,14 +403,13 @@ export default function LicitacionDetalle() {
                 'Respuesta guardada') : undefined} />
           </>
         )}
-        {lic.confirmacion_secop?.respuesta === 'publicado' && (
-          <p className="text-xs text-gray-500">
-            {lic.confirmacion_secop.via === 'buscador'
-              ? 'Lo encontró el buscador, en el turno de '
-              : 'Confirmado en SECOP por '}
-            {lic.confirmacion_secop.por_nombre || 'un usuario'}
-            {' · '}{fFecha(lic.confirmacion_secop.en)}
-          </p>
+        {respuesta && (
+          <LineaConfirmacion respuesta={respuesta} fecha={fFecha(respuesta.en)} ocupado={aplicando}
+            onDeshacer={!yaSePublico(lic) && puedeGestionar && user?.uid ? () => void persistir(
+              patchConfirmacionSecop(
+                'deshecho', { uid: user.uid, nombre: user.nombre }, Timestamp.now(),
+                isoEnBogota(new Date()), lic.id_secop, respuesta),
+              'Respuesta deshecha') : undefined} />
         )}
       </header>
 

@@ -23,6 +23,15 @@ describe('sinRecibirOfertas', () => {
 
   // El dato abierto puede decir «borrador» de algo publicado hace días: no
   // alcanza para quitarle el plazo ni los avisos a nadie.
+  it('un borrador en fase de observaciones conserva plazo y aviso de cierre', () => {
+    const d = {
+      ...base, radar: { fase: 'Presentación de observaciones' },
+      fase_actual: 'Presentación de observaciones',
+    }
+    expect(sinRecibirOfertas({ ...d, estado_fuente: 'borrador' }, '2027-02-01')).toBeNull()
+    expect(sinRecibirOfertas({ ...d, estado_fuente: 'publicado' }, '2027-02-01')).toBe('pliego')
+  })
+
   it('borrador o en aprobación en el dato abierto NO suspenden el plazo', () => {
     for (const estado_fuente of ['borrador', 'en_aprobacion']) {
       expect(sinRecibirOfertas(

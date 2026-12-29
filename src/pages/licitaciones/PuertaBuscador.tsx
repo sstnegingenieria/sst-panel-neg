@@ -186,14 +186,11 @@ export default function PuertaBuscador() {
         const actual = (await tx.get(ref)).data() as Licitacion | undefined
         if (!actual || !sinConfirmarEnSecop(actual)) return false
         const p = patchConfirmacionSecop(
-          'publicado', actor, Timestamp.now(), hoy, actual.id_secop)
-        const previa = actual.confirmacion_secop
+          'publicado', actor, Timestamp.now(), hoy, actual.id_secop,
+          actual.confirmacion_secop)
         tx.update(ref, {
           ...p,
-          confirmacion_secop: {
-            ...p.confirmacion_secop, via: 'buscador',
-            ...(previa ? { anterior: previa } : {}),
-          },
+          confirmacion_secop: { ...p.confirmacion_secop, via: 'buscador' },
           url_proceso: c.url_ficha,
           publicado_en_secop_el: hoy,
         })

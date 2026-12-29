@@ -68,6 +68,22 @@ describe('la respuesta de una persona', () => {
     expect(situacionEnSecop(l, '2026-12-28')).toBe('por_confirmar')
   })
 
+  it('«ya está publicado» se deshace: vuelve la duda, con quién y cuándo', () => {
+    const actor = { uid: 'u1', nombre: 'Ana' }
+    const dijo = patchConfirmacionSecop(
+      'publicado', actor, 'T1', '2026-12-28', 'R1').confirmacion_secop
+    const deshecho = patchConfirmacionSecop(
+      'deshecho', { uid: 'u2', nombre: 'Beto' }, 'T2', '2026-12-28', 'R1', dijo).confirmacion_secop
+    expect(deshecho).toMatchObject({ por: 'u2', por_nombre: 'Beto', en: 'T2', anterior: dijo })
+    expect(situacionEnSecop(
+      { ...borrador, id_secop: 'R1', confirmacion_secop: deshecho }, '2026-12-28'))
+      .toBe('por_confirmar')
+    // Un solo paso atrás, por muchas veces que se cambie de idea.
+    const otra = patchConfirmacionSecop(
+      'publicado', actor, 'T3', '2026-12-28', 'R1', deshecho).confirmacion_secop
+    expect(otra.anterior).not.toHaveProperty('anterior')
+  })
+
   it('tres días hábiles saltan fin de semana y festivo', () => {
     // Jue 31-dic-2026 → lun 4, mar 5, mié 6 (el 1.º es festivo).
     expect(volverAPreguntarEl('2026-12-31')).toBe('2027-01-06')
