@@ -11,6 +11,8 @@ describe('detectarCaptcha', () => {
     '<iframe src="https://www.google.com/recaptcha/api2/anchor"></iframe>',
     '<iframe src="https://challenges.cloudflare.com/turnstile/v0/x"></iframe>',
     '<div class="g-recaptcha"></div>',
+    '<input type="text" name="captchaCode">',
+    '<div id="divCaptcha"><img src="x.png"></div>',
     '<p>Marque la casilla: No soy un robot</p>',
     '<h1>Verificación de seguridad</h1>',
   ])('detecta %s', (html) => {
@@ -23,6 +25,7 @@ describe('detectarCaptcha', () => {
     '<script>var captchaKey = "x"; // no soy un robot</script>',
     '<noscript><iframe src="https://www.google.com/recaptcha/api/fallback"></iframe></noscript>',
     '<input type="hidden" name="captchaToken">',
+    '<div id="captchaContainer"></div>',
     '<div class="g-recaptcha" data-size="invisible"></div>',
     '<div class="grecaptcha-badge"><iframe src="https://www.google.com/recaptcha/api2/anchor?size=invisible"></iframe></div>',
     '<div style="display:none"><iframe src="https://www.google.com/recaptcha/api2/bframe"></iframe></div>',

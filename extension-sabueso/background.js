@@ -160,9 +160,10 @@ async function iniciarTurno(abrirPestana) {
     // conserva porque es lo que tienen las instalaciones que ya venían
     // andando: sin él, la primera vuelta tras actualizar volvería a barrer la
     // ventana entera para cada palabra.
-    const desde = g.ultimo_turno_iso
-      ? new Date(g.ultimo_turno_iso)
-      : new Date(ahora.getTime() - DIAS_PRIMER_TURNO * 86400000);
+    // Nunca menos que la ventana del primer turno: una rotativa que sale por
+    // primera vez no hereda la fecha de turnos que no la buscaron.
+    const piso = ahora.getTime() - DIAS_PRIMER_TURNO * 86400000;
+    const desde = new Date(Math.min(piso, Date.parse(g.ultimo_turno_iso) || piso));
 
     const lote = await ejecutarTurno({
       pagina: paginaDeSecop(tabId),
@@ -220,15 +221,32 @@ async function enviarLoQueSeVe(tabId) {
     if (!r.procesos.length) return { ok: false, motivo: r.captcha ? 'captcha' : 'sin_filas' };
     const ahora = aIsoColombia(new Date());
     const sinId = r.procesos.filter((p) => p.sin_identificador).length;
-    const lote = {
-      type: TIPOS.LOTE, version: 1, manual: true, turno_id: crypto.randomUUID(),
-      iniciado_en_iso: ahora, terminado_en_iso: ahora,
-      palabras_usadas: [], cobertura: [], sin_novedades: false,
-      procesos: r.procesos,
-      avisos: sinId ? [{ codigo: 'sin_identificador', cantidad: sinId }] : [],
-      limites_aplicados: { ...LIMITES }, ok: true, motivo: null,
-    };
-    await guardarPendiente(lote, []);
+    const { lote_pendiente } = await chrome.storage.session.get('lote_pendiente');
+    let lote;
+    if (lote_pendiente) {
+      // Hay un lote que el panel no ha acusado: lo visto se le suma, para no
+      // borrar de la pantalla lo que todavía no se confirmó.
+      const clave = (p) => p.id_secop ?? `${p.entidad}|${p.referencia}`;
+      const ya = new Set(lote_pendiente.procesos.map(clave));
+      const nuevas = r.procesos.filter((p) => !ya.has(clave(p)));
+      lote = {
+        ...lote_pendiente,
+        procesos: [...lote_pendiente.procesos, ...nuevas],
+        sin_novedades: lote_pendiente.sin_novedades && nuevas.length === 0,
+        agregadas_a_mano: (lote_pendiente.agregadas_a_mano ?? 0) + nuevas.length,
+      };
+      await chrome.storage.session.set({ lote_pendiente: lote });
+    } else {
+      lote = {
+        type: TIPOS.LOTE, version: 1, manual: true, turno_id: crypto.randomUUID(),
+        iniciado_en_iso: ahora, terminado_en_iso: ahora,
+        palabras_usadas: [], cobertura: [], sin_novedades: false,
+        procesos: r.procesos,
+        avisos: sinId ? [{ codigo: 'sin_identificador', cantidad: sinId }] : [],
+        limites_aplicados: { ...LIMITES }, ok: true, motivo: null,
+      };
+      await guardarPendiente(lote, []);
+    }
     await enviarAlPanel(lote).catch((e) => console.error('[sabueso]', e));
     return { ok: true, motivo: null, procesos: r.procesos.length };
   } catch {

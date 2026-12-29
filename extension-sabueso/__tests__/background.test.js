@@ -206,6 +206,7 @@ describe('background', () => {
   });
 
   it('en pausa, «Enviar lo que veo» sí entrega, sin contar turno ni mover fechas', async () => {
+    await delPanel({ type: 'NEG_SABUESO_ACUSE_V1', turno_id: alPanel.at(-1).turno_id });
     const antes = structuredClone(local.datos);
     respuestas.leerEnPantalla = () => ({
       captcha: false, filasIrregulares: 0,
@@ -221,6 +222,21 @@ describe('background', () => {
     expect(await delPanel({ type: 'NEG_SABUESO_PEDIR_FICHAS_V1', turno_id: lote.turno_id, ids: [ids[0]] }))
       .toMatchObject({ fichas: [] });
     expect(cargas).toEqual([]);
+  });
+
+  it('enviar a mano con un lote sin acusar lo SUMA, no lo reemplaza', async () => {
+    const fila = (id) => ({ id_secop: id, publicacion_iso: null, sin_identificador: false });
+    const ver = (lista) => ({ captcha: false, filasIrregulares: 0, procesos: lista.map(fila) });
+    respuestas.leerEnPantalla = () => ver([ids[0]]);
+    await alBuscador('enviar_visible');
+    const primero = alPanel.at(-1);
+    respuestas.leerEnPantalla = () => ver([ids[0], ids[1]]);
+    await alBuscador('enviar_visible');
+    const lote = alPanel.at(-1);
+    expect(lote.turno_id).toBe(primero.turno_id);
+    expect(lote.procesos.map((p) => p.id_secop)).toEqual([ids[0], ids[1]]);
+    expect(lote.agregadas_a_mano).toBe(1);
+    await delPanel({ type: 'NEG_SABUESO_ACUSE_V1', turno_id: lote.turno_id });
   });
 
   it('sin filas a la vista, dice qué hacer y no entrega nada', async () => {

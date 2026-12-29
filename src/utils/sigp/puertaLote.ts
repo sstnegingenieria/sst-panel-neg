@@ -137,8 +137,12 @@ const PISOS_DE_ZONA = Object.values(PISO_POR_ZONA_COP).filter(v => v > 0)
 export const PISO_MINIMO_COP = Math.min(...PISOS_DE_ZONA)
 export const PISO_MAXIMO_COP = Math.max(...PISOS_DE_ZONA)
 
-/** Tope de filas de un lote. Más que esto no es un turno: es un error. */
-export const MAX_FILAS_LOTE = 120
+/**
+ * Tope de filas de un lote. Más que esto no es un turno: es un error.
+ * Un turno normal llega a 250 (10 palabras de 25 filas, con repetidos), más lo
+ * que la persona agregue a mano.
+ */
+export const MAX_FILAS_LOTE = 500
 
 /**
  * Cuántas fichas pide la puerta como mucho. Es el tope del CONTRATO de la
@@ -807,7 +811,9 @@ export interface ConfirmadoPorElBuscador {
  */
 export function confirmadosPorElLote(
   plan: PlanLote,
-  docs: ReadonlyArray<DatosDePublicacion & { id: string; numero_proceso: string }>,
+  docs: ReadonlyArray<DatosDePublicacion & {
+    id: string; numero_proceso: string; buscador_desmentido?: string | null
+  }>,
 ): ConfirmadoPorElBuscador[] {
   if (plan.rechazado) return []
   const porId = new Map(docs.map(d => [d.id, d]))

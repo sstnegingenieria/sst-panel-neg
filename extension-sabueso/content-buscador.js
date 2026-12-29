@@ -14,10 +14,16 @@
   manual.style.cssText = 'display:block;margin-top:6px;background:#fff;color:#4F7330;border:1px solid #628E3A;border-radius:6px;padding:7px 14px;font-weight:700;cursor:pointer';
   const estado = document.createElement('div');
   estado.style.marginTop = '6px';
-  caja.append(boton, manual, estado);
+  // En la página del captcha solo se dice qué pasó: nada que oprimir.
+  const enCaptcha = /\/Public\/Common\/GoogleReCaptcha/i.test(location.pathname);
+  if (enCaptcha) {
+    caja.append(estado);
+    caja.hidden = true;
+  } else caja.append(boton, manual, estado);
   document.body.append(caja);
 
   const decir = (texto, rojo = false) => {
+    caja.hidden = false;
     estado.textContent = texto;
     estado.style.color = rojo ? '#b91c1c' : '#454545';
   };

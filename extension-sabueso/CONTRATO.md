@@ -23,8 +23,8 @@ pausa 2 horas.
 
 La persona busca ella misma y oprime ese botón del buscador. La extensión solo lee las filas en
 pantalla: no busca, no pulsa «Ver más», no abre fichas. El lote viaja con `manual: true`,
-`palabras_usadas: []` y `cobertura: []`: no cuenta como turno ni mueve fechas. Cada envío reemplaza
-al lote anterior.
+`palabras_usadas: []` y `cobertura: []`: no cuenta como turno ni mueve fechas. Si hay un lote sin
+acusar, lo visto **se le suma** (mismo `turno_id`, con `agregadas_a_mano`) en vez de reemplazarlo.
 
 ## 1. Transporte
 

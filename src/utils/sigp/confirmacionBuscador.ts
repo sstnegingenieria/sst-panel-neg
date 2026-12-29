@@ -12,6 +12,8 @@ export type ConfirmacionDelBuscador<T = unknown> = ConfirmacionSecop<T> & {
 
 type Guardado<T> = DatosDePublicacion & {
   publicado_en_secop_el?: string | null
+  /** El aviso sobre el que una persona dijo que el buscador se equivocó. */
+  buscador_desmentido?: string | null
   confirmacion_secop?: ConfirmacionDelBuscador<T> | null
 }
 
@@ -54,6 +56,7 @@ export function patchDeshacerConfirmacion<T>(
   if (!c || !esElDelBuscador(c, l)) return p
   return {
     ...p,
+    buscador_desmentido: l.id_secop ?? null,
     url_proceso: c.enlace_anterior ?? null,
     publicado_en_secop_el: c.publicado_antes ?? null,
   }
@@ -61,12 +64,11 @@ export function patchDeshacerConfirmacion<T>(
 
 /**
  * Una persona dijo que el buscador se equivocó con este aviso: no lo vuelve a
- * marcar. Si republican el proceso, la respuesta deja de valer sola.
+ * marcar. Se guarda aparte de la respuesta, que se reemplaza con la siguiente.
+ * Si republican el proceso (otro aviso), deja de valer solo.
  */
 export function desmintieronAlBuscador(
-  l: { id_secop?: string | null; confirmacion_secop?: unknown },
+  l: { id_secop?: string | null; buscador_desmentido?: string | null },
 ): boolean {
-  const c = respuestaVigente(
-    l as { id_secop?: string | null; confirmacion_secop?: ConfirmacionSecop | null })
-  return c?.respuesta === 'deshecho' && c.anterior?.via === 'buscador'
+  return !!l.buscador_desmentido && l.buscador_desmentido === l.id_secop
 }

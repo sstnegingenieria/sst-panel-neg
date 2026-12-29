@@ -4,7 +4,10 @@ import { SELECTOR_FILAS } from './parser.js';
 const PROVEEDORES = /recaptcha|hcaptcha|turnstile|challenges\.cloudflare|captcha/i;
 /** La página a la que SECOP manda a quien tiene que resolver un captcha. */
 const PAGINA_CAPTCHA = /\/Public\/Common\/GoogleReCaptcha/i;
-const WIDGETS = '.g-recaptcha, .h-captcha, .cf-turnstile, [id*="captcha" i], [name*="captcha" i]';
+const WIDGETS = '.g-recaptcha, .h-captcha, .cf-turnstile';
+/** Por el nombre no basta: un contenedor vacío no le pide nada a nadie. */
+const POR_NOMBRE = '[id*="captcha" i], [name*="captcha" i]';
+const conContenido = (n) => n.childElementCount > 0 || /^(INPUT|IMG|IFRAME|CANVAS)$/.test(n.tagName);
 // Frases específicas: «verificación» a secas es vocabulario normal de contratación.
 const FRASES = /no soy un robot|i'?m not a robot|verifi(que|ca) que (usted )?(es|eres) (un )?humano|verificacion (humana|de seguridad)|verify (that )?you are human|captcha/;
 /** El aviso legal de un reCAPTCHA invisible no es un desafío. */
@@ -40,7 +43,8 @@ export function detectarCaptcha(doc, url) {
   if (PAGINA_CAPTCHA.test(url ?? doc.location?.href ?? '')) return true;
   const marcos = [...doc.querySelectorAll('iframe[src]')]
     .filter((n) => PROVEEDORES.test(n.getAttribute('src')));
-  if ([...marcos, ...doc.querySelectorAll(WIDGETS)].some((n) => !pasivo(n))) return true;
+  const nombrados = [...doc.querySelectorAll(POR_NOMBRE)].filter(conContenido);
+  if ([...marcos, ...doc.querySelectorAll(WIDGETS), ...nombrados].some((n) => !pasivo(n))) return true;
   if (!doc.body) return false;
   return FRASES.test(plano(textoQueSeVe(doc)).replace(AVISO_LEGAL, ''));
 }

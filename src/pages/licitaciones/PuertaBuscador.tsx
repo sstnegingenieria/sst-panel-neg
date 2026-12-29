@@ -72,8 +72,8 @@ export default function PuertaBuscador() {
   const [fichasMotivo, setFichasMotivo] = useState<string | null>(null)
   const loteCrudo = useRef<Record<string, unknown> | null>(null)
   /** Lo del lote que se muestra y el plan no trae. */
-  const [turno, setTurno] = useState<{ manual: boolean, huecos: string[] }>(
-    { manual: false, huecos: [] })
+  const [turno, setTurno] = useState<{ manual: boolean, aMano: number, huecos: string[] }>(
+    { manual: false, aMano: 0, huecos: [] })
   const [cerrado, setCerrado] = useState(false)
   // El turno ya acusado. Sin esto, un lote reenviado se volvería a mostrar
   // encima del resultado que la persona acaba de ver.
@@ -129,7 +129,11 @@ export default function PuertaBuscador() {
     setFichasMotivo(null)
     setPidiendoFichas(false)
     setPlan(p)
-    setTurno({ manual: d.manual === true, huecos: huecosDelLote(d) })
+    setTurno({
+      manual: d.manual === true,
+      aMano: typeof d.agregadas_a_mano === 'number' ? d.agregadas_a_mano : 0,
+      huecos: huecosDelLote(d),
+    })
     setDudasAdmitidas(new Set())
     setEscrito(null)
     setCerrado(false)
@@ -272,6 +276,12 @@ export default function PuertaBuscador() {
     }
 
     setGuardando(false)
+    // Sin acuse: la ventana no avanza y el botón queda para reintentar (lo que
+    // sí se creó se cuenta como «ya estaba»).
+    if (fallidos > 0) {
+      toast(`Se crearon ${creados}; ${fallidos} no se pudieron crear. Vuelva a confirmar.`, 'error')
+      return
+    }
     setEscrito({ creados, turno: plan.turno_id })
     turnoAcusado.current = plan.turno_id
     // El acuse va DESPUÉS de escribir. El contrato es explícito: sin acuse la
@@ -280,9 +290,7 @@ export default function PuertaBuscador() {
     window.postMessage(
       { type: TIPO_ACUSE, turno_id: plan.turno_id }, window.location.origin)
 
-    if (fallidos > 0) {
-      toast(`Se crearon ${creados}; ${fallidos} no se pudieron crear`, 'error')
-    } else if (yaEstaban > 0) {
+    if (yaEstaban > 0) {
       toast(`Se crearon ${creados}; ${yaEstaban} ya existían`)
     } else {
       toast(`Se crearon ${creados} ${creados === 1 ? 'proceso' : 'procesos'}`)
@@ -345,6 +353,7 @@ export default function PuertaBuscador() {
             <p className="text-xs text-gray-500 mt-1">
               Turno {plan.turno_id}
               {turno.manual && ' · enviado a mano desde SECOP: no cuenta como turno'}
+              {turno.aMano > 0 && ` · incluye ${fmt(turno.aMano)} filas enviadas a mano`}
             </p>
             {/* Se detuvo antes de terminar: qué pasó y qué hacer. */}
             {plan.falla !== null && (

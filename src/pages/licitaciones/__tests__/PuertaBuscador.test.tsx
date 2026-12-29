@@ -106,10 +106,8 @@ describe('desbloqueado', () => {
 
   it('lo que una persona desmintió no se vuelve a marcar', async () => {
     estado.licitaciones = [{
-      ...enDuda,
-      confirmacion_secop: {
-        respuesta: 'deshecho', id_secop: NTC, anterior: { respuesta: 'publicado', via: 'buscador' },
-      },
+      ...enDuda, buscador_desmentido: NTC,
+      confirmacion_secop: { respuesta: 'no_aparece', id_secop: NTC },
     }]
     await recibir(lote())
     expect(estado.escrito).toEqual([])

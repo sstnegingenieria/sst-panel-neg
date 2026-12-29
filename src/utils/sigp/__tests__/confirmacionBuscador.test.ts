@@ -37,6 +37,9 @@ describe('lo que marca el buscador', () => {
     expect(vuelto.confirmacion_secop.respuesta).toBe('deshecho')
     expect(sinConfirmarEnSecop(vuelto)).toBe(true)
     expect(desmintieronAlBuscador(vuelto)).toBe(true)
+    // Responder otra cosa después no borra el desmentido.
+    const despues = { ...vuelto, ...patchConfirmacionSecop('no_aparece', ana, 3, '2026-12-29', enDuda.id_secop) }
+    expect(desmintieronAlBuscador(despues)).toBe(true)
   })
 
   it('con prueba propia de la fuente ya no se deshace', () => {
