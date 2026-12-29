@@ -492,10 +492,8 @@ export default function PuertaBuscador() {
           )}
 
           {/* ── MODO PRUEBA ────────────────────────────────────────────────
-              Ver `EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO`: mientras el radar
-              desplegado no reconozca lo que crea la puerta, lo confirmado hoy
-              volvería a nacer en la corrida de la madrugada. El motivo se
-              escribe en la pantalla, porque quien lo lee es quien oprime. */}
+              Ver `EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO`: mientras esté apagada, un
+              proceso creado acá podría volver a nacer en la corrida del radar. */}
           {!EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO && (
             <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
               <p className="text-sm font-medium text-amber-900">
@@ -504,7 +502,7 @@ export default function PuertaBuscador() {
               <p className="text-sm text-amber-800 mt-1">
                 El turno se puede revisar completo, pero no se crea ningún proceso ni
                 se marca ninguno como publicado, y el próximo turno vuelve a leer desde
-                la misma fecha. Se desbloquea cuando el radar nuevo esté desplegado.
+                la misma fecha. «Confirmar» se habilita cuando termine la prueba.
               </p>
             </div>
           )}
