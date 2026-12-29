@@ -1006,3 +1006,100 @@ export const ROLES_DESTINATARIOS: Rol[] = [
   ...new Set(NIVELES_AVISO.flatMap((n) => ROLES_POR_NIVEL[n])),
   ROL_RESPALDO,
 ].filter((r, i, a) => a.indexOf(r) === i)
+
+// ── 12 · La campana cuando el RADAR se queda a mitad ────────────────────────
+
+/**
+ * POR QUÉ ESTO VIVE EN LA OBLIGACIÓN Y NO EN EL RADAR.
+ *
+ * El radar no puede avisar de su propia muerte: su lista blanca de escritura
+ * son DOS rutas —el documento de la licitación y su estado— y no incluye
+ * `notificaciones`, a propósito (la cuenta tiene `datastore.user`, que es
+ * todo-o-nada; el límite vive en el código). Abrirle `notificaciones` al radar
+ * para que pueda quejarse sería agrandar justo lo que se acotó.
+ *
+ * Y hay una razón mejor: **una corrida que se murió no puede contar que se
+ * murió.** El aviso tiene que salir de otro proceso. La obligación ya es ese
+ * proceso por diseño —existe precisamente para seguir avisando AUNQUE EL RADAR
+ * SE HAYA DETENIDO—, ya escribe en la campana, ya resuelve destinatarios por
+ * rol y ya tiene cuenta propia.
+ *
+ * ⚠ LÍMITE QUE HAY QUE SABER: la obligación corre 07:00 **L–V**, y el radar
+ * corre todos los días. Una corrida que se muera un sábado se avisa el lunes.
+ * El aviso ROJO del Radar sí es inmediato (lo pinta el panel leyendo el mismo
+ * documento en vivo); la campana llega el siguiente día hábil. Cerrarlo del
+ * todo pide un schedule diario para la obligación — decisión de Giovanny, no
+ * mía.
+ */
+export const TIPO_AVISO_RADAR = 'radar_incompleto'
+
+/** A quién se le avisa que el radar se quedó a mitad. */
+export const ROLES_AVISO_RADAR: Rol[] = ['gerencia_general', 'admin']
+
+/** Lo que la obligación necesita saber del estado del radar. */
+export interface RadarParaAviso {
+  /** `en_curso.iniciada_en` — puesto solo si la corrida no cerró. */
+  iniciada_en: string | null
+  /** El tramo donde se quedó. */
+  tramo: string | null
+  /** `ultima_corrida.ejecutada_en`: la última que SÍ llegó al final. */
+  ultima_completa: string | null
+}
+
+export interface AvisoRadar {
+  user_id: string
+  tipo: typeof TIPO_AVISO_RADAR
+  titulo: string
+  mensaje: string
+  leido: false
+  leido_en: null
+  /** El día de la corrida que murió: ancla de la idempotencia. */
+  dia_corrida_caida: string
+  tramo: string
+  ruta: string
+  dia_corrida: string
+}
+
+/**
+ * ¿Hay que tocar la campana? Solo cuando el radar dejó una corrida abierta.
+ *
+ * Idempotente por el ID del aviso, no por una marca aparte: mientras el radar
+ * no cierre una corrida, cada día hábil reescribe EL MISMO documento por día
+ * caído y uid. Así el aviso no se duplica, pero tampoco desaparece si nadie
+ * lo leyó el primer día.
+ */
+export function hayQueAvisarDelRadar(r: RadarParaAviso | null): boolean {
+  return r !== null && typeof r.iniciada_en === 'string' && r.iniciada_en !== ''
+}
+
+export function construirAvisoRadar(
+  uid: string, r: RadarParaAviso, hoyIso: string,
+): AvisoRadar {
+  const dia = (r.iniciada_en ?? '').slice(0, 10)
+  const tramo = r.tramo ?? 'desconocido'
+  const completa = r.ultima_completa === null
+    ? 'no hay registro de ninguna corrida completa'
+    : `la última corrida completa fue del ${r.ultima_completa.slice(0, 10)}`
+  return {
+    user_id: uid,
+    tipo: TIPO_AVISO_RADAR,
+    // Neutro y verificable: dice lo que pasó, no a quién culpar.
+    titulo: `El radar no terminó su corrida del ${dia}`,
+    mensaje: `La corrida del radar del ${dia} se detuvo en el tramo «${tramo}» y no `
+      + `llegó a registrarse; ${completa}. Lo que alcanzó a escribir quedó escrito y `
+      + `la marca no avanzó, así que la siguiente corrida vuelve por la misma ventana. `
+      + `Mientras tanto el Radar puede estar mostrando menos procesos de los que hay.`,
+    leido: false,
+    leido_en: null,
+    dia_corrida_caida: dia,
+    tramo,
+    ruta: '/licitaciones',
+    dia_corrida: hoyIso,
+  }
+}
+
+/** Id determinístico: un aviso por corrida caída y destinatario. */
+export function idAvisoRadar(diaCaido: string, uid: string): string {
+  const limpio = (s: string) => s.replace(/[^A-Za-z0-9_.-]/g, '_')
+  return ['radar', limpio(diaCaido.slice(0, 10)), limpio(uid)].join('__')
+}
