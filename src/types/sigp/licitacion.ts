@@ -406,6 +406,31 @@ export type SenalClasificacion =
   | 'texto_coincide'
   | 'sin_codigo_ni_texto'
   | 'fuera_de_territorio'
+  /**
+   * El OBJETO habla de una familia que NEG no persigue —ascensores,
+   * extintores, aire acondicionado, vehículos, cómputo, aseo, vigilancia,
+   * seguros, alimentos, combustible, vías, acueducto, alcantarillado, plantas
+   * de tratamiento— y es el sujeto del contrato, no algo que se nombra de
+   * paso.
+   *
+   * Señal propia, y no `texto_vetado`, porque son dos cosas distintas: un
+   * negativo del léxico veta una PALABRA («software») dondequiera que esté;
+   * esto evalúa DE QUÉ TRATA el objeto y deja entrar «adecuación del
+   * edificio, incluye ascensor». Mezclarlas volvería imposible medir el costo
+   * de esta decisión, que es justo lo que el área comercial va a querer
+   * revisar.
+   */
+  | 'objeto_fuera_de_alcance'
+  /**
+   * El objeto no permite decidir: viene vacío, es solo un número, se reduce a
+   * «LICITACIÓN PÚBLICA», o nombra a la vez una familia ajena y una
+   * edificación sin que el orden diga cuál es el trabajo.
+   *
+   * NO es una exclusión: es la admisión de que no se sabe. No nace en el
+   * Radar —entrar a ciegas sería peor— pero queda contado y con su motivo,
+   * para que una persona pueda mirarlo y admitirlo a mano.
+   */
+  | 'objeto_por_verificar'
 
 /**
  * De dónde salió la fecha con la que se ubica el proceso en el tiempo
@@ -536,6 +561,37 @@ export function esDelRadar(
   return l.radar != null
 }
 
+/**
+ * Por qué la PUERTA trajo un proceso: el rastro de quién, cuándo y de qué
+ * turno salió.
+ *
+ * Vive en el documento y no en una colección de turnos por una razón que no es
+ * de gusto: las reglas de `licitaciones` admiten `create` con la sesión de la
+ * persona, y una colección nueva necesitaría una regla nueva — o sea un
+ * despliegue, que es un acto de Giovanny. Puesto acá, el rastro existe desde
+ * el primer día y sin tocar reglas. Lo que NO alcanza a guardar así es lo
+ * EXCLUIDO (un documento inactivo no se puede crear: la regla exige
+ * `activa == true`), y eso queda dicho como pendiente.
+ */
+export interface ProcedenciaPuerta {
+  /** El turno de lectura del que salió. Varios procesos comparten turno. */
+  turno_id: string
+  /** Cuántas filas leyó ESE turno. Da escala a lo que la persona confirmó. */
+  leidos: number
+  /** Quién confirmó el turno. Es la misma persona que firma `creado_por`. */
+  confirmado_por: string
+  /** La palabra del buscador que lo encontró. Sirve para afinar la lista. */
+  palabra_origen: string
+  /**
+   * Entró pese a que el filtro no supo decidirlo. No es una queja: es la
+   * diferencia entre «el filtro lo aprobó» y «una persona lo admitió igual»,
+   * y sin ella no hay forma de revisar después si el filtro se quedó corto.
+   */
+  admitido_con_duda: boolean
+  /** El motivo de la duda, cuando la hubo. */
+  motivo_duda: string | null
+}
+
 // ── Documento de la colección `licitaciones` ─────────────────────────────────
 
 export interface Licitacion {
@@ -558,6 +614,19 @@ export interface Licitacion {
   origen: OrigenLicitacion
   /** Por qué lo trajo el radar, o `null` si no vino de ahí. Ver `esDelRadar`. */
   radar: ProcedenciaRadar | null
+  /**
+   * Por qué lo trajo LA PUERTA — el botón sobre el buscador público — o
+   * `null`/ausente si no vino de ahí.
+   *
+   * Bloque aparte de `radar` y no un `origen` más, por la misma razón que
+   * `radar` no es un `origen`: dicen cosas distintas. `origen` es de qué
+   * SISTEMA sale el proceso (SECOP II); esto es por qué CAMINO llegó a la
+   * bandeja. Los dos caminos leen el mismo SECOP II.
+   *
+   * OPCIONAL: todo lo que ya está en producción nació sin él, y `undefined`
+   * ahí significa «no vino por la puerta», que es la verdad.
+   */
+  puerta?: ProcedenciaPuerta | null
   /**
    * EL ESTADO QUE LA FUENTE REPORTA, refrescado en cada corrida del radar.
    *
@@ -619,6 +688,35 @@ export interface Licitacion {
    */
   revision_gerencia?: RevisionGerencia | null
 
+  /**
+   * Este proceso es la RE-PUBLICACIÓN de uno que ya estaba, o se le parece
+   * tanto que hay que mirarlo. Ausente o `null` = nació limpio.
+   *
+   * Lo escribe quien crea el documento —el radar o el botón— una sola vez, con
+   * la regla de `utils/sigp/republicados.ts`. Nunca se refresca: es historia
+   * del nacimiento, igual que `radar`.
+   */
+  republicacion?: AvisoRepublicacion | null
+
+  /**
+   * Lo que la FUENTE cambió y alguien tiene que ver, en orden: el más reciente
+   * primero. Lo escribe la corrida del radar; se guardan los últimos
+   * `MAX_AVISOS_FUENTE` y los viejos se caen por el final.
+   *
+   * Solo se escriben sobre procesos de `ESTADOS_QUE_AVISAN`: en los demás el
+   * hecho se refleja sin avisar a nadie (un `detectada` cancelado sale de los
+   * trabajables y queda consultable, y eso ya se ve).
+   */
+  avisos_fuente?: AvisoFuente[] | null
+
+  /**
+   * El día (`AAAA-MM-DD`) en que una corrida vio por primera vez el
+   * `estado_fuente` que el documento tiene hoy. NO es el día en que la entidad
+   * cambió el estado: el dato abierto no lo dice. Sirve para la frase
+   * «Cancelado en SECOP · visto el …» y por eso se llama así.
+   */
+  estado_fuente_visto_en?: string | null
+
   // ── Estado del proceso ──
   estado: EstadoLicitacion
   motivo_descarte: MotivoDescarte | null
@@ -664,6 +762,13 @@ export interface Licitacion {
    * pantalla. Ausente = no es de prueba.
    */
   de_prueba?: boolean
+
+  /**
+   * POR QUÉ es de prueba, en palabras: «prueba», «duplicado de la
+   * consolidación del 9-dic». Lo escribe el mismo acto que pone `de_prueba`.
+   * Sin él la marca dice que algo no cuenta, pero no por qué no cuenta.
+   */
+  de_prueba_motivo?: string | null
 
   /**
    * Decisión MANUAL sobre la capacidad semanal (1.4). `null` = la licitación
@@ -753,6 +858,97 @@ export const ESTADO_LICITACION_LABEL: Record<EstadoLicitacion, string> = {
   desierta: 'Desierta',
 }
 
+/**
+ * El cartel de una re-publicación, enlazado al documento anterior.
+ *
+ * `de` es el doc id del anterior para que la pantalla lo pueda abrir; `texto`
+ * es la frase ya armada, porque quien la arma es quien tiene a la vista el
+ * motivo y la fecha con que salió el anterior.
+ */
+export interface AvisoRepublicacion {
+  readonly de: string
+  readonly clase: 'republicado' | 'posible_duplicado'
+  readonly texto: string
+}
+
+// ── Lo que la FUENTE cambió en un proceso que ya es de alguien (27-dic-2026) ──
+
+/**
+ * Estados en los que el proceso YA ES DE ALGUIEN: alguien lo admitió y está
+ * trabajándolo o ya se comprometió. Un hecho de la fuente —que la entidad
+ * cancele, que el cierre se mueva— no se puede aplicar en silencio sobre uno de
+ * estos: se avisa, y decide una persona.
+ *
+ * ── POR QUÉ SON CUATRO Y NO DOS ─────────────────────────────────────────────
+ * La instrucción nombró «admitido o en preparación», que en este panel son
+ * `en_evaluacion` (admitir pasa a ese estado) y `en_preparacion`. Se incluyen
+ * además `manifestada` y `presentada` porque están MÁS adelante en el mismo
+ * camino: si NEG ya manifestó o ya presentó la oferta, que la entidad cancele
+ * importa más, no menos. Dejarlas fuera sería avisar al que está estudiando y
+ * callarle al que ya se comprometió.
+ *
+ * Fuera quedan: `detectada` (no es de nadie todavía — ese sale de los
+ * trabajables y queda consultable), `descartada` (ya salió de juego) y los
+ * terminales (ya terminó).
+ */
+export const ESTADOS_QUE_AVISAN: readonly EstadoLicitacion[] = [
+  'en_evaluacion', 'en_preparacion', 'manifestada', 'presentada',
+]
+
+/** Qué pasó en la fuente. Vocabulario cerrado: lo que no se cuenta no se mide. */
+export type ClaseAvisoFuente = 'cancelado_en_secop' | 'cierre_movido'
+
+/**
+ * UN AVISO DE LA FUENTE. Lo escribe la corrida del radar, nunca una persona, y
+ * no cambia nada del proceso: es un hecho puesto al lado de una decisión de NEG
+ * que sigue en pie.
+ */
+export interface AvisoFuente {
+  readonly clase: ClaseAvisoFuente
+  /** La frase, ya armada. Lo que se lee en la pantalla y en el correo. */
+  readonly texto: string
+  /**
+   * El día en que la CORRIDA lo vio (`AAAA-MM-DD`), no el día en que pasó: el
+   * dato abierto no dice cuándo se canceló un proceso —se verificó contra las
+   * 21 filas canceladas del 27-dic-2026: `fecha_de_ultima_publicaci` viene
+   * siempre igual a la de publicación—. Por eso la frase dice «visto el».
+   */
+  readonly visto_el: string
+  /** Quién lo dio por visto, y cuándo. `null` mientras nadie lo atienda. */
+  readonly atendido_por?: string | null
+  readonly atendido_en?: Timestamp | null
+}
+
+/**
+ * DAR POR VISTO un aviso de la fuente. No cambia nada del proceso: solo escribe
+ * quién se enteró y cuándo. Por índice, porque es lo que la pantalla tiene a la
+ * mano y el arreglo es append-only con el más reciente primero.
+ *
+ * Devuelve `null` —y la pantalla no escribe— si el índice no existe, si ese
+ * aviso ya estaba atendido (nadie pisa el nombre del que se enteró primero) o
+ * si no hay actor. El arreglo se reescribe COMPLETO porque Firestore no tiene
+ * update por posición; lo demás de cada aviso viaja intacto.
+ */
+export function patchAtenderAvisoFuente(
+  l: Pick<Licitacion, 'avisos_fuente'>,
+  indice: number, actor: ActorLicitacion, ahora: Timestamp,
+) {
+  if (!actor.uid.trim()) return null
+  const avisos = l.avisos_fuente ?? []
+  const aviso = avisos[indice]
+  if (aviso === undefined || aviso.atendido_por != null) return null
+  const siguiente = avisos.map((a, i) => i === indice
+    ? { ...a, atendido_por: actor.uid, atendido_en: ahora } : a)
+  return { avisos_fuente: siguiente, ...sello(actor, ahora) }
+}
+
+/** ¿Queda algún aviso sin atender? Es la pregunta de la bandeja y de gerencia. */
+export function avisosSinAtender(
+  l: Pick<Licitacion, 'avisos_fuente'>,
+): readonly AvisoFuente[] {
+  return (l.avisos_fuente ?? []).filter(a => a.atendido_por == null)
+}
+
 export const MOTIVO_DESCARTE_LABEL: Record<MotivoDescarte, string> = {
   SORTEO: 'Sorteo de consolidación',
   LIMITACION_MIPYME: 'Limitación a MiPyme territorial',
@@ -793,6 +989,8 @@ export const SENAL_LABEL: Record<SenalClasificacion, string> = {
   texto_vetado: 'El objeto habla de algo que NEG no hace',
   sin_codigo_ni_texto: 'Ni código ni texto',
   fuera_de_territorio: 'Fuera del territorio',
+  objeto_fuera_de_alcance: 'El objeto es de una familia que NEG no persigue',
+  objeto_por_verificar: 'El objeto no permite decidir: hay que leerlo',
 }
 
 /**

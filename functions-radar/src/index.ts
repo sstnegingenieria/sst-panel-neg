@@ -93,6 +93,7 @@ import { createHash } from 'node:crypto'
 import {
   urlIngesta, urlConteo, cabecerasConsulta, ventanaIngesta,
   verificarCosecha, LIMITE_PAGINA, MODO_INGESTA_DEFECTO,
+  urlPorPortafolios, lotesDeRelectura, LIMITE_RELECTURA,
 } from '../../src/utils/sigp/secopConsulta'
 import { ingerirSecop, construirResumenCorrida } from '../../src/utils/sigp/secopMapeo'
 import type { FilaSecop, LicitacionDetectada } from '../../src/utils/sigp/secopMapeo'
@@ -106,7 +107,9 @@ import {
 } from '../../src/utils/sigp/radarRutas'
 import {
   evaluarVentana, evaluarVolumen, cuantosCrearia, planearEscritura, construirRegistroCorrida,
+  indiceAdopcion,
   marcaSiguiente, sellarParaEscritura, fechasATimestamp, avanzarEstadoRadar,
+  portafoliosParaRefrescar,
   resolverPorPortafolio, fusionarManifestacionEnPatch, campoEnConflicto,
   resumenLegible, ACTOR_RADAR, ESTADO_RADAR_INICIAL,
 } from '../../src/utils/sigp/radarCorrida'
@@ -237,6 +240,31 @@ async function traerCronogramas(
     filas.push(...(pagina as FilaCronograma[]))
   }
   return mapearCronogramaAbierto(filas)
+}
+
+/**
+ * Relee los portafolios que ya no caen en la ventana de publicación.
+ *
+ * Por qué existe: ver `portafoliosParaRefrescar`. Un lote que vuelve con el
+ * tope exacto de filas LANZA: puede estar cortado, y un refresco a medias que
+ * calla es peor que uno que no corre —la misma regla de `verificarCosecha`.
+ */
+async function releerPorPortafolio(
+  portafolios: readonly string[], token: string,
+): Promise<FilaSecop[]> {
+  const filas: FilaSecop[] = []
+  for (const lote of lotesDeRelectura(portafolios)) {
+    const pagina = await traer(urlPorPortafolios(lote), token)
+    if (!Array.isArray(pagina)) {
+      throw new Error('una página de la relectura no vino como lista')
+    }
+    if (pagina.length >= LIMITE_RELECTURA) {
+      throw new Error(`un lote de relectura devolvió ${pagina.length} filas `
+        + '(el tope): la cosecha puede estar cortada')
+    }
+    filas.push(...(pagina as FilaSecop[]))
+  }
+  return filas
 }
 
 /**
@@ -528,43 +556,117 @@ async function corridaDelRadar(): Promise<void> {
     })
   }
 
-  // La identidad de los que SOLO REFRESCAN se resuelve en una llamada APARTE,
-  // a proposito: metidos en la misma lista podrian cambiar el destino elegido
-  // para una fase que SI califico, y la que no califica no manda.
-  const resueltoRefresco = resolverPorPortafolio(
-    reporte.registros_solo_refresco, new Set(existentes.keys()), docIdPorPortafolio)
-
-  // ── 5. Guarda de volumen ──
-  // El plan es puro y se arma antes de la guarda para que también una corrida
-  // detenida deje cuántos excluyó el piso de presupuesto.
-  await anotarTramo('plan')
-  const plan = planearEscritura(
-    resuelto.registros, existentes, hoyIso, resueltoRefresco.registros)
-  if (plan.refresco_fuera_de_filtro.refrescados > 0
-      || plan.refresco_fuera_de_filtro.no_creados > 0) {
-    logger.info('radar: refrescados fuera del filtro de nacimiento', plan.refresco_fuera_de_filtro)
-  }
+  // ── 5. Guarda de volumen — ANTES de pedirle nada más a la fuente ──
+  //
+  // El orden importa y es el criterio del plazo de manifestación: si la corrida no va
+  // a escribir, tampoco hay por qué pedir nada. La guarda se calcula con lo que
+  // YA se tiene —la cosecha de la ventana resuelta por portafolio— y no depende
+  // en nada de la relectura: `evaluarVolumen` cuenta `resuelto.registros`, que
+  // son nacimientos, y de la relectura no nace ningún documento. Así una
+  // corrida detenida no gasta las consultas de la relectura ni el minuto que
+  // tardan contra el tiempo límite de los 540 s.
+  //
+  // ADOPCIÓN INVERSA: índice armado en memoria sobre la colección que ya se
+  // leyó entera, igual que `docIdPorPortafolio`. Cuesta un recorrido y evita
+  // que el radar duplique lo que una persona ya metió por el botón.
+  const adopcion = indiceAdopcion(existentes)
 
   // Sobre lo RESUELTO, no sobre lo ingerido: contar las dos fases de una misma
   // licitacion como dos nacimientos inflaria la guarda justo cuando el arreglo
   // esta haciendo su trabajo.
   const volumen = evaluarVolumen(
-    cuantosCrearia({ registros: resuelto.registros }, new Set(existentes.keys()), hoyIso),
+    cuantosCrearia({ registros: resuelto.registros }, new Set(existentes.keys()), hoyIso,
+      adopcion),
     ventana,
     { autorizado_manual: estado.autorizado_manual === true },
   )
 
   if (!volumen.procede || !reporte.puede_escribir) {
+    // El plan se arma igual —aunque no se escriba— para que la corrida detenida
+    // deje cuántos excluyó el piso de presupuesto. Acá se arma SIN relectura,
+    // que es justamente lo que no se pidió: lo que reporta es lo que cosechó.
+    const resueltoSinRelectura = resolverPorPortafolio(
+      reporte.registros_solo_refresco, new Set(existentes.keys()), docIdPorPortafolio)
+    const planDetenido = planearEscritura(
+      resuelto.registros, existentes, hoyIso, resueltoSinRelectura.registros, adopcion)
     const motivo = volumen.motivo ?? reporte.senales.join(' · ')
     const registro = construirRegistroCorrida(resumen, volumen, null,
-      marcaSiguiente(ventana, false, estado.marca), plan.excluidos_por_piso,
-      plan.refresco_fuera_de_filtro, plan.nacieron_vencidas)
+      marcaSiguiente(ventana, false, estado.marca), planDetenido.excluidos_por_piso,
+      planDetenido.refresco_fuera_de_filtro, planDetenido.nacieron_vencidas)
     await refEscritura(db, RUTA_ESTADO_RADAR).set(avanzarEstadoRadar(estado, registro), { merge: false })
     logger.warn('radar: NO se escribió', { motivo, sugerencia: volumen.sugerencia })
     return
   }
 
-  // ── 5-bis. El plazo de manifestación, del dato abierto (27-dic-2026) ──
+  // ── 6. Los vivos que ya salieron de la ventana (27-dic-2026) ──
+  //
+  // Segunda consulta al MISMO dataset, por portafolio y sin filtro de fecha.
+  // Ver `portafoliosParaRefrescar`: sin esto, una adenda que mueve el cierre o
+  // una cancelación no se veían nunca. Todo lo que vuelve entra por
+  // `soloRefresco`, que no crea documentos.
+  const cosechados = new Set<string>()
+  for (const f of filas) {
+    const pf = (f as Record<string, unknown>).id_del_portafolio
+    if (typeof pf === 'string' && pf !== '') cosechados.add(pf)
+  }
+  const seleccion = portafoliosParaRefrescar(existentes, hoyIso, cosechados)
+  let filasRelectura: FilaSecop[] = []
+  if (seleccion.portafolios.length > 0) {
+    filasRelectura = await releerPorPortafolio(seleccion.portafolios, token)
+  }
+  // Pasa por el MISMO clasificador, y las dos listas que salen se tratan igual:
+  // estos procesos ya están en el Radar, así que la familia no decide nada acá
+  // —solo decide nacimientos, y de acá no nace ninguno.
+  const relectura = ingerirSecop(filasRelectura, hash,
+    { terminos, negativos, vocabulario_version })
+  logger.info('radar: relectura de los vivos fuera de la ventana', {
+    portafolios: seleccion.portafolios.length,
+    candidatos: seleccion.candidatos,
+    recortados: seleccion.recortados,
+    filas: filasRelectura.length,
+  })
+
+  // La identidad de los que SOLO REFRESCAN se resuelve en una llamada APARTE,
+  // a proposito: metidos en la misma lista podrian cambiar el destino elegido
+  // para una fase que SI califico, y la que no califica no manda.
+  const resueltoRefresco = resolverPorPortafolio(
+    [...reporte.registros_solo_refresco, ...relectura.registros,
+      ...relectura.registros_solo_refresco],
+    new Set(existentes.keys()), docIdPorPortafolio)
+
+  // ── 7. El plan de escritura ──
+  await anotarTramo('plan')
+  const plan = planearEscritura(
+    resuelto.registros, existentes, hoyIso, resueltoRefresco.registros, adopcion)
+  if (plan.adopciones.adoptados.length > 0 || plan.adopciones.dudosas.length > 0) {
+    logger.info('radar: adopción de documentos nacidos del botón', {
+      adoptados: plan.adopciones.adoptados.length,
+      por_notice_uid: plan.adopciones.adoptados.filter(a => a.por === 'notice_uid').length,
+      por_entidad_referencia:
+        plan.adopciones.adoptados.filter(a => a.por === 'entidad_referencia').length,
+      // Las dudosas son las que necesitan una persona: ni fusionadas ni creadas.
+      dudosas: plan.adopciones.dudosas,
+    })
+  }
+  const rep = plan.republicados
+  if (rep.actualizados.length > 0 || rep.nacidos.length > 0 || rep.marcados.length > 0) {
+    // Queda en el registro de la corrida porque es lo que explica, meses
+    // después, por qué un número de proceso aparece una sola vez habiéndose
+    // publicado dos.
+    logger.info('radar: re-publicaciones', {
+      actualizados: rep.actualizados.length,
+      nacidos: rep.nacidos.length,
+      marcados: rep.marcados.length,
+      detalle: [...rep.actualizados.slice(0, 10), ...rep.nacidos.slice(0, 10),
+        ...rep.marcados.slice(0, 10)],
+    })
+  }
+  if (plan.refresco_fuera_de_filtro.refrescados > 0
+      || plan.refresco_fuera_de_filtro.no_creados > 0) {
+    logger.info('radar: refrescados fuera del filtro de nacimiento', plan.refresco_fuera_de_filtro)
+  }
+
+  // ── 7-bis. El plazo de manifestación, del dato abierto (27-dic-2026) ──
   //
   // Segunda consulta, a OTRO dataset (`f3ev-294c`), y va DESPUÉS de la guarda
   // de volumen a proposito: si la corrida no va a escribir, tampoco hay por que
@@ -676,7 +778,7 @@ async function corridaDelRadar(): Promise<void> {
     return { abierto: m.abierto, fecha: m.fecha, registro: registroDelRadar }
   }
 
-  // ── 6. Escritura idempotente ──
+  // ── 8. Escritura idempotente ──
   //
   // UN DOCUMENTO MALO NO TUMBA LA CORRIDA. Las tres vueltas de abajo preparan
   // cada documento dentro de un `try`: el que no se pueda armar se SALTA, se
@@ -821,7 +923,7 @@ async function corridaDelRadar(): Promise<void> {
     }
   })
 
-  // ── 7. Registro de la corrida ──
+  // ── 9. Registro de la corrida ──
   await anotarTramo('registro')
   const escritura = {
     creados: creadosOk,

@@ -1,7 +1,17 @@
-// MARCA LOS DOCUMENTOS DE PRUEBA DE LICITACIONES (campo `de_prueba`).
+// MARCA LOS DOCUMENTOS DE PRUEBA DE LICITACIONES
+// (campos `de_prueba` y `de_prueba_motivo`).
 //
 // Un documento marcado no aparece en ninguna pestaña ni cuenta en indicadores
 // (lo resuelve `seccionDe`). No se borra nada y ningún valor existente cambia.
+//
+// La marca guarda POR QUÉ se puso (`de_prueba_motivo`), decidido por lo que
+// dice cada documento, no por cuántos salgan:
+//   · `duplicado de la consolidación del 9-dic`
+//       motivo_descarte = DUPLICADO  Y  sacado el 2026-12-09.
+//   · `prueba`
+//       ni lo uno ni lo otro.
+//   · Si cumple solo una de las dos condiciones no se adivina: el inventario lo
+//     muestra SIN CLASIFICAR y --aplicar aborta sin escribir nada.
 //
 // Candidato = no migrado, que alguien sacó de la bandeja (ya no está en
 // `detectada`) antes del corte. Casi todos llegaron por el radar: lo que los
@@ -16,9 +26,10 @@
 //       → vuelve a inventariar y escribe SOLO si siguen siendo N.
 //   node scripts/sigp/marcar-pruebas.mjs --llave <llave con escritura> \
 //        --revertir <respaldo.json>
-//       → quita la marca a los documentos del respaldo.
+//       → quita los dos campos a los documentos del respaldo.
 //   --corte AAAA-MM-DD   (por defecto, la fecha de entrega: 2027-01-04)
-//   --emulador           ensayo local, sin llave
+//   --emulador           ensayo local, sin llave (127.0.0.1:8080, o el puerto
+//                        de FIRESTORE_EMULATOR_HOST)
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { createSign } from 'node:crypto'
 
@@ -39,6 +50,10 @@ const REVERTIR = arg('revertir')
 const CORTE = arg('corte') ?? '2027-01-04'
 const LLAVE = arg('llave')
 const ESPERADOS = arg('esperados') === null ? null : Number(arg('esperados'))
+
+const DIA_CONSOLIDACION = '2026-12-09'
+const MOTIVO_DUPLICADO = 'duplicado de la consolidación del 9-dic'
+const MOTIVO_PRUEBA = 'prueba'
 
 if (!/^\d{4}-\d{2}-\d{2}$/.test(CORTE)) abortar(`--corte no es AAAA-MM-DD: "${CORTE}"`)
 if (!LLAVE && !EMULADOR) abortar('Falta --llave <ruta del .json>.')
@@ -70,7 +85,9 @@ async function tokenDeLaLlave(ruta) {
   return { token: j.access_token, cuenta: llave.client_email }
 }
 
-const HOST = EMULADOR ? 'http://127.0.0.1:8080' : 'https://firestore.googleapis.com'
+const HOST = EMULADOR
+  ? `http://${process.env.FIRESTORE_EMULATOR_HOST ?? '127.0.0.1:8080'}`
+  : 'https://firestore.googleapis.com'
 const BD = `projects/${PROYECTO}/databases/(default)`
 const { token, cuenta } = EMULADOR
   ? { token: 'owner', cuenta: '(emulador)' }
@@ -111,7 +128,7 @@ if (REVERTIR) {
   // En la máscara y sin valor = se borra el campo.
   await escribir(ids.map(id => ({
     update: { name: `${BD}/documents/licitaciones/${id}`, fields: {} },
-    updateMask: { fieldPaths: ['de_prueba'] },
+    updateMask: { fieldPaths: ['de_prueba', 'de_prueba_motivo'] },
     currentDocument: { exists: true },
   })))
   console.log(`  ✓ marca retirada de ${ids.length} documentos\n`)
@@ -132,17 +149,39 @@ const candidatos = triados.filter(d => {
 })
 const sinFecha = triados.filter(d => sacadoEn(d.fields) === undefined)
 
+// null = encaja a medias y no se le inventa motivo.
+function motivoDe(f) {
+  const duplicado = texto(f.motivo_descarte) === 'DUPLICADO'
+  const delDia = diaBogota(sacadoEn(f)) === DIA_CONSOLIDACION
+  if (duplicado && delDia) return MOTIVO_DUPLICADO
+  if (!duplicado && !delDia) return MOTIVO_PRUEBA
+  return null
+}
+const sinClasificar = candidatos.filter(d => motivoDe(d.fields) === null)
+
 console.log(`  licitaciones: ${todos.length} · ya marcadas: ${yaMarcados.length} · corte: ${CORTE}`)
 console.log(`  CANDIDATOS: ${candidatos.length}\n`)
 const reparto = {}
+const porMotivo = {}
 for (const d of candidatos) {
   const f = d.fields
   const clave = `${texto(f.estado)}${texto(f.motivo_descarte) ? ` / ${texto(f.motivo_descarte)}` : ''}`
   reparto[clave] = (reparto[clave] ?? 0) + 1
+  const motivo = motivoDe(f) ?? 'SIN CLASIFICAR'
+  porMotivo[motivo] = (porMotivo[motivo] ?? 0) + 1
   console.log(`  ${idDe(d)} · ${clave} · sacado ${diaBogota(sacadoEn(f))}`
-    + ` · ${texto(f.numero_proceso)}`)
+    + ` · ${texto(f.numero_proceso)} · motivo: ${motivo}`)
 }
 console.log('\n  Reparto:', JSON.stringify(reparto))
+console.log('  Reparto por motivo:', JSON.stringify(porMotivo))
+if (sinClasificar.length > 0) {
+  console.log(`\n  ⚠ ${sinClasificar.length} SIN CLASIFICAR (con estos, --aplicar aborta):`)
+  for (const d of sinClasificar) {
+    const f = d.fields
+    console.log(`    ${idDe(d)} · estado ${texto(f.estado)} · motivo_descarte `
+      + `${texto(f.motivo_descarte) || '(ninguno)'} · sacado ${diaBogota(sacadoEn(f))}`)
+  }
+}
 if (sinFecha.length > 0) {
   console.log(`  ⚠ ${sinFecha.length} sin fecha (no se tocan): ${sinFecha.map(idDe).join(', ')}`)
 }
@@ -155,15 +194,25 @@ if (candidatos.length !== ESPERADOS) {
   abortar(`Hay ${candidatos.length} candidatos y se esperaban ${ESPERADOS}. No se escribió nada.`)
 }
 if (candidatos.length === 0) abortar('No hay nada que marcar.')
+if (sinClasificar.length > 0) {
+  abortar(`Hay ${sinClasificar.length} candidatos sin clasificar. No se escribió nada.`)
+}
 
 mkdirSync('_respaldos', { recursive: true })
 const respaldo = `_respaldos/marca-pruebas-${new Date().toISOString().replace(/[:.]/g, '-')}.json`
-writeFileSync(respaldo, JSON.stringify({ fecha: new Date().toISOString(), ids: candidatos.map(idDe) }, null, 2))
+writeFileSync(respaldo, JSON.stringify({
+  fecha: new Date().toISOString(),
+  ids: candidatos.map(idDe),
+  motivos: Object.fromEntries(candidatos.map(d => [idDe(d), motivoDe(d.fields)])),
+}, null, 2))
 console.log(`\n  respaldo: ${respaldo}`)
 
 await escribir(candidatos.map(d => ({
-  update: { name: d.name, fields: { de_prueba: { booleanValue: true } } },
-  updateMask: { fieldPaths: ['de_prueba'] },
+  update: {
+    name: d.name,
+    fields: { de_prueba: { booleanValue: true }, de_prueba_motivo: { stringValue: motivoDe(d.fields) } },
+  },
+  updateMask: { fieldPaths: ['de_prueba', 'de_prueba_motivo'] },
   // Si alguien tocó el documento desde que se listó, no se escribe ninguno.
   currentDocument: { updateTime: d.updateTime },
 })))

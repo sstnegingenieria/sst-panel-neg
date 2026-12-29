@@ -11,14 +11,16 @@ import { createHash } from 'node:crypto'
 import FIXTURES from './fixtures/secop.p6dx-8zbt.json'
 import {
   GUARDA_VOLUMEN, evaluarVolumen, evaluarVentana, diasDeVentana,
-  CAMPOS_REFRESCABLES, CAMPOS_PROTEGIDOS,
+  CAMPOS_REFRESCABLES, CAMPOS_PROTEGIDOS, CAMPOS_DEL_PANEL, avisosDeLaFuente,
+  MAX_AVISOS_FUENTE,
   patchRadarSobreExistente, hayQueEscribir, planearEscritura, completarSiFalta,
+  indiceAdopcion,
   preservandoLoDePersona,
   construirRegistroCorrida, marcaSiguiente, resumenLegible, cuantosCrearia,
   sellarParaEscritura, fechasATimestamp, ACTOR_RADAR,
   avanzarEstadoRadar, MAX_CORRIDAS_EN_HISTORIAL, ESTADO_RADAR_INICIAL,
   resolverPorPortafolio, lotesDePortafolios, TOPE_IN_FIRESTORE,
-  naceVencido,
+  naceVencido, enMilisegundos, portafoliosParaRefrescar,
 } from '../radarCorrida'
 import {
   ingerirSecop, construirResumenCorrida, colapsarPorProceso, mapearProceso,
@@ -26,7 +28,9 @@ import {
 } from '../secopMapeo'
 import { PISO_POR_ZONA_COP, bajoElPisoDeZona } from '../semaforo'
 
-import { ventanaIngesta } from '../secopConsulta'
+import {
+  ventanaIngesta, urlPorPortafolios, lotesDeRelectura, LIMITE_RELECTURA,
+} from '../secopConsulta'
 
 const hash = (s: string) => createHash('sha1').update(s, 'utf8').digest('hex').slice(0, 8)
 type Caso = { consulta: string; filas: FilaSecop[] }
@@ -176,9 +180,10 @@ describe('guarda de volumen — que la primera corrida no vuelque el histórico'
     expect(r.crearia).toBe(27_214)      // queda escrito cuánto se autorizó
   })
 
-  it('el solape de 45 días cabe en la ventana permitida', () => {
+  it('el solape por defecto cabe en la ventana permitida', () => {
     const v = ventanaIngesta('2026-11-09', AHORA)
-    expect(v.solape_dias).toBe(45)
+    // 14 y se queda en 14 (27-dic-2026): ver `DIAS_SOLAPE_DEFECTO`.
+    expect(v.solape_dias).toBe(14)
     expect(diasDeVentana(v)!).toBeLessThanOrEqual(GUARDA_VOLUMEN.MAX_DIAS_VENTANA)
     expect(evaluarVolumen(5, v).procede).toBe(true)
   })
@@ -428,6 +433,290 @@ describe('plan de escritura', () => {
     expect(cuantosCrearia(rep, new Set(), ANTES_DE_TODO_CIERRE)).toBe(plan.crear.length)
   })
 
+  // ── ADOPCIÓN INVERSA: el documento que creó el botón (27-dic-2026) ────
+  //
+  // Es la prueba del requisito de Giovanny: no puede haber duplicados. El
+  // botón crea con `puerta_CO1_NTC_…` y sin `id_secop`; el radar identifica
+  // por `CO1.REQ`. Sin adopción, el mismo proceso queda dos veces.
+  describe('adopción inversa de lo que nació por el botón', () => {
+    const NTC = 'CO1.NTC.11408169'
+    const URL = 'https://community.secop.gov.co/Public/Tendering/'
+      + `OpportunityDetail/Index?noticeUID=${NTC}&isFromPublicArea=True`
+
+    /** Un documento como el que escribe la puerta, con lo de la persona ya puesto. */
+    const docDePuerta = (doc: LicitacionDetectada) => ({
+      id_secop: null,
+      url_proceso: URL,
+      numero_proceso: doc.numero_proceso,
+      entidad: { ...doc.entidad, departamento: '', ciudad: '', nit: '' },
+      objeto: doc.objeto,
+      presupuesto_oficial: doc.presupuesto_oficial,
+      estado: 'admitida',
+      revisado_por: 'una-persona',
+    } as unknown as Partial<LicitacionDetectada>)
+
+    /** La misma fila, pero con el `url_proceso` del dato abierto apuntando al NTC. */
+    const conUrl = (r: { doc: LicitacionDetectada; meta: { doc_id: string } }) => ({
+      ...r, doc: { ...r.doc, url_proceso: URL },
+    })
+
+    const unaFila = () => {
+      const rep = reporte()
+      const r = rep.registros.find(x => !bajoElPiso(x.doc.presupuesto_oficial))
+      expect(r, 'la fixture trae al menos uno sobre el piso').toBeDefined()
+      return conUrl(r!)
+    }
+
+    it('lo reconoce por el NTC y lo REFRESCA en vez de crearlo', () => {
+      const r = unaFila()
+      const existentes = new Map([['puerta_CO1_NTC_11408169', docDePuerta(r.doc)]])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE, [],
+        indiceAdopcion(existentes))
+      expect(plan.crear, 'no crea el gemelo').toEqual([])
+      expect(plan.adopciones.adoptados).toEqual([
+        { doc_id: 'puerta_CO1_NTC_11408169', por: 'notice_uid' },
+      ])
+      // Refresca el documento DEL BOTÓN, por su propio id.
+      expect(plan.refrescar.map(x => x.doc_id)).toEqual(['puerta_CO1_NTC_11408169'])
+    })
+
+    it('adoptar COMPLETA el documento y no pisa lo que escribió una persona', () => {
+      // El botón no ve el departamento; el dato abierto sí. Adoptar es
+      // completar. Lo que la persona decidió —el estado, quién revisó— no
+      // está entre los campos refrescables y por eso no aparece en el patch.
+      const r = unaFila()
+      const existentes = new Map([['puerta_CO1_NTC_11408169', docDePuerta(r.doc)]])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE, [],
+        indiceAdopcion(existentes))
+      const patch = plan.refrescar[0].patch as Record<string, unknown>
+      expect(Object.keys(patch)).not.toContain('estado')
+      expect(Object.keys(patch)).not.toContain('revisado_por')
+      expect(Object.keys(patch)).not.toContain('puerta')
+    })
+
+    it('el piso NO lo descarta: un documento que ya existe no se vuelve a juzgar', () => {
+      // El caso que más importa: la persona admitió un proceso de $6M por el
+      // botón. Si el piso se preguntara antes de adoptar, ese documento se
+      // quedaría sin refrescar para siempre, y encima en silencio.
+      const rep = reporte()
+      const r = conUrl(rep.registros.find(x => bajoElPiso(x.doc.presupuesto_oficial))!)
+      const existentes = new Map([['puerta_CO1_NTC_11408169', docDePuerta(r.doc)]])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE, [],
+        indiceAdopcion(existentes))
+      expect(plan.adopciones.adoptados).toHaveLength(1)
+      expect(plan.excluidos_por_piso.procesos).toBe(0)
+      expect(plan.crear).toEqual([])
+    })
+
+    it('si cambió la FASE, lo reconoce por entidad + número sin sufijo', () => {
+      // Sin NTC en el documento guardado (url vacía), queda el emparejamiento
+      // por texto. Es el respaldo, no la vía principal.
+      const r = unaFila()
+      const sinUrl = { ...docDePuerta(r.doc), url_proceso: '' }
+      const existentes = new Map([['puerta_X', sinUrl]])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE, [],
+        indiceAdopcion(existentes))
+      expect(plan.adopciones.adoptados).toEqual([
+        { doc_id: 'puerta_X', por: 'entidad_referencia' },
+      ])
+      expect(plan.crear).toEqual([])
+    })
+
+    it('ANTE LA DUDA no fusiona Y TAMPOCO crea', () => {
+      // Dos documentos con la misma clave: fusionar mezclaría dos procesos y
+      // es irreversible; crear dejaría el duplicado. Se cuenta y lo mira una
+      // persona.
+      const r = unaFila()
+      const a = { ...docDePuerta(r.doc), url_proceso: '' }
+      const existentes = new Map([['puerta_A', a], ['puerta_B', { ...a }]])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE, [],
+        indiceAdopcion(existentes))
+      expect(plan.crear).toEqual([])
+      expect(plan.refrescar).toEqual([])
+      expect(plan.adopciones.adoptados).toEqual([])
+      expect(plan.adopciones.dudosas).toHaveLength(1)
+      expect(plan.adopciones.dudosas[0].doc_ids).toEqual(['puerta_A', 'puerta_B'])
+    })
+
+    it('un documento nacido del RADAR no entra al índice de adopción', () => {
+      // Tiene `id_secop`: ya se encuentra por su doc id. Indexarlo acá sería
+      // una segunda forma de emparejarlo, con la posibilidad de que las dos
+      // no coincidan.
+      const rep = reporte()
+      const existentes = new Map(rep.registros.map(r => [r.meta.doc_id, r.doc]))
+      const ix = indiceAdopcion(existentes)
+      expect(ix.por_notice_uid.size).toBe(0)
+      expect(ix.por_entidad_referencia.size).toBe(0)
+    })
+
+    it('sin índice de adopción el comportamiento es el de siempre', () => {
+      // La adopción es opt-in: el parámetro por defecto no cambia nada, y eso
+      // es lo que permitió meterla sin tocar a los callers que no adoptan.
+      const r = unaFila()
+      const existentes = new Map([['puerta_CO1_NTC_11408169', docDePuerta(r.doc)]])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE)
+      expect(plan.crear).toHaveLength(1)
+      expect(plan.adopciones.adoptados).toEqual([])
+    })
+  })
+
+  /**
+   * RE-PUBLICACIONES. Medido el 27-dic-2026: 8 pares de documentos nacidos del
+   * radar comparten entidad y número, y 7 de ellos tienen el número idéntico —
+   * el radar no se cruzaba consigo mismo. Ver `republicados.ts`.
+   */
+  describe('la entidad vuelve a publicar el mismo proceso', () => {
+    /** El documento viejo: el MISMO proceso, con otro `id_secop`. */
+    const elViejo = (doc: LicitacionDetectada, extra: Record<string, unknown> = {}) => ({
+      id_secop: 'CO1.REQ.00000000',
+      numero_proceso: doc.numero_proceso,
+      entidad: { ...doc.entidad },
+      objeto: doc.objeto,
+      estado: 'detectada',
+      ...extra,
+    } as unknown as Partial<LicitacionDetectada>)
+
+    const unaFila = () => {
+      const rep = reporte()
+      const r = rep.registros.find(x => !bajoElPiso(x.doc.presupuesto_oficial))
+      expect(r, 'la fixture trae al menos uno sobre el piso').toBeDefined()
+      return r!
+    }
+
+    it('CLAVE: si el anterior sigue VIVO, no nace otro', () => {
+      const r = unaFila()
+      const existentes = new Map([['viejo', elViejo(r.doc)]])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE)
+      expect(plan.crear).toEqual([])
+      expect(plan.republicados.actualizados.map(x => x.doc_id)).toEqual(['viejo'])
+      expect(plan.refrescar.map(x => x.doc_id)).toEqual(['viejo'])
+    })
+
+    it('y al viejo se le pone el identificador del aviso NUEVO', () => {
+      // Si se quedara con el viejo, la corrida de mañana volvería a no
+      // encontrarlo: es el bucle que creó los pares duplicados.
+      const r = unaFila()
+      const existentes = new Map([['viejo', elViejo(r.doc)]])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE)
+      const { patch, cambios } = plan.refrescar[0]
+      expect((patch as Record<string, unknown>).id_secop).toBe(r.doc.id_secop)
+      expect(cambios).toContain('id_secop (republicado)')
+    })
+
+    it('lo que escribió una persona en el viejo NO se pisa', () => {
+      const r = unaFila()
+      const existentes = new Map([['viejo', elViejo(r.doc, {
+        estado: 'en_evaluacion', responsable_uid: 'karen', revisado_por: 'karen',
+      })]])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE)
+      const patch = plan.refrescar[0].patch as Record<string, unknown>
+      expect(Object.keys(patch)).not.toContain('estado')
+      expect(Object.keys(patch)).not.toContain('responsable_uid')
+      expect(Object.keys(patch)).not.toContain('revisado_por')
+    })
+
+    it('si el anterior está DESCARTADO, el nuevo NACE con el cartel enlazado', () => {
+      const r = unaFila()
+      const existentes = new Map([['viejo', elViejo(r.doc, {
+        estado: 'descartada', motivo_descarte: 'SORTEO',
+      })]])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE)
+      expect(plan.crear).toHaveLength(1)
+      expect(plan.refrescar).toEqual([])
+      const aviso = plan.crear[0].doc.republicacion
+      expect(aviso?.clase).toBe('republicado')
+      expect(aviso?.de).toBe('viejo')
+      expect(aviso?.texto).toContain('El anterior se descartó')
+      expect(plan.republicados.nacidos).toHaveLength(1)
+    })
+
+    it('mismo número y otro OBJETO: nace marcado, nunca fusionado', () => {
+      const r = unaFila()
+      const existentes = new Map([['viejo', elViejo(r.doc, {
+        objeto: 'SUMINISTRO DE PAPELERIA PARA LA VIGENCIA',
+      })]])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE)
+      expect(plan.crear).toHaveLength(1)
+      expect(plan.crear[0].doc.republicacion?.clase).toBe('posible_duplicado')
+      expect(plan.republicados.marcados).toHaveLength(1)
+    })
+
+    it('CLAVE: dos VIVOS iguales → refresca uno y SEÑALA el otro', () => {
+      const r = unaFila()
+      const existentes = new Map([
+        ['viejo_a', elViejo(r.doc)],
+        ['viejo_b', elViejo(r.doc, { estado: 'en_preparacion' })],
+      ])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE)
+      expect(plan.crear).toEqual([])
+      expect(plan.republicados.actualizados.map(x => x.doc_id)).toEqual(['viejo_a'])
+      expect(plan.republicados.marcados.map(x => x.doc_id)).toEqual(['viejo_b'])
+      // El señalado recibe SOLO el cartel: nada más de ese documento se toca.
+      const señalado = plan.refrescar.find(x => x.doc_id === 'viejo_b')
+      expect(Object.keys(señalado!.patch as Record<string, unknown>)).toEqual(['republicacion'])
+      expect((señalado!.patch as Record<string, any>).republicacion.clase)
+        .toBe('posible_duplicado')
+    })
+
+    it('y no se le pisa el cartel a quien ya tenía uno', () => {
+      const r = unaFila()
+      const existentes = new Map([
+        ['viejo_a', elViejo(r.doc)],
+        ['viejo_b', elViejo(r.doc, {
+          estado: 'en_preparacion',
+          republicacion: { de: 'otro', clase: 'posible_duplicado', texto: 'ya estaba dicho' },
+        })],
+      ])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE)
+      expect(plan.republicados.marcados).toEqual([])
+      expect(plan.refrescar.some(x => x.doc_id === 'viejo_b')).toBe(false)
+    })
+
+    it('CLAVE: dos candidatos que no dicen lo mismo NO crean y NO tocan nada', () => {
+      const r = unaFila()
+      const existentes = new Map([
+        ['viejo_a', elViejo(r.doc)],
+        ['viejo_b', elViejo(r.doc, { objeto: 'SUMINISTRO DE PAPELERIA PARA LA VIGENCIA' })],
+      ])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE)
+      expect(plan.crear).toEqual([])
+      expect(plan.refrescar).toEqual([])
+      expect(plan.republicados.actualizados).toEqual([])
+      expect(plan.republicados.por_verificar).toHaveLength(1)
+      expect(plan.republicados.por_verificar[0].doc_ids).toEqual(['viejo_a', 'viejo_b'])
+    })
+
+    it('el cartel es historia: el refresco no lo toca', () => {
+      // Ni refrescable ni protegido: el origen no lo produce, así que tampoco
+      // se COMPARA contra él (ver `CAMPOS_DEL_PANEL`).
+      expect(CAMPOS_DEL_PANEL).toContain('republicacion')
+      expect(CAMPOS_REFRESCABLES).not.toContain('republicacion')
+      expect(CAMPOS_PROTEGIDOS).not.toContain('republicacion')
+    })
+
+    it('sin nada parecido, nace limpio y sin cartel', () => {
+      const r = unaFila()
+      const plan = planearEscritura([r], new Map(), ANTES_DE_TODO_CIERRE)
+      expect(plan.crear).toHaveLength(1)
+      expect(plan.crear[0].doc.republicacion).toBeUndefined()
+      expect(plan.republicados).toEqual(
+        { actualizados: [], nacidos: [], marcados: [], por_verificar: [] })
+    })
+
+    it('un documento del BOTÓN no entra por acá: lo cubre la adopción', () => {
+      // Sin `id_secop` queda fuera del cruce de republicados a propósito: la
+      // adopción lo empareja por NTC, que es identidad de verdad.
+      const r = unaFila()
+      const delBoton = {
+        ...elViejo(r.doc), id_secop: null,
+      } as unknown as Partial<LicitacionDetectada>
+      const existentes = new Map([['del_boton', delBoton]])
+      const plan = planearEscritura([r], existentes, ANTES_DE_TODO_CIERRE)
+      expect(plan.republicados.actualizados).toEqual([])
+      expect(plan.crear).toHaveLength(1)
+    })
+  })
+
   it('con todo ya escrito e idéntico, NO se escribe nada', () => {
     const rep = reporte()
     const existentes = new Map(rep.registros.map(r => [r.meta.doc_id, r.doc]))
@@ -450,8 +739,13 @@ describe('plan de escritura', () => {
     const cancelado = { ...r, doc: { ...r.doc, estado_fuente: 'cancelado' as const } }
     const plan = planearEscritura([cancelado], existentes, ANTES_DE_TODO_CIERRE)
     expect(plan.refrescar).toHaveLength(1)
-    expect(plan.refrescar[0].cambios).toEqual(['estado_fuente'])
+    // El día en que se vio el estado nuevo viaja junto: es lo que le da fecha
+    // a la frase «Cancelado en SECOP · visto el …».
+    expect(plan.refrescar[0].cambios).toEqual(['estado_fuente', 'estado_fuente_visto_en'])
     expect(plan.refrescar[0].patch.estado_fuente).toBe('cancelado')
+    expect(plan.refrescar[0].patch.estado_fuente_visto_en).toBe(ANTES_DE_TODO_CIERRE)
+    // Este está en `detectada`: no es de nadie, así que NO se le avisa a nadie.
+    expect(plan.refrescar[0].patch).not.toHaveProperty('avisos_fuente')
     // Y NO se cuenta como cambio material: no se está pisando nada protegido.
     expect(plan.cambios_materiales).toEqual([])
   })
@@ -478,7 +772,155 @@ describe('plan de escritura', () => {
     const cancelado = { ...r, doc: { ...r.doc, estado_fuente: 'cancelado' as const } }
     const plan = planearEscritura([cancelado], existentes, ANTES_DE_TODO_CIERRE)
     expect(plan.refrescar[0].patch).not.toHaveProperty('estado')
-    expect(plan.refrescar[0].cambios).toEqual(['estado_fuente'])
+    // PERO SÍ SE AVISA: el proceso ya es de alguien —NEG presentó la oferta—,
+    // así que el hecho de la fuente queda escrito al lado de la decisión.
+    expect(plan.refrescar[0].cambios).toEqual([
+      'estado_fuente', 'estado_fuente_visto_en', 'avisos_fuente (cancelado_en_secop)',
+    ])
+    const avisos = plan.refrescar[0].patch.avisos_fuente!
+    expect(avisos).toHaveLength(1)
+    expect(avisos[0].texto).toContain('Cancelado en SECOP')
+    expect(avisos[0].texto).toContain('tu decisión sigue en pie')
+    expect(avisos[0].atendido_por).toBeNull()
+  })
+
+  /**
+   * LO QUE LA FUENTE CAMBIÓ Y ALGUIEN TIENE QUE VER (27-dic-2026). Medido
+   * contra producción: 16 cancelados que el Radar mostraba vivos y 11 con el
+   * cierre en otro día. Ver `avisosDeLaFuente`.
+   */
+  describe('avisos de la fuente', () => {
+    const HOY = '2026-12-28'
+    const base = (extra: Record<string, unknown>) =>
+      ({ estado: 'en_preparacion', ...extra }) as unknown as Partial<LicitacionDetectada>
+    const conCierre = (iso: string | null): Record<string, unknown> => ({
+      cronograma: {
+        publicacion: null, manifestacion: null, sorteo: null, adjudicacion: null,
+        cierre: iso,
+      },
+    })
+    const comoFila = (v: Record<string, unknown>) => v as unknown as LicitacionDetectada
+
+    it('CLAVE: a quien NO es de nadie no se le avisa', () => {
+      // Un `detectada` cancelado sale de los trabajables y queda consultable:
+      // eso se ve sin avisar. El aviso es para lo que ya es de alguien.
+      const avisos = avisosDeLaFuente(
+        base({ estado: 'detectada', estado_fuente: 'abierto' }),
+        { estado_fuente: 'cancelado' } as unknown as LicitacionDetectada, HOY)
+      expect(avisos).toEqual([])
+    })
+
+    it('a un descartado tampoco: ya salió de juego', () => {
+      const avisos = avisosDeLaFuente(
+        base({ estado: 'descartada', estado_fuente: 'abierto' }),
+        { estado_fuente: 'cancelado' } as unknown as LicitacionDetectada, HOY)
+      expect(avisos).toEqual([])
+    })
+
+    it('cancelado en SECOP: avisa, con el día en que se VIO', () => {
+      const avisos = avisosDeLaFuente(
+        base({ estado_fuente: 'abierto' }),
+        { estado_fuente: 'cancelado' } as unknown as LicitacionDetectada, HOY)
+      expect(avisos).toHaveLength(1)
+      expect(avisos[0].clase).toBe('cancelado_en_secop')
+      expect(avisos[0].texto).toBe(
+        'Cancelado en SECOP · visto el 28 de diciembre de 2026. '
+        + 'No se cierra solo: tu decisión sigue en pie')
+      expect(avisos[0].visto_el).toBe(HOY)
+    })
+
+    it('y no lo repite en cada corrida: avisa cuando CAMBIA', () => {
+      const avisos = avisosDeLaFuente(
+        base({ estado_fuente: 'cancelado' }),
+        { estado_fuente: 'cancelado' } as unknown as LicitacionDetectada, HOY)
+      expect(avisos).toEqual([])
+    })
+
+    it('suspendido también cuenta: la fuente lo detuvo igual', () => {
+      const avisos = avisosDeLaFuente(
+        base({ estado_fuente: 'abierto' }),
+        { estado_fuente: 'suspendido' } as unknown as LicitacionDetectada, HOY)
+      expect(avisos[0].texto).toContain('Suspendido en SECOP')
+    })
+
+    it('CLAVE: el cierre que se movió lo dice con las dos fechas', () => {
+      const avisos = avisosDeLaFuente(
+        base(conCierre('2027-01-20')), comoFila(conCierre('2027-01-27')), HOY)
+      expect(avisos).toHaveLength(1)
+      expect(avisos[0].clase).toBe('cierre_movido')
+      expect(avisos[0].texto).toBe('El cierre cambió: del 20 de enero de 2027 al 27 de enero de 2027')
+    })
+
+    it('la misma fecha con otra HORA no es un cierre movido', () => {
+      const avisos = avisosDeLaFuente(
+        base(conCierre('2027-01-20T09:00:00.000Z')),
+        comoFila(conCierre('2027-01-20T16:30:00.000Z')), HOY)
+      expect(avisos).toEqual([])
+    })
+
+    it('un cierre que antes no existía no es un cambio: es un hueco que se llena', () => {
+      const avisos = avisosDeLaFuente(
+        base(conCierre(null)), comoFila(conCierre('2027-01-20')), HOY)
+      expect(avisos).toEqual([])
+    })
+
+    it('y si la fuente deja de traer el cierre, tampoco se inventa un aviso', () => {
+      const avisos = avisosDeLaFuente(
+        base(conCierre('2027-01-20')), comoFila(conCierre(null)), HOY)
+      expect(avisos).toEqual([])
+    })
+
+    it('los dos hechos a la vez salen como dos avisos', () => {
+      const avisos = avisosDeLaFuente(
+        base({ estado_fuente: 'abierto', ...conCierre('2027-01-20') }),
+        { ...conCierre('2027-01-27'), estado_fuente: 'cancelado' } as unknown as LicitacionDetectada,
+        HOY)
+      expect(avisos.map(a => a.clase)).toEqual(['cancelado_en_secop', 'cierre_movido'])
+    })
+
+    it('los avisos se APILAN y los viejos no se pisan', () => {
+      const rep = reporte()
+      const [r] = rep.registros.filter(x => !bajoElPiso(x.doc.presupuesto_oficial))
+      const viejo = {
+        clase: 'cierre_movido' as const, texto: 'algo de noviembre',
+        visto_el: '2026-11-10', atendido_por: 'karen', atendido_en: null,
+      }
+      const existentes = new Map([[r.meta.doc_id, {
+        ...r.doc, estado: 'manifestada', estado_fuente: 'abierto', avisos_fuente: [viejo],
+      } as unknown as Partial<LicitacionDetectada>]])
+      const cancelado = { ...r, doc: { ...r.doc, estado_fuente: 'cancelado' as const } }
+      const plan = planearEscritura([cancelado], existentes, ANTES_DE_TODO_CIERRE)
+      const avisos = plan.refrescar[0].patch.avisos_fuente!
+      expect(avisos).toHaveLength(2)
+      expect(avisos[0].clase).toBe('cancelado_en_secop')
+      // El de noviembre sigue entero, con quien lo atendió.
+      expect(avisos[1]).toEqual(viejo)
+    })
+
+    it('no crecen sin límite', () => {
+      expect(MAX_AVISOS_FUENTE).toBe(10)
+      const rep = reporte()
+      const [r] = rep.registros.filter(x => !bajoElPiso(x.doc.presupuesto_oficial))
+      const muchos = Array.from({ length: 12 }, (_, i) => ({
+        clase: 'cierre_movido' as const, texto: `viejo ${i}`,
+        visto_el: '2026-11-10', atendido_por: null, atendido_en: null,
+      }))
+      const existentes = new Map([[r.meta.doc_id, {
+        ...r.doc, estado: 'presentada', estado_fuente: 'abierto', avisos_fuente: muchos,
+      } as unknown as Partial<LicitacionDetectada>]])
+      const cancelado = { ...r, doc: { ...r.doc, estado_fuente: 'cancelado' as const } }
+      const plan = planearEscritura([cancelado], existentes, ANTES_DE_TODO_CIERRE)
+      expect(plan.refrescar[0].patch.avisos_fuente).toHaveLength(10)
+    })
+
+    it('sin el día de la corrida, el patch no trae nada del panel', () => {
+      // Los callers que solo comparan campos no tienen que inventarse una fecha.
+      const p = patchRadarSobreExistente(
+        base({ estado_fuente: 'abierto' }),
+        { estado_fuente: 'cancelado' } as unknown as LicitacionDetectada)
+      expect(p.patch).not.toHaveProperty('avisos_fuente')
+      expect(p.patch).not.toHaveProperty('estado_fuente_visto_en')
+    })
   })
 
   // ── Los filtros deciden el NACIMIENTO, no la VIDA (v1.2, 4-dic-2026) ───
@@ -668,15 +1110,16 @@ describe('registro de la corrida', () => {
     // Y el estado inicial arranca todo en cero, sin marca.
     expect(ESTADO_RADAR_INICIAL.marca).toBeNull()
     expect(ESTADO_RADAR_INICIAL.acumulado.corridas).toBe(0)
-    expect(ESTADO_RADAR_INICIAL.solape_dias).toBe(45)
+    // El default acompaña a producción, que lleva 14 desde el principio.
+    expect(ESTADO_RADAR_INICIAL.solape_dias).toBe(14)
   })
 
   it('el resumen legible dice lo que importa en una línea', () => {
     const { registro } = armar(true)
     const s = resumenLegible(registro)
     expect(s).toMatch(/modo radar/)
-    // 45 días antes de la marca del 1-nov = 17-sep.
-    expect(s).toMatch(/ventana 2026-09-17 → 2026-11-09/)
+    // 14 días antes de la marca del 1-nov = 18-oct.
+    expect(s).toMatch(/ventana 2026-10-18 → 2026-11-09/)
     expect(s).toMatch(/procesos/)
     expect(s).toMatch(/si \d+ · probable \d+ · no \d+/)
   })
@@ -1297,5 +1740,192 @@ describe('la fecha de manifestación sobrevive al refresco', () => {
     const escrito = fechasATimestamp({ cronograma: preservado } as never, aTs)
     expect(escrito.cronograma.manifestacion).toEqual(ts('2027-01-06T22:00:00.000Z'))
     expect(escrito.cronograma.cierre).toEqual(ts('2027-01-09T19:00:00.000Z'))
+  })
+})
+
+/**
+ * EL CRONOGRAMA GUARDADO ESTÁ EN `Timestamp`; EL MAPEADO, EN ISO.
+ *
+ * Comparar los dos tal cual daba siempre «distinto», así que `cronograma` salía
+ * como cambio en CADA refresco de CADA documento y la corrida reescribía
+ * cientos de documentos idénticos todos los días. Hallado el 27-dic-2026 al
+ * ampliar el refresco a los que ya salieron de la ventana.
+ */
+describe('una fecha es un instante, no una envoltura', () => {
+  const comoTimestamp = (iso: string) => ({
+    _seconds: Math.floor(Date.parse(iso) / 1000),
+    _nanoseconds: (Date.parse(iso) % 1000) * 1e6,
+  })
+
+  it('reconoce las tres formas que circulan', () => {
+    const iso = '2027-01-08T19:00:00.000Z'
+    const ms = Date.parse(iso)
+    expect(enMilisegundos(iso)).toBe(ms)
+    expect(enMilisegundos(comoTimestamp(iso))).toBe(ms)
+    expect(enMilisegundos({ toMillis: () => ms })).toBe(ms)
+    expect(enMilisegundos({ seconds: ms / 1000, nanoseconds: 0 })).toBe(ms)
+  })
+
+  it('un texto cualquiera NO se lee como fecha', () => {
+    for (const v of ['MANTENIMIENTO', '', 'CO1.NTC.1', null, undefined, 7, {}, []]) {
+      expect(enMilisegundos(v), JSON.stringify(v)).toBeNull()
+    }
+  })
+
+  it('CLAVE: el mismo cronograma guardado y mapeado NO es un cambio', () => {
+    const base = docDe('minima_limpia')
+    const iso = base.cronograma.cierre
+    expect(typeof iso).toBe('string')
+    const guardado = {
+      ...base,
+      cronograma: {
+        ...base.cronograma,
+        publicacion: comoTimestamp(base.cronograma.publicacion as string),
+        cierre: comoTimestamp(iso as string),
+      },
+    }
+    const p = patchRadarSobreExistente(guardado as never, base)
+    expect(p.cambios).not.toContain('cronograma')
+    expect(p.patch.cronograma).toBeUndefined()
+  })
+
+  it('y una fecha que SÍ se movió se sigue viendo', () => {
+    const base = docDe('minima_limpia')
+    const guardado = {
+      ...base,
+      cronograma: {
+        ...base.cronograma,
+        cierre: comoTimestamp('2027-01-08T19:00:00.000Z'),
+      },
+    }
+    const movido = {
+      ...base,
+      cronograma: { ...base.cronograma, cierre: '2027-01-15T19:00:00.000Z' },
+    }
+    const p = patchRadarSobreExistente(guardado as never, movido)
+    expect(p.cambios).toContain('cronograma')
+    expect(p.patch.cronograma?.cierre).toBe('2027-01-15T19:00:00.000Z')
+  })
+
+  it('CLAVE: el origen no BORRA un cierre que alguien ya tenía', () => {
+    // Hay filas del origen sin cierre —en régimen especial son comunes—, y sin
+    // la guarda el refresco se llevaba el cierre leído del portal.
+    const base = docDe('minima_limpia')
+    const guardado = {
+      ...base,
+      cronograma: { ...base.cronograma, cierre: comoTimestamp('2027-01-08T19:00:00.000Z') },
+    }
+    const sinCierre = { ...base, cronograma: { ...base.cronograma, cierre: null } }
+    const p = patchRadarSobreExistente(guardado as never, sinCierre)
+    expect(p.cambios).not.toContain('cronograma')
+  })
+})
+
+/**
+ * EL REFRESCO DE LOS VIVOS FUERA DE LA VENTANA.
+ *
+ * Medido contra producción el 27-dic-2026: 16 procesos que SECOP da por
+ * cancelados seguían vivos en el Radar porque su publicación ya no cae en
+ * ninguna ventana. Ver `portafoliosParaRefrescar`.
+ */
+describe('qué portafolios hay que releer', () => {
+  const HOY = '2026-12-27'
+  const ts = (iso: string) => ({ _seconds: Date.parse(iso) / 1000, _nanoseconds: 0 })
+  const vivo = (extra: Record<string, unknown> = {}) => ({
+    id_secop: 'CO1.REQ.1', estado: 'detectada',
+    radar: { portafolio: 'PF-1' },
+    cronograma: { cierre: ts('2027-01-22T19:00:00.000Z') },
+    ...extra,
+  })
+  const mapa = (docs: Record<string, unknown>) =>
+    new Map(Object.entries(docs)) as never
+
+  it('entra el vivo con cierre futuro que no cosechó la ventana', () => {
+    const s = portafoliosParaRefrescar(mapa({ a: vivo() }), HOY)
+    expect(s.portafolios).toEqual(['PF-1'])
+    expect(s.candidatos).toBe(1)
+    expect(s.recortados).toBe(0)
+  })
+
+  it('no se pide dos veces lo que la cosecha de hoy ya trajo', () => {
+    const s = portafoliosParaRefrescar(mapa({ a: vivo() }), HOY, new Set(['PF-1']))
+    expect(s.portafolios).toEqual([])
+  })
+
+  it('queda fuera lo que ya no está en juego', () => {
+    for (const estado of ['descartada', 'adjudicada', 'perdida', 'desierta'] as const) {
+      const s = portafoliosParaRefrescar(mapa({ a: vivo({ estado }) }), HOY)
+      expect(s.portafolios, estado).toEqual([])
+    }
+  })
+
+  it('queda fuera lo que cerró hace mucho, y entra lo recién cerrado', () => {
+    const viejo = vivo({ cronograma: { cierre: ts('2026-09-01T19:00:00.000Z') } })
+    expect(portafoliosParaRefrescar(mapa({ a: viejo }), HOY).portafolios).toEqual([])
+    // Dentro de la gracia: el resultado se publica DESPUÉS del cierre.
+    const reciente = vivo({ cronograma: { cierre: ts('2026-12-10T19:00:00.000Z') } })
+    expect(portafoliosParaRefrescar(mapa({ a: reciente }), HOY).portafolios).toEqual(['PF-1'])
+  })
+
+  it('sin cierre entra, y va al final de la fila', () => {
+    const s = portafoliosParaRefrescar(mapa({
+      sin: vivo({ radar: { portafolio: 'PF-SIN' }, cronograma: { cierre: null } }),
+      con: vivo({ radar: { portafolio: 'PF-CON' } }),
+    }), HOY)
+    expect(s.portafolios).toEqual(['PF-CON', 'PF-SIN'])
+  })
+
+  it('atiende primero al que cierra antes', () => {
+    const s = portafoliosParaRefrescar(mapa({
+      z: vivo({ radar: { portafolio: 'PF-TARDE' },
+        cronograma: { cierre: ts('2027-03-01T19:00:00.000Z') } }),
+      a: vivo({ radar: { portafolio: 'PF-YA' },
+        cronograma: { cierre: ts('2026-12-29T19:00:00.000Z') } }),
+    }), HOY)
+    expect(s.portafolios).toEqual(['PF-YA', 'PF-TARDE'])
+  })
+
+  it('el que nació del botón no se relee: no tiene identificador del dato abierto', () => {
+    const s = portafoliosParaRefrescar(mapa({ a: vivo({ id_secop: '' }) }), HOY)
+    expect(s.portafolios).toEqual([])
+  })
+
+  it('sin portafolio no hay por dónde preguntar', () => {
+    const s = portafoliosParaRefrescar(mapa({ a: vivo({ radar: {} }) }), HOY)
+    expect(s.portafolios).toEqual([])
+  })
+
+  it('un portafolio repetido se pide una sola vez', () => {
+    const s = portafoliosParaRefrescar(mapa({ a: vivo(), b: vivo() }), HOY)
+    expect(s.portafolios).toEqual(['PF-1'])
+  })
+
+  it('el tope recorta y lo DICE', () => {
+    const docs: Record<string, unknown> = {}
+    for (let i = 0; i < 10; i++) {
+      docs[`d${i}`] = vivo({ radar: { portafolio: `PF-${i}` } })
+    }
+    const s = portafoliosParaRefrescar(mapa(docs), HOY, new Set(), 4)
+    expect(s.portafolios).toHaveLength(4)
+    expect(s.candidatos).toBe(10)
+    expect(s.recortados).toBe(6)
+  })
+})
+
+describe('la consulta de la relectura', () => {
+  it('pregunta por portafolio y SIN filtro de fecha', () => {
+    const u = new URL(urlPorPortafolios(['CO1.BDOS.1', 'CO1.BDOS.2']))
+    const where = u.searchParams.get('$where') ?? ''
+    expect(where).toBe("id_del_portafolio in('CO1.BDOS.1','CO1.BDOS.2')")
+    expect(where).not.toContain('fecha_de_publicacion')
+    expect(where).not.toContain('departamento_entidad')
+    expect(u.searchParams.get('$limit')).toBe(String(LIMITE_RELECTURA))
+  })
+
+  it('parte la lista en lotes que caben en una URL', () => {
+    const muchos = Array.from({ length: 250 }, (_, i) => `PF-${i}`)
+    const lotes = lotesDeRelectura(muchos)
+    expect(lotes.map(l => l.length)).toEqual([100, 100, 50])
+    expect(lotes.flat()).toEqual(muchos)
   })
 })

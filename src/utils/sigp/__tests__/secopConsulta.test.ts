@@ -367,9 +367,9 @@ describe('ventana incremental con solape', () => {
     const v = ventanaIngesta('2026-11-01', ahora)
     expect(v.primera_corrida).toBe(false)
     expect(v.solape_dias).toBe(DIAS_SOLAPE_DEFECTO)
-    // 45 días antes del 1-nov = 17-sep. Con un `>` pelado, los procesos leídos
+    // 14 días antes del 1-nov = 18-oct. Con un `>` pelado, los procesos leídos
     // cuando todavía eran UNSPECIFIED nunca recibirían su categoría.
-    expect(v.desde).toBe('2026-09-17')
+    expect(v.desde).toBe('2026-10-18')
     expect(v.desde! < '2026-11-01').toBe(true)
   })
 
@@ -390,7 +390,7 @@ describe('ventana incremental con solape', () => {
   it('la ventana se puede pasar directo al where', () => {
     const v = ventanaIngesta('2026-11-01', ahora)
     const w = whereIngesta({ desde: v.desde, hasta: v.hasta })
-    expect(w).toContain("fecha_de_publicacion_del >= '2026-09-17'")
+    expect(w).toContain("fecha_de_publicacion_del >= '2026-10-18'")
     expect(w).toContain("fecha_de_publicacion_del <= '2026-11-09'")
   })
 })

@@ -17,7 +17,7 @@
  *     vertedero. `evaluarVolumen` aborta por encima del tope y dice qué hacer;
  *     el primer barrido se hace a propósito, acotado y con la ventana escrita.
  *
- *  2. RE-ESCRITURA IDEMPOTENTE. El solape de 45 días existe porque SECOP
+ *  2. RE-ESCRITURA IDEMPOTENTE. El solape de la ventana (14 días) existe porque SECOP
  *     COMPLETA los datos después de publicarlos: el mismo proceso se vuelve a
  *     leer varias veces, y la segunda lectura no puede pisar el trabajo
  *     humano. `patchRadarSobreExistente` solo refresca lo DESCRIPTIVO y jamás
@@ -37,10 +37,24 @@ import {
 // El piso vive junto a las listas de zonas, no en el mapeo: el piso y la zona
 // son la misma decisión (ver el bloque mudado en `secopMapeo.ts`).
 import { bajoElPisoDeZona, valorPorConfirmar, zonaDe, pisoDeZona } from './semaforo'
+// El NTC se saca de la URL con el MISMO lector que usa la puerta. Importarlo
+// desde allá y no copiarlo acá es a propósito: dos parsers de la misma URL se
+// desincronizan el día que SECOP cambie un parámetro, y el radar se quedaría
+// adoptando con una regla vieja. Es la única dependencia del radar hacia la
+// puerta, y va en este sentido porque el formato es de SECOP, no del botón.
+import { noticeUidDeUrl, claveEntidadReferencia } from './puertaLote'
+// La regla de republicados es la MISMA que usa el botón. Vive aparte para que
+// no haya dos criterios de «esto ya está» que puedan divergir.
+import { indiceRepublicacion, resolverRepublicacion, diaEnPalabras } from './republicados'
 import { fmtMoney } from './formato'
-import { SENAL_LABEL } from '../../types/sigp/licitacion'
+import {
+  SENAL_LABEL, esLicitacionActiva, ESTADOS_QUE_AVISAN, ESTADOS_FUENTE_DETENIDOS,
+} from '../../types/sigp/licitacion'
 import type {
-  CronogramaLicitacion, Licitacion, SenalClasificacion,
+  MotivoDescarte, AvisoFuente, EstadoFuenteSecop,
+} from '../../types/sigp/licitacion'
+import type {
+  CronogramaLicitacion, EstadoLicitacion, Licitacion, SenalClasificacion,
 } from '../../types/sigp/licitacion'
 import type { VentanaIngesta } from './secopConsulta'
 import { diaEnBogota, nacioVencidaEntreDias } from './calendarioColombia'
@@ -152,7 +166,7 @@ export function evaluarVentana(
       procede: false,
       motivo: 'VENTANA SIN INICIO: la corrida abarcaría todo el histórico del dataset.',
       sugerencia: 'Primer arranque: correr con una ventana explícita (por ejemplo '
-        + 'los últimos 45 días) y, si se quiere el histórico, hacerlo como barrido '
+        + 'los últimos 14 días) y, si se quiere el histórico, hacerlo como barrido '
         + 'manual autorizado y acotado por tramos.',
     }
   }
@@ -216,7 +230,8 @@ export function evaluarVolumen(
  *
  * Todos son descriptivos y vienen del origen: si SECOP corrige el presupuesto
  * o por fin le pone la categoría, queremos el dato nuevo. `categoria_unspsc`
- * es el caso central — es justamente para eso que existe el solape de 45 días.
+ * es el caso central — es justamente para eso que existe el solape de la
+ * ventana, y desde el 27-dic-2026 también la relectura por portafolio.
  */
 export const CAMPOS_REFRESCABLES = [
   'objeto', 'url_proceso', 'entidad', 'categoria_unspsc',
@@ -262,12 +277,30 @@ export const CAMPOS_PROTEGIDOS = [
 ] as const
 
 /**
+ * ── TERCER GRUPO: LO QUE EL ORIGEN NO PRODUCE (27-dic-2026) ─────────────────
+ *
+ * Campos que VIVEN en el documento pero que el dato abierto no sabe: el cartel
+ * de re-publicación, los avisos de la fuente y el día en que se vio el estado
+ * de la fuente. Los escribe un camino propio del radar, uno por campo.
+ *
+ * Ni refrescables ni protegidos, y la diferencia importa: `nuevo` SIEMPRE los
+ * trae en `undefined`, así que meterlos entre los protegidos haría que cada
+ * refresco de cada documento que los tenga reportara un cambio material que no
+ * existe — exactamente el defecto que se acaba de arreglar en el `cronograma`.
+ * Acá no se comparan contra nada.
+ */
+export const CAMPOS_DEL_PANEL = [
+  'republicacion', 'avisos_fuente', 'estado_fuente_visto_en',
+] as const
+
+/**
  * Exhaustividad EN TIEMPO DE COMPILACIÓN: cada campo del documento del radar
- * es refrescable o protegido. Si mañana el documento gana un campo y nadie
- * dice en qué grupo va, este `const` no compila y el error lo NOMBRA.
+ * es refrescable, protegido o del panel. Si mañana el documento gana un campo y
+ * nadie dice en qué grupo va, este `const` no compila y el error lo NOMBRA.
  */
 type CampoDoc = keyof LicitacionDetectada
-type Clasificados = typeof CAMPOS_REFRESCABLES[number] | typeof CAMPOS_PROTEGIDOS[number]
+type Clasificados = typeof CAMPOS_REFRESCABLES[number]
+  | typeof CAMPOS_PROTEGIDOS[number] | typeof CAMPOS_DEL_PANEL[number]
 type SinClasificar = Exclude<CampoDoc, Clasificados>
 const _TODOS_LOS_CAMPOS: [SinClasificar] extends [never] ? true
   : ['campos del documento sin clasificar como refrescables o protegidos:', SinClasificar] = true
@@ -302,7 +335,12 @@ void _TODOS_LOS_CAMPOS
  * el origen puede LLENAR un hueco, nunca VACIAR lo que alguien lleno.
  */
 export const SUBCAMPOS_DE_PERSONA: Record<string, readonly string[]> = {
-  cronograma: ['manifestacion', 'sorteo', 'adjudicacion'],
+  // `cierre` entró el 27-dic-2026, al ampliar el refresco a los procesos que
+  // ya salieron de la ventana: sin él, una fila del origen SIN cierre —las hay,
+  // y en los regímenes especiales son comunes— BORRABA el cierre que alguien
+  // había leído del portal. Mover el cierre a otra fecha sigue permitido: eso
+  // es justamente la adenda que el refresco viene a ver.
+  cronograma: ['manifestacion', 'sorteo', 'adjudicacion', 'cierre'],
 }
 
 /**
@@ -354,6 +392,8 @@ export interface PatchRadar {
  * es un detalle de cómo se armó, no un hecho del proceso.
  */
 function canonico(v: unknown): unknown {
+  const ms = enMilisegundos(v)
+  if (ms !== null) return ms
   if (Array.isArray(v)) return v.map(canonico)
   if (v !== null && typeof v === 'object') {
     const o = v as Record<string, unknown>
@@ -363,6 +403,40 @@ function canonico(v: unknown): unknown {
     }, {})
   }
   return v
+}
+
+/**
+ * UNA FECHA ES UN INSTANTE, NO UNA ENVOLTURA (defecto hallado el 27-dic-2026).
+ *
+ * El documento GUARDADO trae el cronograma en `Timestamp`; el recién mapeado lo
+ * trae en ISO, porque el mapeo es puro y no toca el SDK (la conversión la hace
+ * `fechasATimestamp`, en el escritor). Comparar los dos tal cual daba SIEMPRE
+ * «distinto»: un objeto `{_seconds, _nanoseconds}` contra una cadena. O sea que
+ * `cronograma` salía como cambio en CADA refresco de CADA documento, y la
+ * corrida reescribía cientos de documentos idénticos todos los días —el mismo
+ * defecto que `SELLOS_DEL_ESCRITOR` vino a arreglar para `radar`, por otra vía.
+ *
+ * Acá se normaliza a milisegundos los dos lados antes de comparar. Reconoce las
+ * tres formas que circulan: `Timestamp` del SDK (`toMillis`), su forma
+ * serializada (`_seconds`/`seconds`) y el ISO del mapeo. Un texto cualquiera NO
+ * entra: tiene que empezar por una fecha completa `AAAA-MM-DD`.
+ */
+export function enMilisegundos(v: unknown): number | null {
+  if (typeof v === 'string') {
+    if (!/^\d{4}-\d{2}-\d{2}([T ]|$)/.test(v)) return null
+    const ms = Date.parse(v)
+    return Number.isNaN(ms) ? null : ms
+  }
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return null
+  const o = v as Record<string, unknown>
+  if (typeof o.toMillis === 'function') {
+    const ms = (o as { toMillis(): unknown }).toMillis()
+    return typeof ms === 'number' ? ms : null
+  }
+  const seg = o._seconds ?? o.seconds
+  if (typeof seg !== 'number') return null
+  const nano = o._nanoseconds ?? o.nanoseconds
+  return seg * 1000 + Math.floor((typeof nano === 'number' ? nano : 0) / 1e6)
 }
 
 const igual = (a: unknown, b: unknown): boolean =>
@@ -431,9 +505,95 @@ export function completarSiFalta(
  * documentos idénticos cada día cuesta dinero, ensucia la auditoría y además
  * dispara los triggers de todo el mundo.
  */
+/** Cuántos avisos se guardan por documento. Los viejos se caen por el final. */
+export const MAX_AVISOS_FUENTE = 10
+
+/** El día de una fecha guardada, en `AAAA-MM-DD`, o `null`. */
+function diaDe(v: unknown): string | null {
+  const iso = isoDeFecha(v)
+  return iso === null ? null : iso.slice(0, 10)
+}
+
+/**
+ * LO QUE LA FUENTE CAMBIÓ Y ALGUIEN TIENE QUE VER.
+ *
+ * Dos hechos, medidos contra producción el 27-dic-2026 sobre los procesos que
+ * la ventana ya no alcanzaba (ver `portafoliosParaRefrescar`):
+ *
+ *  · **Cancelado en SECOP** — 16 procesos aparecían cancelados en la fuente y
+ *    el Radar los seguía mostrando vivos.
+ *  · **El cierre se movió** — 11 tenían en SECOP un día de cierre distinto al
+ *    guardado. Una adenda que mueve el cierre, sin esto, no se veía.
+ *
+ * Solo se avisa sobre `ESTADOS_QUE_AVISAN`, que son los procesos que ya son de
+ * alguien. En los demás el hecho se refleja y ya: un `detectada` cancelado sale
+ * de los trabajables y queda consultable, y eso se ve sin avisar a nadie.
+ *
+ * Es PURA: devuelve los avisos NUEVOS, no el arreglo final. No escribe, no
+ * cambia el estado y no cierra nada — cerrar es de una persona.
+ */
+export function avisosDeLaFuente(
+  existente: Readonly<Partial<LicitacionDetectada>>,
+  nuevo: Readonly<LicitacionDetectada>,
+  hoy: string,
+): AvisoFuente[] {
+  const estado = existente.estado
+  if (estado === undefined || !ESTADOS_QUE_AVISAN.includes(estado)) return []
+  const avisos: AvisoFuente[] = []
+
+  // 1 · La entidad canceló (o suspendió) el proceso.
+  const antesDetenido = existente.estado_fuente != null
+    && ESTADOS_FUENTE_DETENIDOS.includes(existente.estado_fuente)
+  const ahoraDetenido = nuevo.estado_fuente != null
+    && ESTADOS_FUENTE_DETENIDOS.includes(nuevo.estado_fuente)
+  if (ahoraDetenido && !antesDetenido) {
+    const cuando = diaEnPalabras(hoy)
+    const visto = cuando === null ? '' : ` · visto el ${cuando}`
+    avisos.push({
+      clase: 'cancelado_en_secop',
+      texto: `${FRASE_CORTA_FUENTE[nuevo.estado_fuente as EstadoFuenteSecop]}${visto}`
+        + '. No se cierra solo: tu decisión sigue en pie',
+      visto_el: hoy,
+      atendido_por: null,
+      atendido_en: null,
+    })
+  }
+
+  // 2 · El cierre se movió. Se compara el DÍA: una hora distinta del mismo día
+  //     no cambia nada de lo que hay que hacer.
+  const deDia = diaDe(existente.cronograma?.cierre)
+  const aDia = diaDe(nuevo.cronograma?.cierre)
+  if (deDia !== null && aDia !== null && deDia !== aDia) {
+    const de = diaEnPalabras(deDia) ?? deDia
+    const a = diaEnPalabras(aDia) ?? aDia
+    avisos.push({
+      clase: 'cierre_movido',
+      texto: `El cierre cambió: del ${de} al ${a}`,
+      visto_el: hoy,
+      atendido_por: null,
+      atendido_en: null,
+    })
+  }
+  return avisos
+}
+
+/** Lo que dice la fuente, en corto, para armar el aviso. */
+const FRASE_CORTA_FUENTE: Record<EstadoFuenteSecop, string> = {
+  cancelado: 'Cancelado en SECOP',
+  suspendido: 'Suspendido en SECOP',
+  seleccionado: '', publicado: '', evaluacion: '', borrador: '',
+  abierto: '', aprobado: '', en_aprobacion: '',
+}
+
 export function patchRadarSobreExistente(
   existente: Readonly<Partial<LicitacionDetectada>>,
   nuevo: Readonly<LicitacionDetectada>,
+  /**
+   * El día de la corrida. Cuando se pasa, el patch incluye además los avisos de
+   * la fuente y el día en que se vio el `estado_fuente`. Es opcional para que
+   * los callers que solo comparan campos no tengan que inventarse una fecha.
+   */
+  hoy?: string,
 ): PatchRadar {
   const patch: Partial<LicitacionDetectada> = {}
   const cambios: string[] = []
@@ -472,7 +632,34 @@ export function patchRadarSobreExistente(
       cambios_materiales.push(campo)
     }
   }
+
+  // ── Los campos del panel, que el origen no produce ────────────────────────
+  if (hoy !== undefined) {
+    // El día en que se vio este `estado_fuente`. Se escribe cuando el estado de
+    // la fuente CAMBIA, no en cada corrida: si no, diría «visto hoy» siempre.
+    if (nuevo.estado_fuente != null && existente.estado_fuente !== nuevo.estado_fuente) {
+      patch.estado_fuente_visto_en = hoy
+      cambios.push('estado_fuente_visto_en')
+    }
+    const nuevos = avisosDeLaFuente(existente, nuevo, hoy)
+    if (nuevos.length > 0) {
+      // APPEND-ONLY y el más reciente primero. Lo que ya estaba no se toca: un
+      // aviso atendido en noviembre sigue diciendo quién lo atendió.
+      patch.avisos_fuente = [...nuevos, ...(existente.avisos_fuente ?? [])]
+        .slice(0, MAX_AVISOS_FUENTE)
+      cambios.push(`avisos_fuente (${nuevos.map(a => a.clase).join(', ')})`)
+    }
+  }
   return { patch, cambios, cambios_materiales }
+}
+
+/**
+ * La fecha guardada, en ISO, o `null`. Para armar frases; la comparación de
+ * fechas la hace `enMilisegundos`.
+ */
+function isoDeFecha(v: unknown): string | null {
+  const ms = enMilisegundos(v)
+  return ms === null ? null : new Date(ms).toISOString()
 }
 
 /** ¿Hay algo que escribir? */
@@ -714,6 +901,239 @@ export interface PlanEscritura {
   nacieron_vencidas: ExclusionPorNacimientoVencido
   /** Lo que el refresco de los fuera de familia movió en esta corrida. */
   refresco_fuera_de_filtro: RefrescoFueraDeFiltro
+  /** Documentos del botón que el radar reconoció en vez de duplicar. */
+  adopciones: Adopciones
+  /** Lo que la regla de republicados resolvió en esta corrida. */
+  republicados: Republicados
+}
+
+/**
+ * RE-PUBLICACIONES, lo que la corrida hizo con ellas. Ver `republicados.ts`
+ * para la regla; acá solo se cuenta, para que una corrida deje escrito que la
+ * entidad volvió a publicar algo y qué se decidió.
+ */
+export interface Republicados {
+  /** El anterior seguía vivo: se refrescó ese y no nació otro. */
+  actualizados: { doc_id: string; numero_proceso: string }[]
+  /** El anterior ya no estaba en juego: nació el nuevo, enlazado. */
+  nacidos: { doc_id: string; de: string; aviso: string }[]
+  /** Mismo número, otro objeto: nació marcado para que alguien mire. */
+  marcados: { doc_id: string; de: string; aviso: string }[]
+  /**
+   * Varios candidatos que no dicen lo mismo: no se creó ni se tocó nada, y lo
+   * mira una persona. Mismo criterio que `adopciones.dudosas`.
+   */
+  por_verificar: { numero_proceso: string; motivo: string; doc_ids: string[] }[]
+}
+
+/**
+ * ── ADOPCIÓN INVERSA (27-dic-2026) ──────────────────────────────────────────
+ *
+ * El botón del buscador público crea documentos ANTES que el radar: una
+ * persona ve un proceso publicado hoy y lo mete a la bandeja. Días después el
+ * dato abierto trae ese mismo proceso, y el radar —que identifica por
+ * `CO1.REQ`, un identificador que el botón nunca vio— lo crearía otra vez.
+ *
+ * Giovanny fijó que no puede haber duplicados. Así que el radar, antes de
+ * crear, pregunta si ese proceso ya está con otro nombre:
+ *
+ *  1. Por `CO1.NTC`, sacado del `url_proceso` de los dos lados. Es el puente
+ *     real entre los dos espacios de identificadores, y es exacto.
+ *  2. Si la FASE cambió (el buscador pone «(Presentación de oferta)» en la
+ *     referencia y en otra fase diría otra cosa), por entidad + número sin
+ *     sufijo de fase.
+ *
+ * Reconocido, el radar NO crea: refresca el documento que ya está, por su
+ * propio doc id, con el MISMO `patchRadarSobreExistente` de siempre — que
+ * solo toca lo descriptivo y jamás el estado, la admisión, la asignación ni
+ * las fechas que escribió una persona. Adoptar es completar un documento, no
+ * reemplazarlo.
+ *
+ * `dudosas` es la mitad que importa: si una clave lleva a más de un documento,
+ * **no se fusiona y tampoco se crea**. Fusionar a ciegas mezcla dos procesos
+ * distintos y es irreversible; crear deja el duplicado que esto vino a
+ * evitar. Queda contado para que una persona lo mire — el mismo criterio que
+ * la puerta aplica cuando manda una fila a «Por verificar».
+ */
+export interface Adopciones {
+  /** Reconocidos y refrescados en vez de creados. */
+  adoptados: { doc_id: string; por: 'notice_uid' | 'entidad_referencia' }[]
+  /** Clave ambigua: ni se fusiona ni se crea. */
+  dudosas: { clave: string; doc_ids: readonly string[] }[]
+}
+
+/**
+ * Índice para la adopción inversa, armado en memoria desde la colección que la
+ * corrida ya leyó entera (mismo patrón que `docIdPorPortafolio`).
+ *
+ * **Solo entran los documentos que el radar NO pudo haber creado**: los que no
+ * tienen `id_secop`. Un documento nacido del radar ya se encuentra por su
+ * doc id, y meterlo acá sería abrir una segunda forma de emparejarlo — con la
+ * posibilidad de que las dos no coincidan.
+ */
+export interface IndiceAdopcion {
+  readonly por_notice_uid: ReadonlyMap<string, readonly string[]>
+  readonly por_entidad_referencia: ReadonlyMap<string, readonly string[]>
+}
+
+// ── 2-ter. Los que ya no caen en la ventana ──────────────────────────────────
+
+/**
+ * REFRESCO DE LOS VIVOS FUERA DE LA VENTANA (27-dic-2026).
+ *
+ * ── EL AGUJERO ──────────────────────────────────────────────────────────────
+ * La corrida consulta el dato abierto por VENTANA DE PUBLICACIÓN (hoy, 14 días
+ * hacia atrás). Un proceso publicado hace 40 días con cierre en enero no cae en
+ * ninguna consulta, así que **el radar no se entera de nada de lo que le pase
+ * después**: ni una adenda que mueve el cierre, ni la cancelación.
+ *
+ * Medido el 27-dic-2026 contra producción y el dato abierto: de 20 procesos con
+ * cierre futuro, 2 ya estaban ciegos y 11 más lo estarán antes de cerrar; y
+ * entre los que ya salieron de la ventana hay **18 cancelados en SECOP, 16 de
+ * los cuales el Radar sigue mostrando como vivos**. Alguien iba a armar una
+ * propuesta para un proceso cancelado.
+ *
+ * ── CÓMO SE CIERRA ──────────────────────────────────────────────────────────
+ * Con una segunda consulta por `id_del_portafolio`, SIN filtro de fecha. Va por
+ * portafolio y no por `id_del_proceso` porque cada fase estrena identificador
+ * de proceso y lo único que las une es el portafolio (la misma razón por la que
+ * existe `resolverPorPortafolio`).
+ *
+ * Lo que vuelve entra por `soloRefresco`, que **nunca crea documentos**: esto
+ * refresca lo que una persona ya tiene en la bandeja, no trae procesos nuevos
+ * de fuera de la ventana. Por eso tampoco pasa por el filtro de familia.
+ */
+export const DIAS_GRACIA_REFRESCO = 60
+
+/**
+ * Tope de portafolios por corrida. Hoy los candidatos son ~256 sobre 489
+ * documentos nacidos del radar; el tope deja aire y pone un techo al costo. Al
+ * recortar se atiende primero al que cierra antes, que es el que duele.
+ */
+export const MAX_PORTAFOLIOS_REFRESCO = 400
+
+export interface SeleccionRefresco {
+  /** Los portafolios a consultar, del cierre más próximo al más lejano. */
+  readonly portafolios: string[]
+  /** Cuántos documentos calificaban antes del tope. */
+  readonly candidatos: number
+  /** Cuántos quedaron fuera por el tope (0 es lo normal). */
+  readonly recortados: number
+}
+
+/**
+ * Qué portafolios hay que releer. PURA: recibe la colección ya leída y los
+ * portafolios que la cosecha de hoy ya trajo.
+ *
+ * Entra un documento que: nació del radar (`id_secop`), tiene portafolio, sigue
+ * ACTIVO —un descartado no necesita vigilancia— y o no tiene cierre o cerró
+ * hace menos de `DIAS_GRACIA_REFRESCO` días (la gracia existe porque el
+ * resultado —adjudicación, desierta— se publica después del cierre).
+ */
+export function portafoliosParaRefrescar(
+  existentes: ReadonlyMap<string, Readonly<Partial<LicitacionDetectada>>>,
+  hoyIso: string,
+  yaCosechados: ReadonlySet<string> = new Set(),
+  tope: number = MAX_PORTAFOLIOS_REFRESCO,
+): SeleccionRefresco {
+  const limite = Date.parse(`${hoyIso}T00:00:00Z`) - DIAS_GRACIA_REFRESCO * 86_400_000
+  const vistos = new Set<string>()
+  const candidatos: { portafolio: string; cierre: number | null; doc_id: string }[] = []
+  for (const [doc_id, d] of existentes) {
+    const doc = d as Record<string, unknown>
+    if (typeof doc.id_secop !== 'string' || doc.id_secop === '') continue
+    const estado = doc.estado
+    if (typeof estado !== 'string') continue
+    if (!esLicitacionActiva(estado as EstadoLicitacion)) continue
+    const radar = (doc.radar ?? {}) as Record<string, unknown>
+    const portafolio = radar.portafolio
+    if (typeof portafolio !== 'string' || portafolio === '') continue
+    if (yaCosechados.has(portafolio) || vistos.has(portafolio)) continue
+    const cron = (doc.cronograma ?? {}) as Record<string, unknown>
+    const cierre = enMilisegundos(cron.cierre)
+    if (cierre !== null && cierre < limite) continue
+    vistos.add(portafolio)
+    candidatos.push({ portafolio, cierre, doc_id })
+  }
+  // Orden ESTABLE y con sentido: primero el que cierra antes; los que no tienen
+  // cierre al final (son los que menos se sabe, pero también los menos
+  // urgentes); el doc id desempata para que dos corridas elijan lo mismo.
+  candidatos.sort((a, b) => {
+    if (a.cierre !== b.cierre) {
+      if (a.cierre === null) return 1
+      if (b.cierre === null) return -1
+      return a.cierre - b.cierre
+    }
+    return a.doc_id.localeCompare(b.doc_id)
+  })
+  return {
+    portafolios: candidatos.slice(0, tope).map(c => c.portafolio),
+    candidatos: candidatos.length,
+    recortados: Math.max(0, candidatos.length - tope),
+  }
+}
+
+export function indiceAdopcion(
+  existentes: ReadonlyMap<string, Readonly<Partial<LicitacionDetectada>>>,
+): IndiceAdopcion {
+  const porNtc = new Map<string, string[]>()
+  const porRef = new Map<string, string[]>()
+  const apilar = (m: Map<string, string[]>, k: string, id: string) => {
+    const ya = m.get(k)
+    if (ya === undefined) m.set(k, [id])
+    else if (!ya.includes(id)) ya.push(id)
+  }
+  for (const [doc_id, d] of existentes) {
+    const raw = d as Record<string, unknown>
+    const idSecop = typeof raw.id_secop === 'string' ? raw.id_secop.trim() : ''
+    if (idSecop !== '') continue
+    const url = typeof raw.url_proceso === 'string' ? raw.url_proceso : ''
+    const ntc = noticeUidDeUrl(url)
+    if (ntc !== null) apilar(porNtc, ntc, doc_id)
+    const ent = (raw.entidad ?? null) as { nombre?: unknown } | null
+    const nombre = typeof ent?.nombre === 'string' ? ent.nombre : ''
+    const num = typeof raw.numero_proceso === 'string' ? raw.numero_proceso : ''
+    if (nombre !== '' && num !== '') apilar(porRef, claveEntidadReferencia(nombre, num), doc_id)
+  }
+  return { por_notice_uid: porNtc, por_entidad_referencia: porRef }
+}
+
+/** Qué encontró la adopción para UNA fila del radar. */
+export type ResultadoAdopcion =
+  | { estado: 'nada' }
+  | { estado: 'adoptado'; doc_id: string; por: 'notice_uid' | 'entidad_referencia' }
+  | { estado: 'dudosa'; clave: string; doc_ids: readonly string[] }
+
+export function resolverAdopcion(
+  indice: IndiceAdopcion,
+  doc: Readonly<LicitacionDetectada>,
+): ResultadoAdopcion {
+  // 1. El identificador del aviso. Exacto, y por eso va primero.
+  const ntc = noticeUidDeUrl(doc.url_proceso)
+  if (ntc !== null) {
+    const ids = indice.por_notice_uid.get(ntc)
+    if (ids !== undefined && ids.length === 1) {
+      return { estado: 'adoptado', doc_id: ids[0], por: 'notice_uid' }
+    }
+    if (ids !== undefined && ids.length > 1) {
+      return { estado: 'dudosa', clave: ntc, doc_ids: ids }
+    }
+  }
+  // 2. Entidad + número sin fase. Es un emparejamiento por TEXTO, así que
+  //    solo se usa cuando el identificador no dijo nada.
+  const clave = claveEntidadReferencia(doc.entidad.nombre, doc.numero_proceso)
+  if (clave === '') return { estado: 'nada' }
+  const ids = indice.por_entidad_referencia.get(clave)
+  if (ids === undefined) return { estado: 'nada' }
+  if (ids.length === 1) {
+    return { estado: 'adoptado', doc_id: ids[0], por: 'entidad_referencia' }
+  }
+  return { estado: 'dudosa', clave, doc_ids: ids }
+}
+
+/** Índice vacío: para los callers que todavía no adoptan. */
+export const SIN_ADOPCION: IndiceAdopcion = {
+  por_notice_uid: new Map(), por_entidad_referencia: new Map(),
 }
 
 /**
@@ -1028,6 +1448,7 @@ export function planearEscritura(
     doc: LicitacionDetectada
     meta: { doc_id: string; clasificacion?: { senal: SenalClasificacion } }
   }[] = [],
+  adopcion: IndiceAdopcion = SIN_ADOPCION,
 ): PlanEscritura {
   const plan: PlanEscritura = {
     crear: [], refrescar: [], sin_cambio: 0, cambios_materiales: [],
@@ -1036,7 +1457,29 @@ export function planearEscritura(
     refresco_fuera_de_filtro: {
       refrescados: 0, sin_cambio: 0, no_creados: 0, por_senal: senalesEnCero(),
     },
+    adopciones: { adoptados: [], dudosas: [] },
+    republicados: { actualizados: [], nacidos: [], marcados: [], por_verificar: [] },
   }
+  // El cruce de republicados mira SOLO los documentos que el radar creó: los
+  // que vinieron del botón ya los cubre la adopción inversa, por el NTC, que es
+  // identidad de verdad y no una clave aproximada.
+  const repIndice = indiceRepublicacion(
+    [...existentes.entries()].flatMap(([id, d]) => {
+      const doc = d as Record<string, unknown>
+      if (typeof doc.id_secop !== 'string' || doc.id_secop === '') return []
+      if (typeof doc.estado !== 'string') return []
+      return [{
+        id,
+        entidad: (doc.entidad as { nombre?: string } | undefined)?.nombre ?? '',
+        numero_proceso: typeof doc.numero_proceso === 'string' ? doc.numero_proceso : '',
+        objeto: typeof doc.objeto === 'string' ? doc.objeto : null,
+        estado: doc.estado as EstadoLicitacion,
+        motivo_descarte: (typeof doc.motivo_descarte === 'string'
+          ? doc.motivo_descarte : null) as MotivoDescarte | null,
+        salio_el: isoDeFecha(doc.revisado_en) ?? isoDeFecha(doc.actualizado_en),
+      }]
+    }),
+  )
   const resueltos = new Set<string>()
   for (const r of registros) {
     const doc_id = r.meta.doc_id
@@ -1044,6 +1487,104 @@ export function planearEscritura(
     const actual = existentes.get(doc_id)
     const depto = r.doc.entidad.departamento
     if (!actual) {
+      // ADOPCIÓN INVERSA, ANTES QUE CUALQUIER FILTRO DE NACIMIENTO. Un
+      // documento que ya existe no se vuelve a juzgar: los filtros de cierre
+      // y de piso deciden si algo NACE, y esto ya nació — lo creó una persona
+      // por el botón. Preguntar primero «¿está bajo el piso?» dejaría sin
+      // refrescar justo a los documentos que una persona decidió admitir.
+      const ad = resolverAdopcion(adopcion, r.doc)
+      if (ad.estado === 'dudosa') {
+        plan.adopciones.dudosas.push({ clave: ad.clave, doc_ids: ad.doc_ids })
+        continue
+      }
+      if (ad.estado === 'adoptado') {
+        const adoptado = existentes.get(ad.doc_id)
+        if (adoptado !== undefined) {
+          resueltos.add(ad.doc_id)
+          plan.adopciones.adoptados.push({ doc_id: ad.doc_id, por: ad.por })
+          const pa = patchRadarSobreExistente(adoptado, r.doc, hoyIso)
+          if (pa.cambios_materiales.length > 0) {
+            plan.cambios_materiales.push({ doc_id: ad.doc_id, campos: pa.cambios_materiales })
+          }
+          if (hayQueEscribir(pa)) {
+            plan.refrescar.push({ doc_id: ad.doc_id, patch: pa.patch, cambios: pa.cambios })
+          } else plan.sin_cambio++
+          continue
+        }
+      }
+      // REPUBLICADOS: la misma entidad y el mismo número que algo que el radar
+      // ya trajo. Va DESPUÉS de la adopción (que es identidad exacta por NTC) y
+      // ANTES de los filtros de nacimiento, por la misma razón que la adopción:
+      // si el proceso ya existe, no hay nacimiento que juzgar.
+      const rep = resolverRepublicacion(repIndice, {
+        entidad: r.doc.entidad.nombre,
+        numero_proceso: r.doc.numero_proceso,
+        objeto: r.doc.objeto,
+      })
+      if (rep.decision === 'actualiza') {
+        const anterior = existentes.get(rep.doc_id)
+        if (anterior !== undefined) {
+          resueltos.add(rep.doc_id)
+          plan.republicados.actualizados.push(
+            { doc_id: rep.doc_id, numero_proceso: r.doc.numero_proceso })
+          const pr = patchRadarSobreExistente(anterior, r.doc, hoyIso)
+          if (pr.cambios_materiales.length > 0) {
+            plan.cambios_materiales.push({ doc_id: rep.doc_id, campos: pr.cambios_materiales })
+          }
+          // EL IDENTIFICADOR SÍ SE MUEVE, y es el único campo protegido que
+          // esta regla toca. Es deliberado: el aviso nuevo tiene otro
+          // `id_secop`, y si el documento se quedara con el viejo, la corrida
+          // de mañana volvería a no encontrarlo y entraríamos en el mismo
+          // bucle que creó los pares duplicados.
+          const mueveId = anterior.id_secop !== r.doc.id_secop
+          const patch = mueveId
+            ? { ...pr.patch, id_secop: r.doc.id_secop }
+            : pr.patch
+          const cambios = mueveId ? [...pr.cambios, 'id_secop (republicado)'] : pr.cambios
+          if (cambios.length > 0) plan.refrescar.push({ doc_id: rep.doc_id, patch, cambios })
+          else plan.sin_cambio++
+          // LOS REPETIDOS SE SEÑALAN, no se fusionan ni se borran: hay más de
+          // un documento del mismo proceso en la bandeja, todos con el mismo
+          // objeto, y el que queda al mando es el que se acaba de refrescar.
+          // Fusionarlos mezclaría dos historias y es irreversible; borrarlos
+          // perdería lo que alguien hubiera escrito en el otro.
+          for (const otro of rep.duplicados) {
+            if (existentes.get(otro)?.republicacion != null) continue
+            plan.republicados.marcados.push({
+              doc_id: otro, de: rep.doc_id,
+              aviso: `Posible duplicado de ${r.doc.numero_proceso}`,
+            })
+            plan.refrescar.push({
+              doc_id: otro,
+              patch: {
+                republicacion: {
+                  de: rep.doc_id,
+                  clase: 'posible_duplicado',
+                  texto: `Posible duplicado de ${r.doc.numero_proceso}`,
+                },
+              },
+              cambios: ['republicacion (repetido en la bandeja)'],
+            })
+            resueltos.add(otro)
+          }
+          continue
+        }
+      }
+      if (rep.decision === 'por_verificar') {
+        // Varios candidatos que no dicen lo mismo: ni se crea ni se toca nada.
+        // Es el mismo criterio de `adopciones.dudosas` — ante la duda, una
+        // persona. Lo que no se puede hacer es elegir uno al azar.
+        plan.republicados.por_verificar.push({
+          numero_proceso: r.doc.numero_proceso,
+          motivo: rep.motivo,
+          doc_ids: [...rep.candidatos],
+        })
+        continue
+      }
+      const republicacion = rep.decision === 'crea' || rep.decision === 'actualiza'
+        ? null
+        : { de: rep.doc_id, clase: rep.decision, texto: rep.aviso }
+
       // ORDEN DELIBERADO: primero el cierre, después el piso. Cada excluido
       // se cuenta UNA sola vez — `crear + piso + vencidas` tiene que sumar
       // los candidatos nuevos, o los números de la corrida dejan de cuadrar.
@@ -1073,10 +1614,17 @@ export function planearEscritura(
         celda.valor_total += r.doc.presupuesto_oficial
         continue
       }
-      plan.crear.push({ doc_id, doc: r.doc })
+      if (republicacion === null) {
+        plan.crear.push({ doc_id, doc: r.doc })
+        continue
+      }
+      plan.crear.push({ doc_id, doc: { ...r.doc, republicacion } })
+      const nota = { doc_id, de: republicacion.de, aviso: republicacion.texto }
+      if (republicacion.clase === 'republicado') plan.republicados.nacidos.push(nota)
+      else plan.republicados.marcados.push(nota)
       continue
     }
-    const p = patchRadarSobreExistente(actual, r.doc)
+    const p = patchRadarSobreExistente(actual, r.doc, hoyIso)
     if (p.cambios_materiales.length > 0) {
       plan.cambios_materiales.push({ doc_id, campos: p.cambios_materiales })
     }
@@ -1091,7 +1639,7 @@ export function planearEscritura(
     resueltos.add(doc_id)
     const actual = existentes.get(doc_id)
     if (!actual) { plan.refresco_fuera_de_filtro.no_creados++; continue }
-    const p = patchRadarSobreExistente(actual, r.doc)
+    const p = patchRadarSobreExistente(actual, r.doc, hoyIso)
     if (p.cambios_materiales.length > 0) {
       plan.cambios_materiales.push({ doc_id, campos: p.cambios_materiales })
     }
@@ -1339,7 +1887,9 @@ export const MAX_CORRIDAS_EN_HISTORIAL = 30
 export const ESTADO_RADAR_INICIAL: EstadoRadar = {
   marca: null,
   en_curso: null,
-  solape_dias: 45,
+  // 14 y se queda en 14: ver `DIAS_SOLAPE_DEFECTO`. Era 45 por el plan de
+  // restitución, que el 27-dic-2026 quedó sin efecto.
+  solape_dias: 14,
   ultima_corrida: null,
   corridas: [],
   acumulado: {
@@ -1407,10 +1957,15 @@ export function cuantosCrearia(
   reporte: Pick<ReporteIngestaSecop, 'registros'>,
   existentes: ReadonlySet<string>,
   hoyIso: string,
+  adopcion: IndiceAdopcion = SIN_ADOPCION,
 ): number {
   let n = 0
   for (const r of reporte.registros) {
     if (existentes.has(r.meta.doc_id)) continue
+    // Lo que se va a ADOPTAR no se crea: contarlo acá inflaría la guarda de
+    // volumen justo en la corrida que sigue a un turno del botón, y podría
+    // abortar una corrida que no iba a crear nada de eso.
+    if (resolverAdopcion(adopcion, r.doc).estado !== 'nada') continue
     if (bajoElPisoDeZona(r.doc.entidad.departamento, r.doc.presupuesto_oficial)) continue
     // Las MISMAS exclusiones que `planearEscritura`, y en el mismo orden: si
     // las dos cuentas se separan, la guarda de volumen decide con un número

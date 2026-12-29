@@ -31,19 +31,22 @@ import {
   TRANSICIONES_LICITACION,
   lexicoParticipo,
   patchAvanzarLicitacion, patchDescartarLicitacion, patchReabrirLicitacion,
+  patchAtenderAvisoFuente,
   patchOverrideSemaforo, patchPresentarLicitacion, patchCerrarConResultado,
   exigeConsecutivo, pctNeg, pctGanador,
   patchRegistrarManifestacion, patchJustificarRevisionGerencia,
   patchMarcarRevisadaGerencia,
   patchAsignarResponsable, tieneAsignacionFormal, esLicitacionTerminal,
+  esLicitacionActiva,
 } from '../../types/sigp/licitacion'
 import type { DatosCumplimiento, EstadoLicitacion, Licitacion } from '../../types/sigp/licitacion'
 import { avisarLimitacionMipyme, probabilidadSorteo } from '../../utils/sigp/semaforo'
+import { avisoPorObjeto } from '../../utils/sigp/filtroObjeto'
 import { anioDeHoy } from '../../utils/sigp/secopMapeo'
 import {
   manifestacionCerrada, faltaFechaManifestacion,
   clasificarManifestacion, compuertaManifestacion, TEXTO_MANIFESTACION,
-  sinOfertasAun, cierreIsoDe, TEXTO_ALCANZABLE,
+  sinOfertasAun, cierreIsoDe, TEXTO_ALCANZABLE, fraseCanceladoEnSecop,
 } from '../../utils/sigp/bandejaLicitaciones'
 import { pideVerificarSiContinua } from '../../utils/sigp/faseSecop'
 import { SEMAFORO_CHIP } from '../../utils/sigp/bandejaLicitaciones'
@@ -311,6 +314,59 @@ export default function LicitacionDetalle() {
           )}
         </div>
         <p className="mt-2 text-sm text-gray-800">{lic.objeto || '—'}</p>
+        {/* Aviso DERIVADO al leer (27-dic-2026), igual que el de mipymes: el
+            criterio del filtro se afinó después de que el Radar ya hubiera
+            traído estos procesos, y los documentos NO se reescriben. Solo en
+            los vivos: lo cerrado o descartado ya no se puede descartar. */}
+        {esLicitacionActiva(lic.estado) && avisoPorObjeto(lic.objeto) && (
+          <p className="mt-2 px-2 py-1 rounded text-xs bg-amber-50 text-amber-800
+                        border border-amber-200">
+            ⚠ {avisoPorObjeto(lic.objeto)}
+          </p>
+        )}
+        {/* EL CARTEL DE RE-PUBLICACIÓN, enlazado al documento anterior. No es
+            una alarma: es el dato de que la entidad ya había publicado esto y
+            de dónde viene. Queda siempre —también si el proceso ya se
+            descartó— porque es historia del nacimiento. */}
+        {lic.republicacion && (
+          <p className="mt-2 px-2 py-1 rounded text-xs bg-amber-50 text-amber-800
+                        border border-amber-200">
+            ⚠ {lic.republicacion.texto}.{' '}
+            <Link to={`/licitaciones/${lic.republicacion.de}`}
+              className="underline hover:no-underline">Ver el anterior</Link>
+          </p>
+        )}
+        {/* ── LO QUE LA FUENTE CAMBIÓ (27-dic-2026) ──
+            Hechos de SECOP sobre un proceso que ya es de alguien: la entidad
+            canceló, el cierre se movió por adenda. El panel NO decide por
+            nadie —no cierra, no descarta, no mueve el estado—: pone el hecho
+            al lado de la decisión y la deja en pie hasta que una persona lo dé
+            por visto, con su nombre y la fecha. */}
+        {(lic.avisos_fuente ?? []).map((a, i) => (
+          <p key={`${a.clase}-${a.visto_el}-${i}`}
+            className={`mt-2 px-2 py-1 rounded text-xs border ${a.atendido_por == null
+              ? 'bg-red-50 text-red-800 border-red-200'
+              : 'bg-gray-50 text-gray-600 border-gray-200'}`}>
+            {a.atendido_por == null ? '⚠ ' : '✓ '}{a.texto}
+            {a.atendido_por == null
+              ? puedeGestionar && user?.uid && (
+                <button disabled={aplicando}
+                  onClick={() => persistir(
+                    patchAtenderAvisoFuente(lic, i, { uid: user.uid }, Timestamp.now()),
+                    'Aviso dado por visto',
+                  )}
+                  className="ml-2 underline hover:no-underline disabled:opacity-50">
+                  Dar por visto
+                </button>
+              )
+              : <span className="ml-2 opacity-80">· visto por {a.atendido_por}</span>}
+          </p>
+        ))}
+        {/* El estado de la fuente, cuando la detuvo. Va también en los que no
+            son de nadie: es la respuesta a «¿y este proceso que estaba acá?». */}
+        {fraseCanceladoEnSecop(lic) !== '' && (
+          <p className="mt-2 text-xs text-gray-500">{fraseCanceladoEnSecop(lic)}</p>
+        )}
         <p className="text-xs text-gray-500 mt-1">
           {lic.entidad.nombre || 'Entidad sin registrar'}
           {lic.entidad.orden ? ` · ${lic.entidad.orden}` : ''}
@@ -753,6 +809,26 @@ export default function LicitacionDetalle() {
                   // vez de esconder los botones: el usuario ve a qué no puede
                   // llegar y por qué, y descartar nunca se bloquea.
                   const cm = compuertaManifestacion(lic, destino, hoy)
+                  // ── REABRIR: su propio patch, no el de avanzar (27-dic-2026) ──
+                  // `patchAvanzarLicitacion` RECHAZA por diseño cualquier
+                  // movimiento desde `descartada` —la marcha atrás tiene su
+                  // propio constructor, que además limpia el motivo y la nota
+                  // del descarte—, así que este botón, que llamaba a `avanzar`,
+                  // contestaba siempre «El movimiento no es válido desde este
+                  // estado». La compuerta de manifestación no aplica: volver a
+                  // evaluar no cuesta nada y por eso nunca se frena.
+                  if (lic.estado === 'descartada') {
+                    return (
+                      <button key={destino} disabled={aplicando}
+                        onClick={() => user?.uid && persistir(
+                          patchReabrirLicitacion(lic, { uid: user.uid }, Timestamp.now()),
+                          'Reabierta en evaluación',
+                        )}
+                        className="px-3 py-1.5 rounded border border-gray-400 text-gray-700 text-sm hover:bg-gray-50 disabled:opacity-50">
+                        Reabrir en evaluación
+                      </button>
+                    )
+                  }
                   if (destino === 'descartada') {
                     return (
                       <button key={destino} disabled={aplicando}
@@ -791,7 +867,7 @@ export default function LicitacionDetalle() {
                       title={cm.permite ? undefined : cm.razon}
                       onClick={() => avanzar(destino)}
                       className="px-3 py-1.5 rounded border border-gray-400 text-gray-700 text-sm hover:bg-gray-50 disabled:opacity-50">
-                      {lic.estado === 'descartada' ? 'Reabrir' : ESTADO_LICITACION_LABEL[destino]}
+                      {ESTADO_LICITACION_LABEL[destino]}
                     </button>
                   )
                 })}
@@ -904,19 +980,6 @@ export default function LicitacionDetalle() {
           if (ok) { setModal(null); navigate('/licitaciones?seccion=descartadas') }
         }}
       />
-      {/* Reabrir no tiene modal: es la única marcha atrás y no pide nada. */}
-      {puedeGestionar && lic.estado === 'descartada' && (
-        <button
-          disabled={aplicando}
-          onClick={() => user?.uid && persistir(
-            patchReabrirLicitacion(lic, { uid: user.uid }, Timestamp.now()),
-            'Reabierta en evaluación',
-          )}
-          className="px-3 py-1.5 rounded border border-gray-400 text-gray-700 text-sm hover:bg-gray-50 disabled:opacity-50"
-        >
-          Reabrir en evaluación
-        </button>
-      )}
     </div>
   )
 }

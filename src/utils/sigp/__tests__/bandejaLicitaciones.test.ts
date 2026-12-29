@@ -4,6 +4,7 @@ import {
   SECCIONES_BANDEJA, SECCION_LABEL, CAPACIDAD_SEMANAL_DEFAULT,
   avisoDeCobertura, hastaDondeLlegaLaCola, fechaEnPalabras,
   seccionDe, compitePorCupo, ordenarPorCierre, repartirPorCapacidad,
+  fraseCanceladoEnSecop, conAvisosSinAtender,
   fechaQueGobierna, ordenarPorFechaQueGobierna,
   planIntercambioCupo, patchLiberarCupo, coincideBusqueda, contarSecciones,
   ESTADOS_ACTIVOS_BANDEJA, SEMAFORO_CHIP, SENAL_CHIP,
@@ -385,11 +386,101 @@ describe('coincideBusqueda / contarSecciones', () => {
     ])
     expect(c).toEqual({
       radar: 2, activas: 1, descartadas: 1, cerradas: 2, fuera_de_bandeja: 2,
-      vencidas: 0,
+      vencidas: 0, canceladas: 0,
     })
     // LA PROPIEDAD QUE IMPORTA: no se pierde ni un documento al sacar lo
     // anterior al panel — la suma de las secciones es el total que entró.
     expect(Object.values(c).reduce((a, b) => a + b, 0)).toBe(8)
+  })
+})
+
+/**
+ * CANCELADOS EN SECOP (27-dic-2026). Medido contra producción: 16 procesos
+ * aparecían cancelados en la fuente y el Radar los seguía mostrando como
+ * trabajables. Salen de la cola y quedan consultables.
+ */
+describe('lo que la entidad canceló sale de los trabajables', () => {
+  const delRadar = {
+    senal: 'texto_coincide' as const, terminos: ['redes'], vocabulario_version: 'v1.0',
+    corrida: 'c1', fase: null, fases_previas: [], portafolio: null,
+    origen_fecha: 'publicacion' as const,
+  }
+
+  it('CLAVE: un detectada del radar que la fuente canceló sale del Radar', () => {
+    const l = lic({ estado: 'detectada', radar: delRadar, estado_fuente: 'cancelado' })
+    expect(seccionDe(l, '2026-12-28')).toBe('canceladas')
+  })
+
+  it('suspendido sale igual: la fuente lo detuvo', () => {
+    const l = lic({ estado: 'detectada', radar: delRadar, estado_fuente: 'suspendido' })
+    expect(seccionDe(l, '2026-12-28')).toBe('canceladas')
+  })
+
+  it('y manda sobre «se vencieron»: explica mejor por qué salió', () => {
+    const l = lic({
+      estado: 'detectada', radar: delRadar, estado_fuente: 'cancelado',
+      cronograma: {
+        publicacion: null, manifestacion: null, sorteo: null, adjudicacion: null,
+        cierre: ts(Date.parse('2026-11-01T00:00:00Z')),
+      },
+    })
+    expect(seccionDe(l, '2026-12-28')).toBe('canceladas')
+  })
+
+  it('lo que la fuente NO detuvo sigue en el Radar', () => {
+    const l = lic({ estado: 'detectada', radar: delRadar, estado_fuente: 'abierto' })
+    expect(seccionDe(l, '2026-12-28')).toBe('radar')
+  })
+
+  it('CLAVE: a uno que ya es de alguien no se lo saca de su sección', () => {
+    // Que la entidad cancele no borra que NEG lo está preparando: eso se avisa
+    // (ver `avisosDeLaFuente`), no se mueve de sitio.
+    const l = lic({ estado: 'en_preparacion', radar: delRadar, estado_fuente: 'cancelado' })
+    expect(seccionDe(l, '2026-12-28')).toBe('activas')
+  })
+
+  it('ni a uno descartado, que ya estaba fuera', () => {
+    const l = lic({
+      estado: 'descartada', motivo_descarte: 'SORTEO', activa: false,
+      radar: delRadar, estado_fuente: 'cancelado',
+    })
+    expect(seccionDe(l, '2026-12-28')).toBe('descartadas')
+  })
+
+  it('la frase dice «visto el», porque es lo que se sabe', () => {
+    expect(fraseCanceladoEnSecop({
+      estado_fuente: 'cancelado', estado_fuente_visto_en: '2026-12-28',
+    })).toBe('Cancelado en SECOP · visto el 28 de diciembre de 2026')
+    expect(fraseCanceladoEnSecop({
+      estado_fuente: 'suspendido', estado_fuente_visto_en: '2026-12-28',
+    })).toBe('Suspendido en SECOP · visto el 28 de diciembre de 2026')
+  })
+
+  it('sin fecha guardada, la frase va sin fecha y no dice «undefined»', () => {
+    expect(fraseCanceladoEnSecop({ estado_fuente: 'cancelado' })).toBe('Cancelado en SECOP')
+  })
+
+  it('y de lo que no está detenido no dice nada', () => {
+    expect(fraseCanceladoEnSecop({ estado_fuente: 'abierto' })).toBe('')
+    expect(fraseCanceladoEnSecop({})).toBe('')
+  })
+
+  it('CLAVE: los avisos sin atender NO se filtran por asignación', () => {
+    // «Aviso visible y a gerencia»: gerencia no tiene procesos asignados, así
+    // que filtrar por responsable la dejaría sin ver nada.
+    const av = (visto: string, atendido: string | null = null) => ({
+      clase: 'cierre_movido' as const, texto: `movió ${visto}`,
+      visto_el: visto, atendido_por: atendido, atendido_en: null,
+    })
+    const l = conAvisosSinAtender([
+      lic({ id: 'sin', responsable_uid: 'otro' }),
+      lic({ id: 'viejo', responsable_uid: 'otro', avisos_fuente: [av('2026-12-20')] }),
+      lic({ id: 'nuevo', avisos_fuente: [av('2026-12-28')] }),
+      lic({ id: 'atendido', avisos_fuente: [av('2026-12-27', 'uid-karen')] }),
+    ])
+    // El más reciente primero; el atendido y el que no tiene avisos quedan fuera.
+    expect(l.map(x => x.licitacion.id)).toEqual(['nuevo', 'viejo'])
+    expect(l[0].avisos).toHaveLength(1)
   })
 })
 
@@ -1079,30 +1170,41 @@ describe('avisoDeCobertura — DERIVADO, no escrito', () => {
     },
   }) as never
 
-  it('dice hasta donde llega la cola, con la fecha real', () => {
-    const texto = avisoDeCobertura(
+  it('dice hasta que dia llegan los datos abiertos, con la fecha real', () => {
+    const a = avisoDeCobertura(
       [delRadar('2026-11-09'), delRadar('2026-11-12'), delRadar('2026-11-10')],
       '2026-11-14')
-    expect(texto).toBe('La cola llega hasta el 12 de noviembre; lo publicado '
-      + 'después todavía no está en los datos públicos de SECOP.')
+    expect(a?.texto).toBe('Datos abiertos al 12 de noviembre')
+    expect(a?.atraso).toBeNull()
   })
 
   it('CLAVE: si el retraso baja, el texto lo dice SOLO', () => {
     // La razon de que sea derivado y no una constante. Una frase escrita a
     // mano envejece sin que nadie se entere, y un panel que afirma algo falso
     // sobre su propia cobertura es peor que uno que no dice nada.
-    const texto = avisoDeCobertura([delRadar('2026-11-12')], '2026-11-15')
-    expect(texto).toContain('12 de noviembre')
-    const otro = avisoDeCobertura([delRadar('2026-12-01')], '2026-12-04')
-    expect(otro).toContain('1 de diciembre')
+    expect(avisoDeCobertura([delRadar('2026-11-12')], '2026-11-15')?.texto)
+      .toContain('12 de noviembre')
+    expect(avisoDeCobertura([delRadar('2026-12-01')], '2026-12-04')?.texto)
+      .toContain('1 de diciembre')
   })
 
-  it('CALLA cuando la cola esta al dia', () => {
-    // Un dia de diferencia es la corrida de esta manana, no un retraso.
-    // Decir «va al dia» cada manana es ruido; decirlo cuando NO lo esta es el
-    // trabajo.
-    expect(avisoDeCobertura([delRadar('2026-11-14')], '2026-11-14')).toBeNull()
-    expect(avisoDeCobertura([delRadar('2026-11-13')], '2026-11-14')).toBeNull()
+  it('habla SIEMPRE, tambien al dia: ver que avanza es el punto', () => {
+    // Antes callaba cuando la cola estaba al dia. Lo cambio Giovanny el
+    // 27-dic-2026: el dia que la fuente se queda quieta, lo que avisa es que
+    // la fecha de ayer siga ahi manana.
+    for (const hoy of ['2026-11-14', '2026-11-15']) {
+      const a = avisoDeCobertura([delRadar('2026-11-14')], hoy)
+      expect(a?.texto, hoy).toBe('Datos abiertos al 14 de noviembre')
+      expect(a?.atraso, hoy).toBeNull()
+    }
+  })
+
+  it('pasados 7 dias lo declara ATRASADO y dice que hacer', () => {
+    expect(avisoDeCobertura([delRadar('2026-11-07')], '2026-11-14')?.atraso).toBeNull()
+    const a = avisoDeCobertura([delRadar('2026-11-06')], '2026-11-14')
+    expect(a?.dias).toBe(8)
+    expect(a?.atraso).toBe('Los datos abiertos están atrasados: usa Buscar procesos nuevos')
+    expect(a?.texto).toBe('Datos abiertos al 6 de noviembre')
   })
 
   it('calla cuando no hay con que medir', () => {
@@ -1118,8 +1220,8 @@ describe('avisoDeCobertura — DERIVADO, no escrito', () => {
       cronograma: { publicacion: ts('2026-11-14') },
       radar: null,
     } as never
-    const texto = avisoDeCobertura([historica, delRadar('2026-11-12')], '2026-11-14')
-    expect(texto).toContain('12 de noviembre')
+    const a = avisoDeCobertura([historica, delRadar('2026-11-12')], '2026-11-14')
+    expect(a?.texto).toContain('12 de noviembre')
   })
 
   it('hastaDondeLlegaLaCola cuenta los dias', () => {
