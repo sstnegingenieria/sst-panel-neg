@@ -540,6 +540,18 @@ export function avisosDeLaFuente(
 ): AvisoFuente[] {
   const estado = existente.estado
   if (estado === undefined || !ESTADOS_QUE_AVISAN.includes(estado)) return []
+  return hechosDeLaFuente(existente, nuevo, hoy)
+}
+
+/**
+ * Los dos hechos de la fuente, sin mirar en qué estado está el proceso. Cada
+ * llamador decide a quién le importan.
+ */
+export function hechosDeLaFuente(
+  existente: Readonly<Partial<LicitacionDetectada>>,
+  nuevo: Readonly<Partial<LicitacionDetectada>>,
+  hoy: string,
+): AvisoFuente[] {
   const avisos: AvisoFuente[] = []
 
   // 1 · La entidad canceló (o suspendió) el proceso.

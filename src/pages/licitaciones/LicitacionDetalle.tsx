@@ -705,13 +705,13 @@ export default function LicitacionDetalle() {
 
             {puedeAsignar && !esLicitacionTerminal(lic.estado) && (
               <div className="mt-3 flex flex-wrap items-end gap-2">
-                <label className="text-xs text-gray-600">
+                <label className="text-xs text-gray-600 min-w-0 max-w-full">
                   <span className="block mb-1">Dar prioridad a</span>
                   <select
                     value={asignadoUid}
                     onChange={e => setAsignadoUid(e.target.value)}
                     disabled={aplicando || personas.length === 0}
-                    className="px-3 py-1.5 border border-gray-300 rounded-lg text-sm
+                    className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm
                                focus:outline-none focus:ring-2 focus:ring-brand-600/30
                                focus:border-brand-600 disabled:bg-gray-100"
                   >

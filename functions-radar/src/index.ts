@@ -102,9 +102,11 @@ import {
 } from '../../src/types/sigp/vocabularioNeg'
 import type { RegistroVocabularioNeg } from '../../src/types/sigp/vocabularioNeg'
 import {
-  RUTA_ESTADO_RADAR, RUTA_VOCABULARIO_NEG, rutaLicitacion, validarRutaEscritura,
+  RUTA_ESTADO_RADAR, RUTA_VOCABULARIO_NEG, rutaAvisoFuente, rutaLicitacion,
+  validarRutaEscritura,
   COL_LICITACIONES,
 } from '../../src/utils/sigp/radarRutas'
+import { avisosAlAsignado } from '../../src/utils/sigp/avisoFuenteAsignado'
 import {
   evaluarVentana, evaluarVolumen, cuantosCrearia, planearEscritura, construirRegistroCorrida,
   indiceAdopcion,
@@ -850,7 +852,16 @@ async function corridaDelRadar(): Promise<void> {
           // Cinturón, para el choque que todavía no cometimos.
           const choque = campoEnConflicto(mapa)
           if (choque !== null) throw new Error(`campo duplicado en el update: ${choque}`)
+          // El aviso a quien lo tiene va en el MISMO lote que el proceso: no
+          // existe el cambio escrito sin avisar, ni el aviso de algo que no
+          // se escribió.
+          const previo = existentes.get(doc_id) as Record<string, unknown> | undefined
+          const avisos = previo === undefined ? []
+            : avisosAlAsignado(doc_id, previo, patch, hoyIso)
           lote.update(refEscritura(db, rutaLicitacion(doc_id)), mapa)
+          for (const a of avisos) {
+            lote.set(refEscritura(db, rutaAvisoFuente(a.id)), { ...a.doc, fecha: ahora })
+          }
           refrescadosConManif.add(doc_id)
           enLote++
         } catch (e) {

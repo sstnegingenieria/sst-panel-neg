@@ -42,16 +42,26 @@
  * GANA sobre las credenciales por defecto y el acto correría con otra
  * identidad sin avisar.
  *
- * El dry-run también corre con la llave de solo LECTURA, apuntada por esa
- * misma variable, porque solo hace `get`. El `--apply` no: esa llave no
- * escribe, y el fallo sería un 403 a mitad del acto.
+ * El dry-run también corre con la llave de solo LECTURA, pasada con
+ * `--llave <ruta>`, porque solo hace `get`. Con `--apply` se rechaza.
+ *
+ * ── OTRA VERSIÓN ────────────────────────────────────────────────────────────
+ *   node functions/scripts/adoptar-semaforo-v1.1.js --version v1.2 --llave <ruta>
  */
 const admin = require('firebase-admin');
 const { getFirestore, Timestamp } = require('firebase-admin/firestore');
 
-const NUEVA = require('./semaforo-v1.1.json');
+/** `--version vX.Y` adopta otra versión desde su JSON; sin el argumento, v1.1. */
+const argumento = (nombre) => {
+  const i = process.argv.indexOf(nombre);
+  return i === -1 ? null : process.argv[i + 1] ?? '';
+};
+const VERSION = argumento('--version') ?? 'v1.1';
+const NUEVA = require(`./semaforo-${VERSION}.json`);
 const REF = 'configuracion/semaforo_versiones';
 const APLICAR = process.argv.includes('--apply');
+/** Llave de LECTURA, solo para el simulacro. */
+const LLAVE = argumento('--llave');
 
 /**
  * EL PROYECTO VA EXPLÍCITO, y no es una precaución de más.
@@ -131,6 +141,12 @@ async function main() {
   const AUTOR_UID = process.env.AUTOR_UID;
   if (APLICAR && !AUTOR_UID) abortar('falta AUTOR_UID: toda adopción tiene autor.');
 
+  if (LLAVE !== null && (APLICAR || LLAVE === '')) {
+    abortar('--llave <ruta> es solo para el simulacro: no se combina con --apply.');
+  }
+  if (!admin.apps.length && LLAVE !== null) {
+    admin.initializeApp({ projectId: PROYECTO, credential: admin.credential.cert(LLAVE) });
+  }
   if (!admin.apps.length) admin.initializeApp({ projectId: PROYECTO });
   const db = getFirestore();
 

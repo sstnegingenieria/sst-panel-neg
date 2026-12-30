@@ -50,12 +50,26 @@ export const RUTA_ESTADO_RADAR = 'configuracion/radar_secop'
 export const RUTA_VOCABULARIO_NEG = 'configuracion/vocabulario_neg'
 
 /**
- * Las dos formas de ruta que el radar puede ESCRIBIR, en texto legible. Es la
+ * La campana. El radar escribe UNA sola clase de aviso: «cambió el cierre» o
+ * «cancelado en SECOP» a quien tiene el proceso asignado, en la misma corrida
+ * en que lo detecta. La colección es compartida con SST, así que la lista
+ * blanca exige el prefijo: el radar no puede tocar un aviso que no sea suyo.
+ */
+export const COL_NOTIFICACIONES_RADAR = 'notificaciones'
+export const PREFIJO_AVISO_FUENTE = 'fuente__'
+
+export function rutaAvisoFuente(avisoId: string): string {
+  return `${COL_NOTIFICACIONES_RADAR}/${avisoId}`
+}
+
+/**
+ * Las tres formas de ruta que el radar puede ESCRIBIR, en texto legible. Es la
  * lista que el test fija: si crece, el diff se ve.
  */
 export const RUTAS_ESCRITURA_RADAR: readonly string[] = [
   `${COL_LICITACIONES}/{docId}`,
   RUTA_ESTADO_RADAR,
+  `${COL_NOTIFICACIONES_RADAR}/${PREFIJO_AVISO_FUENTE}{…}`,
 ]
 
 /** Ruta del documento de una licitación. */
@@ -74,11 +88,12 @@ function segmentoValido(s: string): boolean {
 /**
  * ¿Es una ruta que el radar PUEDE escribir?
  *
- * Solo dos formas, y nada más:
+ * Solo tres formas, y nada más:
  *  · `licitaciones/<docId>` — exactamente dos segmentos. Las subcolecciones
  *    quedan FUERA a propósito: el radar escribe el documento de la licitación,
  *    no sus requisitos ni sus adjuntos, que tienen otros dueños.
  *  · `configuracion/radar_secop` — exacto.
+ *  · `notificaciones/fuente__…` — solo los avisos de la fuente.
  */
 export function esRutaDeEscrituraPermitida(ruta: string): boolean {
   if (typeof ruta !== 'string' || ruta === '') return false
@@ -87,6 +102,10 @@ export function esRutaDeEscrituraPermitida(ruta: string): boolean {
   if (!partes.every(segmentoValido)) return false
   if (ruta === RUTA_ESTADO_RADAR) return true
   if (partes.length !== 2) return false
+  if (partes[0] === COL_NOTIFICACIONES_RADAR) {
+    return partes[1].startsWith(PREFIJO_AVISO_FUENTE)
+      && partes[1].length > PREFIJO_AVISO_FUENTE.length
+  }
   return partes[0] === COL_LICITACIONES
 }
 
@@ -102,7 +121,7 @@ export function validarRutaEscritura(ruta: string): string {
   if (!esRutaDeEscrituraPermitida(ruta)) {
     throw new Error(
       `RUTA NO PERMITIDA PARA EL RADAR: "${ruta}". `
-      + `El radar solo escribe en ${RUTAS_ESCRITURA_RADAR.join(' y ')}. `
+      + `El radar solo escribe en ${RUTAS_ESCRITURA_RADAR.join(', ')}. `
       + 'Si un bloque nuevo necesita otra ruta, agrégala a RUTAS_ESCRITURA_RADAR '
       + 'con su caso en el test — no por acá.',
     )
