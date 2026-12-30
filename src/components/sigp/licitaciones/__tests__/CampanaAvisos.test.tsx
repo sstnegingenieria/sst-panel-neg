@@ -21,6 +21,7 @@ type Aviso = {
   fecha_iso: string | null; leido_en_iso: string | null; ruta: string | null
   licitacion_id: string | null; nivel: 'T3' | 'T1' | 'T0' | null
   dias_habiles_utiles: number | null; es_cierre: boolean
+  items: Record<string, unknown>[]
 }
 
 const marcarLeido = vi.fn(async () => undefined)
@@ -64,6 +65,7 @@ const aviso = (p: Partial<Aviso> = {}): Aviso => ({
   nivel: 'T3',
   dias_habiles_utiles: 3,
   es_cierre: true,
+  items: [],
   ...p,
 })
 
@@ -241,3 +243,37 @@ describe('CampanaAvisos — marca NEG', () => {
     expect(fuente).toContain('text-brand-700')
   })
 })
+
+describe('CampanaAvisos — el resumen del día', () => {
+  const item = (p: Record<string, unknown>) => ({
+    licitacion_id: 'l1', grupo: 'cierra_manana', fecha: '2026-12-30', dias_habiles: 1,
+    rotulo: 'SAMC-001', entidad: 'ALCALDÍA X', objeto: 'Redes', ruta: '/licitaciones/l1',
+    nota: '', ...p,
+  })
+  const resumen = () => aviso({
+    tipo: 'licitacion_resumen', titulo: 'Hoy: 1 por manifestar, 1 cierra mañana',
+    ruta: '/licitaciones', nivel: null, es_cierre: false,
+    items: [
+      item({ licitacion_id: 'l2', grupo: 'manifestar', rotulo: 'SAMC-002', ruta: '/licitaciones/l2' }),
+      item({}),
+      item({ licitacion_id: 'l3', grupo: 'vencio', rotulo: 'SAMC-003', ruta: '/licitaciones/l3' }),
+    ],
+  })
+
+  it('al tocarlo se despliega la lista, por urgencia, sin salir de la pantalla', () => {
+    estado.avisos = [resumen()]
+    estado.sinLeer = 1
+    render(<CampanaAvisos />)
+    abrirCampana()
+    fireEvent.click(screen.getByText('Hoy: 1 por manifestar, 1 cierra mañana'))
+    return Promise.resolve().then(() => Promise.resolve()).then(() => {
+      expect(navegar).not.toHaveBeenCalled()
+      expect(screen.getByText('Por manifestar (1)')).toBeTruthy()
+      expect(screen.getByText('Cierran mañana (1)')).toBeTruthy()
+      expect(screen.getByText(/Vencieron sin que nadie los moviera \(1\)/)).toBeTruthy()
+      fireEvent.click(screen.getByText('SAMC-003'))
+      expect(navegar).toHaveBeenCalledWith('/licitaciones/l3')
+    })
+  })
+})
+

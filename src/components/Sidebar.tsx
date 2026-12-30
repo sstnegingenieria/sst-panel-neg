@@ -2,6 +2,7 @@ import { NavLink, useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { useNotificaciones } from '../contexts/NotificacionesContext'
 import { usePendientesSigp } from '../hooks/sigp/usePendientesSigp'
+import { useSinRevisarLicitaciones } from '../hooks/sigp/useSinRevisarLicitaciones'
 import { useTareasPendientes } from '../hooks/sigp/useTareasPendientes'
 import { usePendientesVerificacionSst } from '../hooks/usePendientesVerificacionSst'
 import { useFeatureFlag } from '../hooks/useFeatureFlag'
@@ -249,6 +250,10 @@ export default function Sidebar({ collapsed, mobileOpen = false, onNavigate }: S
   // lo permite, y quien protege de verdad son las reglas.
   const licitacionesEnabled = useFeatureFlag('sigp_licitaciones_enabled', false)
   const mostrarLicitaciones = licitacionesEnabled && veLicitacionesUI(user?.rol)
+  const porRevisar = useSinRevisarLicitaciones(mostrarLicitaciones)
+  const textoPorRevisar = !porRevisar || porRevisar.cuantos === 0 ? '' :
+    `${porRevisar.cuantos} sin revisar`
+    + (porRevisar.dias === null ? '' : `; el más antiguo espera hace ${porRevisar.dias} día${porRevisar.dias === 1 ? '' : 's'}`)
   // Acciones de mejora / NC (AC/AP, Fase 1): grupo propio, solo gestion_integral +
   // admin. Default in-app FALSE (oculto hasta que Giovanny cree el parámetro).
   const accionesEnabled = useFeatureFlag('sigp_acciones_enabled', false)
@@ -520,13 +525,32 @@ export default function Sidebar({ collapsed, mobileOpen = false, onNavigate }: S
                 }`
               }
             >
-              <span className="flex-shrink-0">
+              <span className="flex-shrink-0 relative">
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
                     d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6M9 11h.01M15 11h.01" />
                 </svg>
+                {collapsed && textoPorRevisar !== '' && (
+                  <span title={textoPorRevisar}
+                    className="absolute -top-1 -right-1 w-4 h-4 bg-orange-500 text-white rounded-full text-[10px] font-bold flex items-center justify-center">
+                    {porRevisar!.cuantos > 9 ? '9+' : porRevisar!.cuantos}
+                  </span>
+                )}
               </span>
-              {!collapsed && <span>Licitaciones</span>}
+              {!collapsed && (
+                <span className="flex items-center justify-between flex-1">
+                  <span>Licitaciones</span>
+                  {textoPorRevisar !== '' && (
+                    <span
+                      onClick={e => { e.preventDefault(); e.stopPropagation(); navigate('/licitaciones?seccion=radar'); onNavigate?.() }}
+                      title={textoPorRevisar}
+                      aria-label={textoPorRevisar}
+                      className="bg-orange-500 hover:bg-orange-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full whitespace-nowrap cursor-pointer">
+                      {porRevisar!.cuantos}{porRevisar!.dias === null ? '' : ` · ${porRevisar!.dias} d`}
+                    </span>
+                  )}
+                </span>
+              )}
             </NavLink>
           </div>
         )}

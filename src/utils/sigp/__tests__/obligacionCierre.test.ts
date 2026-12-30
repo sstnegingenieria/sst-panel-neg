@@ -15,9 +15,9 @@ import {
   esDiaHabilLicitacion, festivosEntre, diasHabilesLicitacion, siguienteDiaHabil,
   nivelDeAviso, UMBRAL_T3, UMBRAL_T1, ROLES_POR_NIVEL, ROL_RESPALDO,
   resolverDestinatarios, proyectarUsuario, CAMPOS_USUARIO_LEIDOS,
-  DECLARACION_HORA, tituloAviso, mensajeAviso, rutaDeLicitacion, objetoCorto, rotuloProceso,
+  rutaDeLicitacion, objetoCorto, rotuloProceso,
   planearAviso, proyeccionVacia, proyeccionSiguiente,
-  construirAviso, idAviso, TIPO_AVISO_CIERRE,
+  
   resumenVacio, resumenLegibleObligacion, indicadoresLectura, tasaAvisosAbiertos,
   UMBRAL_REVISION_CANAL,
   planearAvisoManifestacion,
@@ -425,24 +425,6 @@ describe('LO ÚNICO que se lee de `users`', () => {
 // ── 5 · El texto del aviso ──────────────────────────────────────────────────
 
 describe('el texto del aviso', () => {
-  it('CLAVE: TODO aviso declara que la hora de cierre no se conoce', () => {
-    const p = proceso()
-    for (const [nivel, utiles] of [['T3', 3], ['T1', 1], ['T1', 0], ['T0', null]] as const) {
-      expect(mensajeAviso(nivel, utiles, p), `${nivel}/${utiles}`)
-        .toContain(DECLARACION_HORA)
-    }
-    expect(DECLARACION_HORA).toContain('La hora de cierre no se conoce')
-    expect(DECLARACION_HORA).toContain('Confirmar la hora en el portal')
-  })
-
-  it('el título dice el plazo y nombra el proceso', () => {
-    const p = proceso({ consecutivo: 'LIC-2026-0007' })
-    expect(tituloAviso('T3', 3, p)).toBe('⏳ Cierra en 3 días hábiles · LIC-2026-0007')
-    expect(tituloAviso('T1', 1, p)).toBe('⏳ Cierra en 1 día hábil · LIC-2026-0007')
-    expect(tituloAviso('T1', 0, p)).toBe('⏳ Cierra HOY · LIC-2026-0007')
-    expect(tituloAviso('T0', null, p)).toBe('⛔ Cerró sin movimiento · LIC-2026-0007')
-  })
-
   it('sin consecutivo quemado usa el número del proceso', () => {
     expect(rotuloProceso(proceso())).toBe('CM-001-2026')
     expect(rotuloProceso(proceso({ consecutivo: 'LIC-2026-0007' }))).toBe('LIC-2026-0007')
@@ -450,22 +432,7 @@ describe('el texto del aviso', () => {
     expect(rotuloProceso(proceso({ numero_proceso: '' }))).toBe(proceso().id)
   })
 
-  it('el mensaje trae entidad, objeto, fecha de cierre y ESTADO ACTUAL', () => {
-    const m = mensajeAviso('T1', 1, proceso({ estado: 'detectada' }))
-    expect(m).toContain('ALCALDÍA DE CATAM')
-    expect(m).toContain('Mantenimiento de redes eléctricas')
-    expect(m).toContain('2026-12-10')
-    expect(m).toContain('Estado actual: detectada')
-  })
-
-  it('T0 dice que no se presentó ni se descartó con motivo', () => {
-    const m = mensajeAviso('T0', null, proceso({ estado: 'manifestada' }))
-    expect(m).toContain('el plazo cerró')
-    expect(m).toContain('no se presentó ni se descartó con motivo')
-    expect(m).toContain('cierre sin movimiento')
-  })
-
-  it('el objeto se recorta sin cortar la declaración', () => {
+  it('el objeto se recorta para que quepa', () => {
     const largo = 'x'.repeat(400)
     expect(objetoCorto(largo).length).toBe(120)
     expect(objetoCorto(largo).endsWith('…')).toBe(true)
@@ -658,66 +625,8 @@ describe('el plan de la corrida', () => {
   })
 })
 
-// ── 7 · El documento del aviso ──────────────────────────────────────────────
-
 const destVacio = (): Destinatarios =>
   ({ uids: [], roles: [], faltantes: [], uso_respaldo: false, canal_roto: false })
-
-describe('el documento que se escribe en `notificaciones`', () => {
-  const HOY = '2026-12-09'
-  const p = proceso({ cierre_iso: '2026-12-10', consecutivo: 'LIC-2026-0007' })
-  const plan = planearAviso(p, null, HOY)
-
-  it('reusa los campos que la colección YA tiene', () => {
-    const a = construirAviso('uid-giovanny', plan, p, HOY)
-    expect(a.user_id).toBe('uid-giovanny')
-    expect(a.tipo).toBe(TIPO_AVISO_CIERRE)
-    expect(a.tipo).toBe('licitacion_cierre')
-    expect(a.leido).toBe(false)
-    expect(typeof a.titulo).toBe('string')
-    expect(typeof a.mensaje).toBe('string')
-  })
-
-  it('agrega lo propio de forma ADITIVA, incluido `leido_en` para medir latencia', () => {
-    const a = construirAviso('uid-giovanny', plan, p, HOY)
-    expect(a.leido_en).toBeNull()
-    expect(a.licitacion_id).toBe(p.id)
-    expect(a.nivel).toBe('T1')
-    expect(a.dias_habiles_utiles).toBe(1)
-    expect(a.ruta).toBe(`/licitaciones/${p.id}`)
-    expect(a.dia_corrida).toBe(HOY)
-  })
-
-  it('CLAVE: el aviso no lleva NINGÚN dato personal del destinatario ni económico del proceso', () => {
-    const a = construirAviso('uid-giovanny', plan, p, HOY)
-    const texto = JSON.stringify(a)
-    for (const prohibido of ['presupuesto', 'oferta', 'margen', 'utilidad', 'email', '@']) {
-      expect(texto.toLowerCase(), prohibido).not.toContain(prohibido)
-    }
-  })
-
-  it('T0 deja `dias_habiles_utiles` en null: no quedan días que contar', () => {
-    const pv = proceso({ cierre_iso: '2026-12-01' })
-    const planT0 = planearAviso(pv, null, HOY)
-    expect(construirAviso('uid-x', planT0, pv, HOY).dias_habiles_utiles).toBeNull()
-  })
-
-  it('el id es DETERMINÍSTICO: un reintento reescribe, no duplica', () => {
-    const a = idAviso(p.id, 'T1', HOY, 'uid-giovanny')
-    expect(a).toBe(idAviso(p.id, 'T1', HOY, 'uid-giovanny'))
-    expect(a).toContain('T1')
-    // Distinto por nivel, por día y por destinatario.
-    expect(a).not.toBe(idAviso(p.id, 'T3', HOY, 'uid-giovanny'))
-    expect(a).not.toBe(idAviso(p.id, 'T1', '2026-12-10', 'uid-giovanny'))
-    expect(a).not.toBe(idAviso(p.id, 'T1', HOY, 'uid-otro'))
-  })
-
-  it('el id es un segmento de ruta válido aunque los insumos traigan basura', () => {
-    const id = idAviso('lic/../otro', 'T1', '2026-12-09', 'uid con espacio')
-    expect(id).toMatch(/^[A-Za-z0-9_.-]+$/)
-    expect(id).not.toContain('/')
-  })
-})
 
 // ── 8 · La proyección ───────────────────────────────────────────────────────
 
@@ -1044,18 +953,5 @@ describe('avisos de manifestación', () => {
     }
     expect(planearAviso(p, previa, '2026-12-28').motivo).toBe('lejos_del_umbral')
     expect(planearAvisoManifestacion(p, previa, '2026-12-28').motivo).toBe('ya_enviado')
-  })
-
-  it('el texto nombra el plazo correcto y no habla de incumplimiento', () => {
-    const p = mc({ manifestacion_iso: '2026-12-30' })
-    const titulo = tituloAviso('M3', 2, p)
-    const mensaje = mensajeAviso('M3', 2, p)
-    expect(titulo).toContain('Manifestar interés')
-    expect(mensaje).toContain('2026-12-30')
-    expect(mensaje).toContain('manifestar interés')
-    for (const prohibido of ['incumpl', 'Incumpl']) {
-      expect(titulo + mensaje).not.toContain(prohibido)
-    }
-    expect(tituloAviso('M1', 0, p)).toContain('HOY es el último día')
   })
 })

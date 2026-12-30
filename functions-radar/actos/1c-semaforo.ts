@@ -13,7 +13,7 @@
  * `semaforo_version` exige un cambio declarado con motivo.
  *
  * REQUIERE que el registro de criterios ya conozca la versión
- * (`adoptar-semaforo-v1.1.js`). Si los documentos apuntaran a una versión que
+ * (`adoptar-semaforo-v1.1.js --version v1.2`). Si los documentos apuntaran a una versión que
  * el registro no tiene, la pantalla no podría explicar por qué algo está
  * amarillo — y un color sin explicación es peor que un color viejo. El acto lo
  * verifica y aborta.
@@ -40,8 +40,8 @@ import {
 
 const ACTO = '1c-semaforo'
 const RUTA_CRITERIOS = 'configuracion/semaforo_versiones'
-const MOTIVO_DEFECTO = 'adopción del criterio v1.1: la menor cuantía deja de '
-  + 'cortar en rojo y pasa a lista corta de verificación'
+const MOTIVO_DEFECTO = 'adopción del criterio v1.2: la menor cuantía sin fecha '
+  + 'límite de manifestación anotada sale en amarillo hasta que alguien la anote'
 
 export async function main(): Promise<void> {
   const { db, ahora } = arranque('ACTO 1c · RECALCULAR EL SEMÁFORO')
@@ -55,7 +55,7 @@ export async function main(): Promise<void> {
   const versiones = (reg.data()?.versiones ?? {}) as Record<string, unknown>
   if (!versiones[VERSION_A_ESCRIBIR]) {
     abortar(`el registro de criterios no conoce ${VERSION_A_ESCRIBIR}. `
-      + 'Corré primero functions/scripts/adoptar-semaforo-v1.1.js, o los '
+      + `Corré primero functions/scripts/adoptar-semaforo-v1.1.js --version ${VERSION_A_ESCRIBIR}, o los `
       + 'documentos apuntarían a un criterio que la pantalla no puede mostrar.')
   }
   console.log(`  el registro conoce  ${Object.keys(versiones).join(', ')}`)

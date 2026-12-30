@@ -16,12 +16,15 @@
 //
 // Por eso esta función NUNCA lanza: devuelve si pudo o no, y quien la llama
 // decide qué decirle a la persona. El acto ya ocurrió.
-import { Timestamp, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore'
+import { Timestamp, addDoc, collection, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore'
 import { db } from '../../firebase/config'
 import {
   ID_TAREA_ASIGNACION, construirTareaAsignacionLicitacion, patchAnularTarea,
 } from '../../types/sigp/tarea'
 import type { Tarea } from '../../types/sigp/tarea'
+import { objetoCorto, rutaDeLicitacion, isoEnBogota } from './obligacionCierre'
+
+export const TIPO_AVISO_ASIGNADA = 'licitacion_asignada'
 
 export interface DatosAvisoAsignacion {
   licitacionId: string
@@ -78,6 +81,21 @@ export async function avisarAsignacionLicitacion(
         asignado: d.asignado,
       }, { uid: d.actor.uid, nombre: d.actor.nombre }, ahora)
       if (tarea) await setDoc(refNueva, tarea)
+    }
+    // 3) La campana, al momento. A quien se asigna a sí mismo no se le avisa.
+    if (d.asignado.uid !== d.actor.uid) {
+      await addDoc(collection(db, 'notificaciones'), {
+        user_id: d.asignado.uid,
+        tipo: TIPO_AVISO_ASIGNADA,
+        titulo: `Te asignaron un proceso · ${d.referencia}`,
+        mensaje: `${d.actor.nombre || 'Gerencia'} te lo asignó · ${objetoCorto(d.objeto, 100)}`,
+        leido: false,
+        leido_en: null,
+        licitacion_id: d.licitacionId,
+        ruta: rutaDeLicitacion(d.licitacionId),
+        dia_corrida: isoEnBogota(ahora.toDate()),
+        fecha: ahora,
+      })
     }
     return true
   } catch {

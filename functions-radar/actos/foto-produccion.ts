@@ -40,6 +40,16 @@ export async function main(): Promise<void> {
     const s = await db.doc(`configuracion/${id}`).get()
     if (s.exists) configuracion[id] = plano(s.data())
   }
-  writeFileSync(salida, JSON.stringify({ licitaciones, configuracion }))
+  // Para medir los avisos: la proyección por proceso y, de cada persona, SOLO
+  // lo que la función lee (uid, rol y estado). Ningún dato personal sale.
+  const avisos: Record<string, unknown> = {}
+  for (const d of (await db.collection('avisos_licitacion').get()).docs) {
+    avisos[d.id] = plano(d.data())
+  }
+  const usuarios: Record<string, { rol: string; estado: string }> = {}
+  for (const d of (await db.collection('users').select('rol', 'estado').get()).docs) {
+    usuarios[d.id] = { rol: String(d.get('rol') ?? ''), estado: String(d.get('estado') ?? '') }
+  }
+  writeFileSync(salida, JSON.stringify({ licitaciones, configuracion, avisos, usuarios }))
   console.log(`  ${snap.size} licitaciones · ${Object.keys(configuracion).join(', ')} → ${salida}`)
 }

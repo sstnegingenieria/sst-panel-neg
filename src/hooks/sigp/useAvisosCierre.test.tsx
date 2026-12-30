@@ -91,7 +91,8 @@ describe('veCampanaAvisos — quién ve la campana', () => {
     expect(veCampanaAvisos('operacion_comercial')).toBe(true)
     expect(veCampanaAvisos('sst')).toBe(false)
     expect(veCampanaAvisos('tecnico')).toBe(false)
-    expect(veCampanaAvisos('director_proyectos')).toBe(false)
+    // Ve el módulo, así que se le puede asignar un proceso y tiene que enterarse.
+    expect(veCampanaAvisos('director_proyectos')).toBe(true)
     expect(veCampanaAvisos(undefined)).toBe(false)
   })
 

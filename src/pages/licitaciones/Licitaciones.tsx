@@ -452,7 +452,7 @@ export default function Licitaciones() {
 
   return (
     <div className="space-y-5">
-      <header className="flex flex-wrap items-end justify-between gap-3">
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
         <div>
           <h1 className="text-2xl font-display font-semibold text-gray-900">Licitaciones</h1>
           <p className="text-sm text-gray-500 mt-0.5">
@@ -471,7 +471,7 @@ export default function Licitaciones() {
           </p>
         </div>
         {puedeGestionar && (
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
           <Link
             to="/licitaciones/puerta"
             className="px-4 py-2 rounded-lg border border-brand-600 text-brand-700 hover:bg-brand-50 text-sm font-semibold"

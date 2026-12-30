@@ -12,11 +12,70 @@
  * Marca NEG: verde `brand-600`/`brand-700`, lima `accent` con moderación,
  * tarjeta blanca con borde 1px. Cero azul.
  */
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAvisosCierre } from '../../../hooks/sigp/useAvisosCierre'
 import type { AvisoEnCampana } from '../../../hooks/sigp/useAvisosCierre'
 import type { NivelAviso } from '../../../utils/sigp/obligacionCierre'
+import type { GrupoResumen, ItemResumen } from '../../../utils/sigp/resumenDiario'
+
+/** Encabezado de cada grupo del resumen. «venció» va aparte, en un renglón. */
+const GRUPO_LABEL: Record<Exclude<GrupoResumen, 'vencio'>, string> = {
+  manifestar_hoy: 'Hoy vence el plazo para manifestar',
+  cierra_hoy: 'Cierran hoy',
+  manifestar: 'Por manifestar',
+  cierra_manana: 'Cierran mañana',
+  cierra_pronto: 'Cierran en 3 días hábiles o menos',
+}
+
+const diaCorto = (iso: string): string =>
+  new Date(`${iso}T12:00:00`).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' })
+
+/** La lista del resumen diario, lo más urgente primero. */
+function ListaResumen({ items, onIr }: { items: ItemResumen[]; onIr: (ruta: string) => void }) {
+  const vencidos = items.filter((i) => i.grupo === 'vencio')
+  const grupos = (Object.keys(GRUPO_LABEL) as (keyof typeof GRUPO_LABEL)[])
+    .map((g) => [g, items.filter((i) => i.grupo === g)] as const)
+    .filter(([, lista]) => lista.length > 0)
+  return (
+    <div className="bg-gray-50 border-b border-gray-200">
+      {grupos.map(([g, lista]) => (
+        <div key={g}>
+          <h4 className="px-4 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+            {GRUPO_LABEL[g]} ({lista.length})
+          </h4>
+          {lista.map((i) => (
+            <button
+              key={i.licitacion_id}
+              type="button"
+              onClick={() => onIr(i.ruta)}
+              className="w-full text-left px-4 py-2 hover:bg-brand-50"
+            >
+              <p className="text-xs font-semibold text-brand-700 break-words">
+                {i.rotulo} · {diaCorto(i.fecha)}
+              </p>
+              <p className="text-xs text-gray-700 leading-snug break-words">{i.entidad} · {i.objeto}</p>
+              {i.nota !== '' && <p className="text-[11px] text-amber-700 leading-snug">{i.nota}</p>}
+            </button>
+          ))}
+        </div>
+      ))}
+      {vencidos.length > 0 && (
+        <p className="px-4 py-3 text-xs text-gray-700 leading-relaxed">
+          Vencieron sin que nadie los moviera ({vencidos.length}):{' '}
+          {vencidos.map((i, k) => (
+            <Fragment key={i.licitacion_id}>
+              <button type="button" onClick={() => onIr(i.ruta)}
+                className="text-left break-words text-brand-700 hover:underline">
+                {i.rotulo}{k < vencidos.length - 1 ? ',' : ''}
+              </button>{' '}
+            </Fragment>
+          ))}
+        </p>
+      )}
+    </div>
+  )
+}
 
 /**
  * El color dice URGENCIA, no identidad. T3 es un aviso con tiempo (ámbar), T1
@@ -48,7 +107,9 @@ function hace(iso: string | null): string {
   return `hace ${d} d`
 }
 
-function FilaAviso({ aviso, onAbrir }: { aviso: AvisoEnCampana; onAbrir: () => void }) {
+function FilaAviso({ aviso, onAbrir, desplegado }: {
+  aviso: AvisoEnCampana; onAbrir: () => void; desplegado?: boolean
+}) {
   const chip = aviso.nivel === null ? null : CHIP_NIVEL[aviso.nivel]
   const navegable = aviso.ruta !== null
 
@@ -59,6 +120,7 @@ function FilaAviso({ aviso, onAbrir }: { aviso: AvisoEnCampana; onAbrir: () => v
       // Un aviso sin ruta no es clickeable, pero TAMPOCO se oculta: se muestra
       // sin acción en vez de desaparecer.
       disabled={!navegable}
+      aria-expanded={desplegado}
       className={
         'w-full text-left px-4 py-3 border-b border-gray-100 last:border-b-0 transition '
         + (navegable ? 'hover:bg-brand-50 cursor-pointer' : 'cursor-default')
@@ -94,6 +156,7 @@ function FilaAviso({ aviso, onAbrir }: { aviso: AvisoEnCampana; onAbrir: () => v
 export default function CampanaAvisos() {
   const { avisos, sinLeer, cargando, error, marcarLeido, marcarTodosLeidos } = useAvisosCierre()
   const [abierta, setAbierta] = useState(false)
+  const [desplegado, setDesplegado] = useState<string | null>(null)
   const caja = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
 
@@ -116,8 +179,18 @@ export default function CampanaAvisos() {
     // Marcar leído es best-effort: si falla, la navegación NO se bloquea —
     // llegar al proceso importa más que la métrica.
     try { await marcarLeido(aviso.id) } catch { /* la métrica no frena el flujo */ }
+    // El resumen no lleva a ninguna parte: se despliega ahí mismo.
+    if (aviso.items.length > 0) {
+      setDesplegado((d) => (d === aviso.id ? null : aviso.id))
+      return
+    }
     setAbierta(false)
     if (aviso.ruta !== null) navigate(aviso.ruta)
+  }
+
+  const irA = (ruta: string) => {
+    setAbierta(false)
+    navigate(ruta)
   }
 
   return (
@@ -146,7 +219,8 @@ export default function CampanaAvisos() {
       </button>
 
       {abierta && (
-        <div className="absolute right-0 mt-2 w-[22rem] sm:w-96 max-h-[70vh] overflow-y-auto bg-white border border-gray-200 rounded-xl shadow-lg z-50">
+        // En celular va a lo ancho de la pantalla: colgada de la campana se salía por un lado.
+        <div className="fixed inset-x-2 top-16 sm:absolute sm:inset-x-auto sm:top-auto sm:right-0 sm:mt-2 sm:w-96 max-h-[70vh] overflow-y-auto bg-white border border-gray-200 rounded-xl shadow-lg z-50">
           <div className="sticky top-0 bg-white px-4 py-2.5 border-b border-gray-200 flex items-center justify-between">
             <h3 className="text-sm font-semibold text-gray-800">Avisos</h3>
             {sinLeer > 0 && (
@@ -174,11 +248,17 @@ export default function CampanaAvisos() {
           ) : (
             <>
               {avisos.map((a) => (
-                <FilaAviso key={a.id} aviso={a} onAbrir={() => { void abrir(a) }} />
+                <div key={a.id}>
+                  <FilaAviso aviso={a} onAbrir={() => { void abrir(a) }}
+                    desplegado={a.items.length > 0 ? desplegado === a.id : undefined} />
+                  {desplegado === a.id && a.items.length > 0 && (
+                    <ListaResumen items={a.items} onIr={irA} />
+                  )}
+                </div>
               ))}
               <p className="px-4 py-2.5 text-[10px] text-gray-400 border-t border-gray-100 leading-snug">
-                Marcar leído mide la lectura; no cierra el plazo. Un aviso de
-                cierre se apaga al presentar o al descartar con motivo.
+                Abrir un aviso no cierra el plazo. Un proceso sale del resumen al
+                presentarlo o al descartar con motivo.
               </p>
             </>
           )}

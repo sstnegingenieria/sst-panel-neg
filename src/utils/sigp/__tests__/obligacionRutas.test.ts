@@ -179,12 +179,14 @@ describe('las listas declaradas', () => {
     expect(COL_NOTIFICACIONES).toBe('notificaciones')
   })
 
-  it('CLAVE: el guardarraíl del RADAR quedó intacto — sigue en dos entradas', () => {
+  it('CLAVE: las dos listas blancas siguen separadas', () => {
     // La obligación trae su propia lista en vez de ampliar la del radar: así
     // el radar no puede escribir avisos ni la obligación licitaciones.
     expect(RUTAS_ESCRITURA_RADAR).toEqual([
       'licitaciones/{docId}',
       'configuracion/radar_secop',
+      // El radar avisa UNA cosa, con prefijo propio: no puede pisar los de acá.
+      'notificaciones/fuente__{…}',
     ])
     // Y las dos listas son disjuntas.
     for (const r of RUTAS_ESCRITURA_OBLIGACION) {
