@@ -7,6 +7,10 @@
  *
  * LÍMITE: el emulador de Storage ignora `ifGenerationMatch`; el camino del 412
  * se prueba con el doble de `test/procesar.test.js`.
+ *
+ * LÍMITE: el emulador NO aplica IAM. Toda corrida de la función va vigilada
+ * (`test/guardia-firestore.js`): cualquier llamada que su rol propio no permita
+ * hace fallar la prueba.
  */
 
 const { describe, it, before, after } = require('node:test');
@@ -34,15 +38,16 @@ const { sha256 } = require('../lib/evaluar');
 const { urlDeDescarga } = require('../lib/rutas');
 const { apertura, soloCierre, completo, pdf, TITULO } = require('../test/sinteticos');
 const script = require('../scripts/unificar-existentes');
+const { vigilar } = require('../test/guardia-firestore');
 
 const db = getFirestore();
 const bucket = getStorage().bucket(BUCKET);
 const almacen = almacenDeBucket(bucket);
 
-const correr = (id, extra = {}) => procesar({
+const correr = async (id, extra = {}) => (await vigilar(db, () => procesar({
   id, db, almacen, bucket: BUCKET, hostEmulador: HOST,
   fecha: () => Timestamp.now(), borrar: FieldValue.delete(), ...extra,
-});
+}))).resultado;
 const doc = async (id) => (await db.collection('formularios').doc(id).get()).data();
 const paginas = async (ruta) => {
   const [bytes] = await bucket.file(ruta).download();
@@ -241,12 +246,46 @@ describe('unificar contra emuladores', () => {
     });
     const viejo = nuevoId('viejo');
     await permiso(viejo);
-    await unificarPdfPermiso.run(await evento(viejo, new Date(Date.now() - 25 * 3600 * 1000).toISOString()));
+    // El evento se arma fuera: es lo que entrega el disparador, no una lectura de la función.
+    const disparar = async (cual, time) => {
+      const e = await evento(cual, time);
+      return (await vigilar(db, () => unificarPdfPermiso.run(e))).llamadas;
+    };
+    assert.deepEqual(await disparar(viejo, new Date(Date.now() - 25 * 3600 * 1000).toISOString()), []);
     assert.equal((await doc(viejo)).unificacion, undefined);
     const id = nuevoId('funcion');
     await permiso(id);
-    await unificarPdfPermiso.run(await evento(id, new Date().toISOString()));
+    // Lectura, lectura dentro de la transacción y confirmación: nada más.
+    assert.deepEqual(
+      await disparar(id, new Date().toISOString()),
+      ['batchGetDocuments', 'batchGetDocuments', 'commit'],
+    );
     assert.equal((await doc(id)).unificacion.estado, 'ok');
+  });
+
+  // Control: sin esto, una guardia que no viera nada dejaría todo en verde.
+  it('la guardia rechaza con el cliente real lo que el rol no permite', async () => {
+    const id = nuevoId('guardia');
+    const coleccion = db.collection('formularios');
+    const ref = coleccion.doc(id);
+    const operaciones = {
+      consulta: () => coleccion.where('tipo', '==', 'permiso_caliente').get(),
+      listado: () => coleccion.get(),
+      'listado de documentos': () => coleccion.listDocuments(),
+      'listado de colecciones': () => db.listCollections(),
+      conteo: () => coleccion.count().get(),
+      'consulta en transacción': () => db.runTransaction((tx) => tx.get(coleccion.limit(1))),
+      add: () => coleccion.add({ a: 1 }),
+      create: () => ref.create({ a: 1 }),
+      set: () => ref.set({ a: 1 }),
+      'set con merge': () => ref.set({ a: 1 }, { merge: true }),
+      'set en transacción': () => db.runTransaction(async (tx) => { tx.set(ref, { a: 1 }); }),
+      delete: () => ref.delete(),
+    };
+    for (const [nombre, operacion] of Object.entries(operaciones)) {
+      await assert.rejects(vigilar(db, operacion), /prohibido/, nombre);
+    }
+    assert.equal((await ref.get()).exists, false);
   });
 
   it('script de existentes: simula sin escribir, ejecuta con respaldo y restaura', async () => {

@@ -139,6 +139,13 @@ npm test                      # incluye functions-sst/test
 npm run test:emulator:sst     # Firestore y Storage emulados
 ```
 
+**El emulador no aplica IAM.** Por eso la función se prueba vigilada: en el
+emulador, cada llamada que el cliente real de Firestore le mandaría al servidor
+se revisa (`test/guardia-firestore.js`) y cualquier consulta, listado, conteo,
+`add`, `create`, `set` o borrado hace fallar la prueba; en las unitarias, el
+doble de Firestore solo ofrece `get` y `update` por ruta. El script de
+existentes queda fuera: corre con otra credencial.
+
 Corrida completa (regla 11 de `CLAUDE.md`): lee producción (solo GET, llave de
 lectura), siembra los emuladores, pasa todos los permisos dos veces por el código
 de la función y mide tiempo y memoria; después mide el peor caso admitido.
@@ -155,7 +162,9 @@ queda por encima de la mitad.
 
 ## Despliegue (lo ejecuta el dueño)
 
-Orden: primero las reglas (PR aparte), después este PR.
+Orden: primero las reglas (PR aparte), después este PR. La dependencia
+`pdf-lib` 1.17.1 en `functions-sst/` y el rol propio de Firestore están
+aprobados por el dueño (30-dic-2026).
 
 ### 1. IAM — CUENTA PROPIETARIA
 
@@ -171,14 +180,21 @@ $BUCKET = 'gs://neg-sst-app.firebasestorage.app'
 gcloud storage buckets describe $BUCKET --format="value(uniform_bucket_level_access)"
 
 gcloud iam service-accounts create permisos-pdf --display-name="PDF unico de permisos" --project=neg-sst-app
-gcloud projects add-iam-policy-binding neg-sst-app --member="serviceAccount:$SA" --role=roles/datastore.user --condition=None
+# Rol propio de Firestore (en vez de roles/datastore.user): leer y actualizar por ruta.
+gcloud iam roles create permisosPdfFirestore --project=neg-sst-app --file=functions-sst/iam/firestore-por-ruta.yaml
+gcloud projects add-iam-policy-binding neg-sst-app --member="serviceAccount:$SA" --role=projects/neg-sst-app/roles/permisosPdfFirestore --condition=None
 gcloud projects add-iam-policy-binding neg-sst-app --member="serviceAccount:$SA" --role=roles/eventarc.eventReceiver --condition=None
 gcloud storage buckets add-iam-policy-binding $BUCKET --member="serviceAccount:$SA" --role=roles/storage.objectViewer --condition-from-file=functions-sst/iam/leer-permisos.yaml
 gcloud storage buckets add-iam-policy-binding $BUCKET --member="serviceAccount:$SA" --role=roles/storage.objectCreator --condition-from-file=functions-sst/iam/crear-unificados.yaml
 gcloud iam service-accounts add-iam-policy-binding $SA --member="user:<quien-despliega>" --role=roles/iam.serviceAccountUser --project=neg-sst-app
 
-# Comprobación: solo datastore.user y eventarc.eventReceiver. Cualquier rol de
-# Storage aquí (nivel proyecto) anula las condiciones del bucket.
+# Comprobación del rol: exactamente datastore.databases.get,
+# datastore.entities.get y datastore.entities.update.
+gcloud iam roles describe permisosPdfFirestore --project=neg-sst-app --format="value(includedPermissions)"
+
+# Comprobación: solo projects/neg-sst-app/roles/permisosPdfFirestore y
+# roles/eventarc.eventReceiver. Si aparece roles/datastore.user, se retira. Cualquier
+# rol de Storage aquí (nivel proyecto) anula las condiciones del bucket.
 gcloud projects get-iam-policy neg-sst-app --flatten="bindings[].members" --filter="bindings.members:$SA" --format="value(bindings.role)"
 
 # Comprobación del bucket: exactamente estas dos filas, las dos con condición:
@@ -188,17 +204,27 @@ gcloud projects get-iam-policy neg-sst-app --flatten="bindings[].members" --filt
 gcloud storage buckets get-iam-policy $BUCKET --flatten="bindings[].members" --filter="bindings.members:$SA" --format="table(bindings.role, bindings.condition.title)"
 ```
 
-**Firestore no queda acotado.** `roles/datastore.user` da lectura y escritura
-sobre **todo** Firestore, incluidos `ausentismos` y su detalle médico. IAM no
-permite acotarlo por colección. El código de la función solo toca
-`formularios/{id}`, pero eso no es un límite de permisos: quien despliegue
-código con esta cuenta, o la suplante, puede con todo.
+**Firestore: rol propio con tres permisos**
+(`functions-sst/iam/firestore-por-ruta.yaml`), según la tabla de permisos por
+método de la
+[documentación de IAM de Firestore](https://cloud.google.com/firestore/native/docs/security/iam):
 
-Alternativa más estrecha (no implementada): un rol propio con solo
-`datastore.entities.get` y `datastore.entities.update` (sin listar, crear ni
-borrar). Costo: mantener el rol y probar en el proyecto real que la transacción
-funciona con eso; seguiría pudiendo leer y cambiar cualquier documento cuya ruta
-conozca.
+| lo que hace la función | permiso |
+|---|---|
+| leer `formularios/{id}`, fuera y dentro de la transacción | `datastore.entities.get` |
+| confirmar la transacción: `update()`, que exige que el documento exista | `datastore.entities.update` |
+| abrir y deshacer la transacción | `datastore.databases.get` |
+
+`entities.create` no hace falta porque escribe con `update()`: una escritura sin
+esa exigencia (`set()`) pediría crear **y** actualizar. La cuenta no puede listar,
+consultar, crear ni borrar. **Aun así puede leer y cambiar cualquier documento de
+Firestore cuya ruta conozca** (incluidos `ausentismos` y su detalle médico): IAM
+no permite acotar por colección, así que quien despliegue código con esta cuenta,
+o la suplante, conserva ese alcance.
+
+Si el código de la función llega a necesitar otra operación, se cambia el YAML y
+se aplica con `gcloud iam roles update permisosPdfFirestore --project=neg-sst-app
+--file=functions-sst/iam/firestore-por-ruta.yaml` antes de desplegar.
 
 Si el acceso uniforme está apagado, **no** se despliega: activarlo cambia cómo
 se autoriza todo el bucket (deja de haber ACL por objeto) y lo decide el dueño.
@@ -244,6 +270,28 @@ eventos se reintentan mientras tanto).
 ```powershell
 gcloud run services add-iam-policy-binding unificarpdfpermiso --region=us-central1 --member="serviceAccount:permisos-pdf@neg-sst-app.iam.gserviceaccount.com" --role=roles/run.invoker --project=neg-sst-app
 ```
+
+### Comprobar el primer disparo real (antes del paso 4)
+
+Sin probar hasta aquí, porque el emulador no aplica IAM: que esos tres permisos
+bastan en el servicio real (la transacción incluida), que la condición del bucket
+deja leer y crear lo debido y que Eventarc entrega el evento.
+
+Hace falta un permiso cerrado **que todavía no tenga `unificacion`**, para que la
+función llegue a escribir; por eso va antes del script de existentes. Sirve el
+siguiente cierre o la revisión SST de uno ya cerrado. Comprobar:
+
+1. El documento quedó con `unificacion` (`ok`, o `revisar` con su motivo) y, si
+   quedó `ok`, el PDF abre desde el panel.
+2. El log tiene la línea `unificar` de ese id y ningún error:
+
+```powershell
+gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="unificarpdfpermiso" AND (severity>=WARNING OR jsonPayload.message="unificar")' --project=neg-sst-app --freshness=1h --limit=30 --format="table(timestamp, severity, jsonPayload.id, jsonPayload.resultado, jsonPayload.message, textPayload)"
+```
+
+`PERMISSION_DENIED` es el rol o su asignación (IAM tarda unos minutos en
+propagar). Con `retry: true` el evento se reintenta: corregido el rol dentro de
+las 24 h, se completa solo.
 
 ### 4. Permisos ya existentes
 

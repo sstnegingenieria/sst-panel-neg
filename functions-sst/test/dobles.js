@@ -41,6 +41,18 @@ function almacenFalso() {
   };
 }
 
+/**
+ * Lo que el rol propio de la función permite es leer y actualizar por ruta:
+ * pedirle al doble cualquier otra cosa (where, set, create, delete, add, list…)
+ * revienta la prueba.
+ */
+const soloEsto = (nombre, objeto) => new Proxy(objeto, {
+  get(t, p) {
+    if (p in t || typeof p === 'symbol' || p === 'then') return t[p];
+    throw new Error(`Firestore prohibido para la función: ${nombre}.${p}`);
+  },
+});
+
 function dbFalsa(docs = {}) {
   const datos = new Map(Object.entries(docs));
   const escrituras = [];
@@ -52,28 +64,32 @@ function dbFalsa(docs = {}) {
     }
     datos.set(id, d);
   };
-  const ref = (id) => ({
-    id,
-    get: async () => ({
-      exists: datos.has(id),
-      data: () => (datos.has(id) ? copiar(datos.get(id)) : undefined),
-    }),
-  });
-  const db = {
+  const ref = (id) => {
+    // `doc()` sin id genera uno nuevo: solo sirve para crear.
+    if (typeof id !== 'string' || !id) throw new Error('Firestore prohibido para la función: doc() sin id');
+    return soloEsto('doc', {
+      id,
+      get: async () => soloEsto('snapshot', {
+        exists: datos.has(id),
+        data: () => (datos.has(id) ? copiar(datos.get(id)) : undefined),
+      }),
+    });
+  };
+  return soloEsto('db', {
     datos,
     escrituras,
     /** Cambio hecho por la app o el panel, fuera de la función. */
     cambiar: actualizar,
-    collection: () => ({ doc: ref }),
-    runTransaction: async (fn) => fn({
+    collection: () => soloEsto('collection', { doc: ref }),
+    runTransaction: async (fn) => fn(soloEsto('transaction', {
       get: (r) => r.get(),
       update: (r, campos) => {
+        if (!datos.has(r.id)) throw new Error('update de un documento que no existe');
         escrituras.push({ id: r.id, campos });
         actualizar(r.id, campos);
       },
-    }),
-  };
-  return db;
+    })),
+  });
 }
 
 module.exports = { almacenFalso, dbFalsa, BUCKET, BORRAR };
