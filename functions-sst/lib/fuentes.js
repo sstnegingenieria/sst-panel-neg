@@ -5,9 +5,14 @@
  * ORIGINAL, nunca con una refirmada después del cierre.
  *
  * Candidatas = `pdf_apertura_url` actual + `versiones_apertura`. Se descartan
- * las marcadas `refirmada: true` y las cuyo objeto de Storage se creó DESPUÉS
- * del cierre. De las que quedan, la más reciente (una corrección hecha antes de
- * cerrar sí vale).
+ * las marcadas `refirmada: true` y las posteriores al cierre. La vigente, si no
+ * se descarta, se usa SIEMPRE (una corrección hecha antes de cerrar vale); solo
+ * si no vale se busca en las versiones.
+ *
+ * "Posterior al cierre" compara relojes iguales entre sí: la creación en Storage
+ * contra el tope del servidor, y la hora del teléfono con que se generó la
+ * apertura contra la del teléfono que cerró. Nunca se cruzan: apertura y cierre
+ * pueden subir juntos, horas después, desde la cola sin conexión.
  */
 
 const texto = (v) => (typeof v === 'string' && v !== '' ? v : null);
@@ -22,9 +27,33 @@ function milisegundos(v) {
   return Number.isFinite(n) ? n : null;
 }
 
-/** La hora del cierre: la del servidor, la del teléfono o la del PDF de cierre. */
-const horaDelCierre = (datos, creadoCierre) =>
-  milisegundos(datos.fecha_cierre_servidor) ?? milisegundos(datos.fecha_cierre_dispositivo) ?? creadoCierre;
+const HOLGURA_MARCA_MS = 5 * 60 * 1000;
+
+/** La hora del teléfono al SUBIR el archivo: la app la pone en el nombre. */
+function subidaSegunTelefono(ruta) {
+  const m = /_(\d{13})\.pdf$/.exec(ruta || '');
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * Hasta cuándo puede haberse subido una apertura. `fecha_cierre_servidor` la
+ * puede escribir el dueño del formulario: nunca estira el tope más allá de la
+ * creación del PDF de cierre, que la pone Storage.
+ */
+function limitesDelCierre(datos, creadoCierre, rutaVigente) {
+  const horas = [milisegundos(datos.fecha_cierre_servidor), creadoCierre].filter((h) => h !== null);
+  const generada = milisegundos(datos.pdf_apertura_generada_en);
+  const cerrado = milisegundos(datos.fecha_cierre_dispositivo);
+  // Un archivo no se sube antes de generarse: si la marca es posterior a la
+  // subida de la vigente, quedó de otro PDF (p. ej. al restaurar el original).
+  const subida = subidaSegunTelefono(rutaVigente);
+  const marcaPropia = generada !== null && (subida === null || generada <= subida + HOLGURA_MARCA_MS);
+  return {
+    tope: horas.length ? Math.min(...horas) : null,
+    // La vigente se generó en un teléfono después de cerrarse el permiso.
+    vigenteGeneradaDespues: marcaPropia && cerrado !== null && generada > cerrado,
+  };
+}
 
 /**
  * Sin leer Storage. `rutaEnUrl` solo se usa cuando falta la ruta guardada
@@ -41,13 +70,13 @@ function aperturasCandidatas(datos, rutaEnUrl) {
     if (previa) previa.refirmada = previa.refirmada || extra.refirmada;
     else porRuta.set(clave, { ...o, ...extra });
   };
-  sumar(datos.pdf_apertura_url, datos.pdf_apertura_storage_path, { vigente: true, refirmada: false, atrasada: false });
+  sumar(datos.pdf_apertura_url, datos.pdf_apertura_storage_path, { vigente: true, refirmada: false, relegada: false });
   for (const v of versionesDe(datos)) {
     sumar(v.pdf_url, v.pdf_storage_path, {
       vigente: false,
       refirmada: v.refirmada === true,
-      // Llegó tarde de la cola: se GENERÓ antes que la vigente aunque subiera después.
-      atrasada: v.motivo === 'envio_atrasado',
+      // Envíos que la app no puso como vigente: atrasado desde la cola o repetido.
+      relegada: v.motivo === 'envio_atrasado' || v.motivo === 'envio_repetido',
     });
   }
   return [...porRuta.values()];
@@ -57,20 +86,22 @@ function aperturasCandidatas(datos, rutaEnUrl) {
  * @param candidatas con `creado` (ms) las que no están refirmadas
  * @returns {{elegida: ?object, descartadas: object[]}}
  */
-function elegirApertura(candidatas, horaCierre) {
+function elegirApertura(candidatas, { tope, vigenteGeneradaDespues }) {
   const descartadas = [];
   const validas = [];
   for (const c of candidatas) {
-    const posterior = !c.refirmada && horaCierre !== null && c.creado > horaCierre;
+    const posterior = !c.refirmada &&
+      ((tope !== null && c.creado > tope) || (c.vigente && vigenteGeneradaDespues));
     if (c.refirmada || posterior) {
       descartadas.push({ storage_path: c.ruta, refirmada: c.refirmada, posterior_al_cierre: posterior });
     } else {
       validas.push(c);
     }
   }
-  const puntuales = validas.filter((c) => !c.atrasada);
-  const elegida = (puntuales.length ? puntuales : validas)
-    .sort((a, b) => b.creado - a.creado || Number(b.vigente) - Number(a.vigente))[0] ?? null;
+  const orden = (a, b) => Number(b.vigente) - Number(a.vigente)
+    || Number(a.relegada) - Number(b.relegada)
+    || b.creado - a.creado;
+  const elegida = validas.sort(orden)[0] ?? null;
   descartadas.sort((a, b) => String(a.storage_path).localeCompare(String(b.storage_path)));
   return { elegida, descartadas };
 }
@@ -97,9 +128,10 @@ function huellaDeFuentes(datos) {
     versionesDe(datos).map((v) => [v.pdf_url ?? null, v.pdf_storage_path ?? null, v.refirmada === true, v.motivo ?? null]),
     milisegundos(datos.fecha_cierre_servidor),
     milisegundos(datos.fecha_cierre_dispositivo),
+    milisegundos(datos.pdf_apertura_generada_en),
   ]);
 }
 
 module.exports = {
-  texto, milisegundos, horaDelCierre, aperturasCandidatas, elegirApertura, huellaDescartadas, huellaDeFuentes,
+  texto, milisegundos, limitesDelCierre, aperturasCandidatas, elegirApertura, huellaDescartadas, huellaDeFuentes,
 };

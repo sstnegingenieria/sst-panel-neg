@@ -13,7 +13,7 @@ const { abrirPdf, unirConSello, PdfIlegible } = require('./pdf');
 const { clasificar, COMPLETO, SOLO_CIERRE, AMBIGUO } = require('./clasificar');
 const { rutaValida, rutaDeUrl } = require('./rutas');
 const {
-  texto, horaDelCierre, aperturasCandidatas, elegirApertura, huellaDescartadas,
+  texto, limitesDelCierre, aperturasCandidatas, elegirApertura, huellaDescartadas,
 } = require('./fuentes');
 
 const sha256 = (datos) => crypto.createHash('sha256').update(datos).digest('hex');
@@ -53,6 +53,29 @@ function revisar(datos, { motivo, detalle = null, claveRutas, apertura, cierre, 
     apertura: apertura ? referencia(apertura) : null,
     cierre: cierre ? referencia(cierre) : null,
   };
+}
+
+/**
+ * El documento tiene un unificado bueno y lo que se ve ahora es posterior: se
+ * conserva y solo se anota. Lo ya descartado no se olvida, aunque hoy no se
+ * pueda volver a mirar.
+ */
+function avisar(datos, { aviso, aperturaVigenteUrl, descartadas }) {
+  const previa = datos.unificacion;
+  const porRuta = new Map(
+    [...(previa.aperturas_descartadas ?? []), ...descartadas].map((d) => [d.storage_path, d]),
+  );
+  const todas = [...porRuta.values()]
+    .sort((a, b) => String(a.storage_path).localeCompare(String(b.storage_path)));
+  if (
+    previa.aviso?.motivo === aviso.motivo &&
+    previa.aviso.detalle === aviso.detalle &&
+    (previa.apertura_vigente_url ?? null) === aperturaVigenteUrl &&
+    huellaDescartadas(previa.aperturas_descartadas) === huellaDescartadas(todas)
+  ) {
+    return nada('ya_avisado');
+  }
+  return { accion: 'avisar', aviso, aperturaVigenteUrl, descartadas: todas };
 }
 
 /** ¿El PDF guardado en `ruta` existe pero no se puede abrir (subida cortada)? */
@@ -114,8 +137,19 @@ async function evaluar({ id, datos, almacen, bucket, hostEmulador }) {
   const sinGeneraciones = claveDe([todas.map((c) => c.ruta).sort(), cierre.ruta]);
   let elegida = todas.find((c) => c.vigente) ?? null;
   let descartadas = [];
-  const marca = (motivo, detalle, claveRutas = sinGeneraciones) =>
-    revisar(datos, { motivo, detalle, claveRutas, apertura: elegida, cierre, descartadas });
+  const aperturaVigenteUrl = vigente.url;
+
+  // Unificado bueno con estas mismas URL: no se retira por lo que pase después.
+  // (Marcar su apertura como refirmada sí obliga a rehacerlo.)
+  const previa = datos.unificacion;
+  const usada = previa?.estado === 'ok' && previa.cierre?.url === cierre.url
+    ? todas.find((c) => c.url === previa.apertura?.url && !c.refirmada) ?? null
+    : null;
+  const conservar = (motivo, detalle) =>
+    avisar(datos, { aviso: { motivo, detalle }, aperturaVigenteUrl, descartadas });
+  const marca = (motivo, detalle, claveRutas = sinGeneraciones) => (usada
+    ? conservar(motivo, detalle)
+    : revisar(datos, { motivo, detalle, claveRutas, apertura: elegida, cierre, descartadas }));
 
   if (!todas.length) return marca(MOTIVOS.FALTA_APERTURA, null);
   if (!rutaValida(cierre.ruta, id)) return marca(MOTIVOS.RUTA_INVALIDA, 'cierre_ruta');
@@ -137,7 +171,13 @@ async function evaluar({ id, datos, almacen, bucket, hostEmulador }) {
     if (!meta) return marca(MOTIVOS.ORIGEN_NO_ENCONTRADO, c.vigente ? 'apertura' : 'version_apertura');
     Object.assign(c, { generation: meta.generation, tamano: meta.size, creado: meta.creado });
   }
-  ({ elegida, descartadas } = elegirApertura(candidatas, horaDelCierre(datos, metaCierre.creado)));
+  // Un original pisado en su misma ruta ya no es lo que se unió.
+  if (usada) {
+    if (cierre.generation !== previa.cierre.generation) return conservar('origen_sobrescrito', 'cierre');
+    if (usada.generation !== previa.apertura.generation) return conservar('origen_sobrescrito', 'apertura');
+  }
+  const limites = limitesDelCierre(datos, metaCierre.creado, todas.find((c) => c.vigente)?.ruta);
+  ({ elegida, descartadas } = elegirApertura(candidatas, limites));
   if (!elegida) {
     return marca(MOTIVOS.SIN_APERTURA_ORIGINAL, null, claveDe([sinGeneraciones, cierre.generation]));
   }
@@ -147,12 +187,24 @@ async function evaluar({ id, datos, almacen, bucket, hostEmulador }) {
   // `pdf_url` apunta a otra cosa (p. ej. una corrección de la app anterior):
   // puede haber algo más nuevo que lo que se uniría.
   const conocidas = [apertura.ruta, cierre.ruta, todas.find((c) => c.vigente)?.ruta];
-  const ajeno = !!texto(datos.pdf_url) && !conocidas.includes(rutaEnUrl(datos.pdf_url));
-  const aperturaVigenteUrl = vigente.url;
+  const rutaPdf = rutaEnUrl(datos.pdf_url);
+  let ajeno = !!texto(datos.pdf_url) && !conocidas.includes(rutaPdf);
+  // Creado después del cierre (un teléfono que solo cambia `pdf_url`): se
+  // descarta como una apertura tardía.
+  if (ajeno && rutaValida(rutaPdf, id)) {
+    const meta = await almacen.metadata(rutaPdf);
+    if (meta && limites.tope !== null && meta.creado > limites.tope) {
+      ajeno = false;
+      if (!descartadas.some((d) => d.storage_path === rutaPdf)) {
+        descartadas = [...descartadas, { storage_path: rutaPdf, refirmada: false, posterior_al_cierre: true }]
+          .sort((a, b) => a.storage_path.localeCompare(b.storage_path));
+      }
+    }
+  }
 
-  const previa = datos.unificacion;
   if (
     previa &&
+    !previa.aviso &&
     previa.clave_rutas === claveRutas &&
     (previa.motivo === MOTIVOS.PDF_URL_AJENO) === ajeno &&
     mismasFuentes(previa, { apertura, cierre, aperturaVigenteUrl, descartadas })

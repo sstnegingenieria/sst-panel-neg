@@ -20,7 +20,8 @@
  * de escritura habitual es solo Datastore: hace falta ese permiso acotado.
  *
  * RESTAURAR (devuelve los campos `pdf_unificado_*`, `unificacion` y
- * `unificacion_historial` a como estaban en el respaldo; no toca nada más):
+ * `unificacion_historial` a como estaban en el respaldo; no toca nada más).
+ * Solo en los documentos cuya `unificacion` siga siendo la de esa corrida:
  *
  *   node scripts/unificar-existentes.js --restaurar <carpeta>                        (simula)
  *   node scripts/unificar-existentes.js --restaurar <carpeta> --ejecutar --llave <escritura.json>
@@ -36,7 +37,7 @@ const path = require('path');
 
 const { TIPOS_PERMISO, CAMPOS_PROTEGIDOS } = require('../lib/constantes');
 const { evaluar, sha256 } = require('../lib/evaluar');
-const { huellaDeFuentes } = require('../lib/fuentes');
+const { huellaDeFuentes, milisegundos } = require('../lib/fuentes');
 const { aplicar } = require('../lib/aplicar');
 const { almacenDeBucket, nombreBucket } = require('../lib/almacen');
 const { rutaValida } = require('../lib/rutas');
@@ -180,6 +181,10 @@ async function planear(fuente, ids) {
 
 function linea({ id, datos, plan }) {
   const cabeza = `${id.padEnd(22)} ${datos.tipo.replace('permiso_', '').padEnd(20)}`;
+  if (plan.accion === 'error') return `${cabeza} NO  ERROR de lectura: ${plan.razon}`;
+  if (plan.accion === 'avisar') {
+    return `${cabeza} --  conserva el unificado y anota: ${plan.aviso.motivo}`;
+  }
   if (plan.accion === 'unir') {
     const { apertura, cierre } = plan;
     const forma = cierre.es_completo
@@ -203,7 +208,13 @@ function linea({ id, datos, plan }) {
 function resumen(planes) {
   const cuenta = {};
   for (const { plan } of planes) {
-    const k = plan.accion === 'unir' ? 'unificable' : plan.accion === 'revisar' ? `revisar:${plan.motivo}` : plan.razon;
+    const claves = {
+      unir: 'unificable',
+      revisar: `revisar:${plan.motivo}`,
+      avisar: `aviso:${plan.aviso?.motivo}`,
+      error: 'error_de_lectura',
+    };
+    const k = claves[plan.accion] ?? plan.razon;
     cuenta[k] = (cuenta[k] || 0) + 1;
   }
   const sellos = {};
@@ -278,17 +289,34 @@ async function respaldar(fuente, planes, carpeta) {
 
 async function restaurar(carpeta, { fuente, ejecutar, log }) {
   const ids = fs.readdirSync(carpeta, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+  // La marca de tiempo que la corrida puso en cada `unificacion` que escribió.
+  const { fecha_ms: marca } = JSON.parse(fs.readFileSync(path.join(carpeta, 'corrida.json'), 'utf8'));
+  const deLaCorrida = (datos) => milisegundos(datos?.unificacion?.fecha) === marca;
+  const actuales = new Map((await fuente.listar()).map((p) => [p.id, p.datos]));
+  let restaurados = 0;
   for (const id of ids) {
     const antes = JSON.parse(fs.readFileSync(path.join(carpeta, id, 'documento.json'), 'utf8'));
     const previos = CAMPOS_PROTEGIDOS.filter((c) => antes[c] !== undefined);
+    let vale = deLaCorrida(actuales.get(id));
+    if (vale && ejecutar) {
+      const cambios = Object.fromEntries(CAMPOS_PROTEGIDOS.map((c) => [
+        c, antes[c] === undefined ? fuente.borrar : decodificar(antes[c], fuente.db),
+      ]));
+      const ref = fuente.db.collection('formularios').doc(id);
+      vale = await fuente.db.runTransaction(async (tx) => {
+        if (!deLaCorrida((await tx.get(ref)).data())) return false;
+        tx.update(ref, cambios);
+        return true;
+      });
+    }
+    if (!vale) {
+      log(`${id}  se deja: su unificación actual no es la que escribió esa corrida`);
+      continue;
+    }
+    restaurados += 1;
     log(`${id}  volver a: ${previos.length ? previos.join(', ') : 'sin campos de unificación'}`);
-    if (!ejecutar) continue;
-    const cambios = Object.fromEntries(CAMPOS_PROTEGIDOS.map((c) => [
-      c, antes[c] === undefined ? fuente.borrar : decodificar(antes[c], fuente.db),
-    ]));
-    await fuente.db.collection('formularios').doc(id).update(cambios);
   }
-  log(ejecutar ? `Restaurados: ${ids.length}.` : `SIMULACRO: se restaurarían ${ids.length}. Nada se escribió.`);
+  log(ejecutar ? `Restaurados: ${restaurados}.` : `SIMULACRO: se restaurarían ${restaurados}. Nada se escribió.`);
 }
 
 // ── Programa ────────────────────────────────────────────────────────────────
@@ -301,20 +329,27 @@ async function correr({ fuente, ejecutar, ids, respaldos, log, ahora = new Date(
   const planes = await planear(fuente, ids);
   planes.forEach((p) => log(linea(p)));
   log(`\nPermisos: ${planes.length}\n${resumen(planes)}`);
-  const aEscribir = planes.filter((p) => p.plan.accion === 'unir' || p.plan.accion === 'revisar');
+  const noEstan = (ids ?? []).filter((id) => !planes.some((p) => p.id === id));
+  if (noEstan.length) log(`\nNo encontrados entre los permisos: ${noEstan.join(', ')}`);
+  let fallos = planes.filter((p) => p.plan.accion === 'error').length;
+  if (fallos) log(`\nFallos de lectura: ${fallos}`);
+  const aEscribir = planes.filter((p) => ['unir', 'revisar', 'avisar'].includes(p.plan.accion));
   if (!ejecutar) {
     log(`\nSIMULACRO: no se escribió nada. Con --ejecutar se escribirían ${aEscribir.length} documentos.`);
-    return { planes, carpeta: null };
+    return { planes, carpeta: null, fallos };
   }
   if (!aEscribir.length) {
     log('\nNada que escribir.');
-    return { planes, carpeta: null };
+    return { planes, carpeta: null, fallos };
   }
   const sello = ahora.toISOString().replace(/[:.]/g, '-');
   const carpeta = path.join(respaldos, `unificacion_${sello}`);
+  // Una sola marca de tiempo para toda la corrida: con ella se reconoce después.
+  const marca = fuente.fecha();
+  fs.mkdirSync(carpeta, { recursive: true });
+  fs.writeFileSync(path.join(carpeta, 'corrida.json'), JSON.stringify({ fecha_ms: milisegundos(marca) }), { flag: 'wx' });
   await respaldar(fuente, aEscribir, carpeta);
   log(`\nRespaldo de ${aEscribir.length} documentos en ${carpeta}`);
-  let fallos = 0;
   for (const { id, datos, plan } of aEscribir) {
     try {
       const r = await aplicar({
@@ -325,7 +360,7 @@ async function correr({ fuente, ejecutar, ids, respaldos, log, ahora = new Date(
         almacen: fuente.almacen,
         bucket: fuente.bucket,
         hostEmulador: fuente.hostEmulador,
-        fecha: fuente.fecha,
+        fecha: () => marca,
         borrar: fuente.borrar,
       });
       log(`${id}  ${r.enlazado ? 'escrito' : 'sin cambios'}: ${r.razon}`);
@@ -341,11 +376,11 @@ async function correr({ fuente, ejecutar, ids, respaldos, log, ahora = new Date(
 async function main() {
   const a = argumentos(process.argv.slice(2));
   const log = (s) => console.log(s);
-  if (a.restaurar) {
-    const fuente = a.ejecutar ? fuenteAdmin(a.llave) : null;
-    return restaurar(a.restaurar, { fuente, ejecutar: a.ejecutar, log });
-  }
   const emulador = !!process.env.FIRESTORE_EMULATOR_HOST;
+  if (a.restaurar) {
+    const origen = a.ejecutar || emulador ? fuenteAdmin(a.llave) : await fuenteSoloGet(a.llave || LLAVE_LECTURA);
+    return restaurar(a.restaurar, { fuente: origen, ejecutar: a.ejecutar, log });
+  }
   const fuente = a.ejecutar || emulador ? fuenteAdmin(a.llave) : await fuenteSoloGet(a.llave || LLAVE_LECTURA);
   log(a.ejecutar ? 'MODO REAL — CUENTA: LLAVE DE ESCRITURA\n' : 'SIMULACRO (solo lectura)\n');
   const { fallos } = await correr({ fuente, ejecutar: a.ejecutar, ids: a.ids, respaldos: a.respaldos, log });

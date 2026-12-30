@@ -9,7 +9,7 @@ las páginas. `pdf_url` y `revision_sst` no se tocan.
 | campo | contenido |
 |---|---|
 | `pdf_unificado_url`, `pdf_unificado_storage_path`, `pdf_unificado_sha256` | el permiso completo (solo en estado `ok`) |
-| `unificacion` | `estado` (`ok` \| `revisar`), `motivo`, claves, versión del algoritmo, fecha, apertura y cierre usados (ruta, generación, SHA-256, páginas), `apertura_vigente_url`, `aperturas_descartadas`, `sello` |
+| `unificacion` | `estado` (`ok` \| `revisar`), `motivo`, claves, versión del algoritmo, fecha, apertura y cierre usados (ruta, generación, SHA-256, páginas), `apertura_vigente_url`, `aperturas_descartadas`, `sello`, `aviso` |
 | `unificacion_historial` | las 20 evaluaciones anteriores |
 
 Ningún cliente puede escribir estos campos (reglas, PR aparte).
@@ -17,14 +17,37 @@ Ningún cliente puede escribir estos campos (reglas, PR aparte).
 ## Qué apertura se usa
 
 Siempre la original, nunca una refirmada después. Candidatas:
-`pdf_apertura_url` + `versiones_apertura`. Se descartan las `refirmada: true` y
-las creadas en Storage después del cierre (`fecha_cierre_servidor`, si no
-`fecha_cierre_dispositivo`, si no la creación del PDF de cierre). De las que
-quedan, la más reciente; una `envio_atrasado` no desplaza a las demás. Si no
-queda ninguna: `sin_apertura_original` y no se une nada.
+`pdf_apertura_url` + `versiones_apertura`.
+
+Se descartan las `refirmada: true` y las posteriores al cierre:
+
+- creadas en Storage después del tope: la **menor** entre
+  `fecha_cierre_servidor` y la creación del PDF de cierre (la primera la puede
+  escribir el dueño del formulario, así que nunca estira el tope);
+- la vigente, además, si `pdf_apertura_generada_en` es posterior a
+  `fecha_cierre_dispositivo` (las dos son horas de teléfono). La creación en
+  Storage nunca se compara con la hora de un teléfono: apertura y cierre pueden
+  subir juntos, horas después, desde la cola. Esa marca se ignora si es
+  posterior (más de 5 min) a la subida que dice el nombre del archivo vigente:
+  quedó de otro PDF, como en los permisos en que se restauró el original y el
+  campo siguió con la hora de la refirmada.
+
+Si la vigente no se descarta, se usa **siempre**. Si no vale, se toma de las
+versiones la más reciente, dejando de últimas las `envio_atrasado` y
+`envio_repetido`. Si no queda ninguna: `sin_apertura_original` y no se une nada.
 
 Las correcciones posteriores al cierre no entran en el unificado (decisión del
 dueño; a futuro irán como anexo fechado, que no existe todavía).
+
+## Un unificado bueno no se retira
+
+Con un `ok` y las mismas URL de apertura y cierre, lo que ocurra después no lo
+quita. Solo se anota `unificacion.aviso = {motivo, detalle}`: `pdf_url_ajeno`,
+`origen_no_encontrado` (se borró un original), `origen_sobrescrito` (cambió en la
+misma ruta) u otro motivo de `revisar`. El aviso desaparece cuando la causa
+desaparece. Si `pdf_url` apunta a un PDF creado después del cierre, ni siquiera
+es aviso: se anota en `aperturas_descartadas`. Marcar como `refirmada` la
+apertura usada sí obliga a rehacerlo.
 
 La apertura se reconoce por **no** traer un cierre: no depende de la tabla ni de
 la casilla de firma de cierre, así que vale con solo el título «CIERRE DEL
@@ -89,18 +112,53 @@ Orden: primero las reglas (PR aparte), después este PR.
 
 ### 1. IAM — CUENTA PROPIETARIA
 
+El mismo bucket guarda nómina, exámenes médicos, certificaciones bancarias y
+ausentismos. La cuenta de la función **no** puede tener roles de Storage sin
+condición. Desde la raíz del repo:
+
 ```powershell
 $SA = 'permisos-pdf@neg-sst-app.iam.gserviceaccount.com'
 $BUCKET = 'gs://neg-sst-app.firebasestorage.app'
+
+# Requisito de las condiciones: acceso uniforme. Debe responder True.
+gcloud storage buckets describe $BUCKET --format="value(uniform_bucket_level_access)"
+
 gcloud iam service-accounts create permisos-pdf --display-name="PDF unico de permisos" --project=neg-sst-app
 gcloud projects add-iam-policy-binding neg-sst-app --member="serviceAccount:$SA" --role=roles/datastore.user --condition=None
 gcloud projects add-iam-policy-binding neg-sst-app --member="serviceAccount:$SA" --role=roles/eventarc.eventReceiver --condition=None
-gcloud storage buckets add-iam-policy-binding $BUCKET --member="serviceAccount:$SA" --role=roles/storage.objectViewer
-gcloud storage buckets add-iam-policy-binding $BUCKET --member="serviceAccount:$SA" --role=roles/storage.objectCreator
+gcloud storage buckets add-iam-policy-binding $BUCKET --member="serviceAccount:$SA" --role=roles/storage.objectViewer --condition-from-file=functions-sst/iam/leer-permisos.yaml
+gcloud storage buckets add-iam-policy-binding $BUCKET --member="serviceAccount:$SA" --role=roles/storage.objectCreator --condition-from-file=functions-sst/iam/crear-unificados.yaml
 gcloud iam service-accounts add-iam-policy-binding $SA --member="user:<quien-despliega>" --role=roles/iam.serviceAccountUser --project=neg-sst-app
+
+# Comprobación: solo datastore.user y eventarc.eventReceiver. Cualquier rol de
+# Storage aquí (nivel proyecto) anula las condiciones del bucket.
+gcloud projects get-iam-policy neg-sst-app --flatten="bindings[].members" --filter="bindings.members:$SA" --format="value(bindings.role)"
 ```
 
-`objectCreator` no permite sobrescribir ni borrar.
+Si el acceso uniforme está apagado, **no** se despliega: activarlo cambia cómo
+se autoriza todo el bucket (deja de haber ACL por objeto) y lo decide el dueño.
+`objectCreator` no permite sobrescribir ni borrar, y ningún rol permite listar.
+
+Qué deja leer la condición:
+
+| objeto | ¿lo lee? |
+|---|---|
+| `pdfs/…/permiso_*.pdf` (apertura, cierre, correcciones) | sí |
+| `permisos_unificados/…` | sí |
+| el resto de `pdfs/` (preoperacional, ATS, charlas, inspecciones, emergencias, actos, firmas PNG) | no |
+| `contratistas/…/nomina/…` (documentos y exámenes), `proveedores/`, `ausentismos/`, `documentos/` y todo lo demás | no |
+
+La condición depende de que la app siga nombrando los PDF `permiso_…pdf`
+(inventario del 29-dic-2026: los 152 PDF de permisos lo cumplen). Un permiso con
+otro nombre quedaría como `origen_no_encontrado`.
+
+**Comprobar en el bucket real antes de dar por bueno el despliegue.** Sin poder
+listar, Storage puede responder 403 en vez de 404 a un objeto inexistente; la
+función trata ese 403 como inexistente (no se queda reintentando, deja
+`Storage respondió 403` en el log y vuelve a mirar en la siguiente escritura).
+Eso también significa que una condición mal puesta no da error: marca los
+permisos como `origen_no_encontrado`. Con el primer permiso procesado, revisar
+que quedó `ok` y que el log no tiene ese aviso.
 
 ### 2. Funciones — CUENTA NOMINAL, desde `main` actualizado
 
@@ -133,18 +191,36 @@ node functions-sst/scripts/unificar-existentes.js --ejecutar --llave <llave-de-e
 ```
 
 La llave de escritura habitual es solo Datastore. Para este acto necesita,
-además, leer y crear objetos en el bucket (y se retira al terminar):
+además, leer y crear en el bucket, con las **mismas condiciones** de la función.
+CUENTA PROPIETARIA, antes de ejecutar:
 
 ```powershell
-gcloud storage buckets add-iam-policy-binding gs://neg-sst-app.firebasestorage.app --member="serviceAccount:<cuenta-de-la-llave>" --role=roles/storage.objectViewer
-gcloud storage buckets add-iam-policy-binding gs://neg-sst-app.firebasestorage.app --member="serviceAccount:<cuenta-de-la-llave>" --role=roles/storage.objectCreator
+$BUCKET = 'gs://neg-sst-app.firebasestorage.app'
+$LLAVE = 'serviceAccount:<cuenta-de-la-llave>'
+gcloud storage buckets add-iam-policy-binding $BUCKET --member=$LLAVE --role=roles/storage.objectViewer --condition-from-file=functions-sst/iam/leer-permisos.yaml
+gcloud storage buckets add-iam-policy-binding $BUCKET --member=$LLAVE --role=roles/storage.objectCreator --condition-from-file=functions-sst/iam/crear-unificados.yaml
 ```
+
+Y **retirarlo al terminar** (también si la corrida falla):
+
+```powershell
+gcloud storage buckets remove-iam-policy-binding $BUCKET --member=$LLAVE --role=roles/storage.objectViewer --condition-from-file=functions-sst/iam/leer-permisos.yaml
+gcloud storage buckets remove-iam-policy-binding $BUCKET --member=$LLAVE --role=roles/storage.objectCreator --condition-from-file=functions-sst/iam/crear-unificados.yaml
+
+# No debe imprimir nada.
+gcloud storage buckets get-iam-policy $BUCKET --flatten="bindings[].members" --filter="bindings.members:<cuenta-de-la-llave>" --format="value(bindings.role)"
+```
+
+Un permiso que no se pueda leer cuenta como fallo y el script sale con código 1;
+los ids de `--ids` que no existan se avisan.
 
 Antes de escribir deja un respaldo (documentos completos y PDF) en
 `_respaldos/unificacion_<fecha>/`, fuera del repo. Ese respaldo tiene datos
 personales: no se comparte ni se sube.
 
-Restaurar:
+Restaurar devuelve los campos de unificación **solo** en los documentos cuya
+`unificacion` siga siendo la que escribió esa corrida (marca en `corrida.json`);
+los demás se listan y se dejan como están:
 
 ```powershell
 node functions-sst/scripts/unificar-existentes.js --restaurar <carpeta>                                  # simula

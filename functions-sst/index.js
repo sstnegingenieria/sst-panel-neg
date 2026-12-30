@@ -49,7 +49,9 @@ exports.unificarPdfPermiso = onDocumentWritten(
     const resultado = await procesar({
       id,
       db: getFirestore(),
-      almacen: almacenDeBucket(getStorage().bucket(bucket)),
+      almacen: almacenDeBucket(getStorage().bucket(bucket), {
+        prohibidoEsAusente: (ruta) => logger.warn('unificar: Storage respondió 403, se trata como inexistente', { id, ruta }),
+      }),
       bucket,
       hostEmulador: process.env.FIREBASE_STORAGE_EMULATOR_HOST,
       fecha: () => Timestamp.now(),

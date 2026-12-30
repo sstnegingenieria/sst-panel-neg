@@ -61,8 +61,11 @@ async function subir(id, nombre, bytes, ruta = `pdfs/obra1/user1/${id}/${nombre}
   return { ruta, url: urlDeDescarga(BUCKET, ruta, token, HOST) };
 }
 
-async function permiso(id, { bytesApertura, bytesCierre, ...extra } = {}) {
+async function permiso(id, { bytesApertura, bytesCierre, antesDelCierre, ...extra } = {}) {
   const a = await subir(id, 'apertura_1', bytesApertura ?? await apertura());
+  // Lo que se subió antes que el PDF de cierre es anterior al cierre.
+  if (antesDelCierre) await antesDelCierre();
+  await pausa();
   const c = await subir(id, 'cierre_2', bytesCierre ?? await soloCierre());
   await db.collection('formularios').doc(id).set({
     tipo: 'permiso_caliente',
@@ -106,14 +109,19 @@ describe('unificar contra emuladores', () => {
 
   it('corrección anterior al cierre: vuelve a unir y conserva la anterior en el historial', async () => {
     const id = nuevoId('correccion');
-    await permiso(id);
+    let nueva;
+    const { a } = await permiso(id, {
+      antesDelCierre: async () => {
+        nueva = await subir(id, 'apertura_3', await apertura('corregida', '— EN DOCUMENTO APARTE', 4));
+      },
+    });
     await correr(id);
     const primera = await doc(id);
-    const nueva = await subir(id, 'apertura_3', await apertura('corregida', '— EN DOCUMENTO APARTE', 4));
-    await pausa();
+    // La corrección llega al documento después de la primera unión.
     await db.collection('formularios').doc(id).update({
       pdf_url: nueva.url, pdf_storage_path: nueva.ruta,
       pdf_apertura_url: nueva.url, pdf_apertura_storage_path: nueva.ruta,
+      versiones_apertura: [{ pdf_url: a.url, pdf_storage_path: a.ruta, motivo: 'reemplazada_por_correccion' }],
       fecha_cierre_servidor: Timestamp.now(),
     });
     assert.equal((await correr(id)).razon, 'unificado');
@@ -127,9 +135,10 @@ describe('unificar contra emuladores', () => {
 
   it('carrera: las rutas cambian durante la unión', async () => {
     const id = nuevoId('carrera');
-    await permiso(id);
-    const nueva = await subir(id, 'apertura_3', await apertura('corregida'));
-    await pausa();
+    let nueva;
+    await permiso(id, {
+      antesDelCierre: async () => { nueva = await subir(id, 'apertura_3', await apertura('corregida')); },
+    });
     const lento = {
       ...almacen,
       crear: async (...args) => {

@@ -1,0 +1,7 @@
+title: solo-pdf-de-permisos
+description: Leer solo los PDF de permisos de trabajo y lo ya unificado.
+expression: >-
+  (resource.name.startsWith("projects/_/buckets/neg-sst-app.firebasestorage.app/objects/pdfs/") &&
+  resource.name.extract("/permiso_{resto}") != "" &&
+  resource.name.endsWith(".pdf")) ||
+  resource.name.startsWith("projects/_/buckets/neg-sst-app.firebasestorage.app/objects/permisos_unificados/")

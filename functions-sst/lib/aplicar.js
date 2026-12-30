@@ -39,6 +39,19 @@ async function subir(id, plan, { almacen, bucket, hostEmulador }) {
 
 /** Campos a escribir sobre `datos`, o null si el documento ya está así. */
 function camposDelPlan(datos, plan, subida, { fecha, borrar }) {
+  if (plan.accion === 'avisar') {
+    // El unificado y lo que se usó para hacerlo quedan como estaban.
+    if (datos.unificacion?.estado !== 'ok') return null;
+    return {
+      unificacion: {
+        ...datos.unificacion,
+        aviso: plan.aviso,
+        apertura_vigente_url: plan.aperturaVigenteUrl,
+        aperturas_descartadas: plan.descartadas,
+        fecha,
+      },
+    };
+  }
   const comun = {
     clave_rutas: plan.claveRutas,
     version_algoritmo: VERSION_ALGORITMO,
@@ -69,6 +82,7 @@ function camposDelPlan(datos, plan, subida, { fecha, borrar }) {
 
   const previa = datos.unificacion;
   const igual = previa &&
+    !previa.aviso &&
     previa.estado === unificacion.estado &&
     previa.motivo === unificacion.motivo &&
     previa.clave === unificacion.clave &&
@@ -105,7 +119,7 @@ function camposDelPlan(datos, plan, subida, { fecha, borrar }) {
 /**
  * @param {object} p
  * @param {string} p.id
- * @param {object} p.plan      de `evaluar` (accion 'unir' o 'revisar')
+ * @param {object} p.plan      de `evaluar` (accion 'unir', 'revisar' o 'avisar')
  * @param {string} p.huella    `huellaDeFuentes` del documento evaluado
  * @param {object} p.db        Firestore del Admin SDK
  * @param {function} p.fecha   () => marca de tiempo (no sentinel: va al historial)
@@ -124,7 +138,8 @@ async function aplicar({ id, plan, huella, db, almacen, bucket, hostEmulador, fe
     const campos = camposDelPlan(actual, plan, subida, { fecha: fecha(), borrar });
     if (!campos) return { enlazado: false, razon: 'ya_estaba' };
     tx.update(ref, campos);
-    return { enlazado: true, razon: plan.accion === 'unir' ? 'unificado' : plan.motivo };
+    const razones = { unir: 'unificado', revisar: plan.motivo, avisar: 'conservado_con_aviso' };
+    return { enlazado: true, razon: razones[plan.accion] };
   });
 }
 

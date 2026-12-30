@@ -245,7 +245,8 @@ describe('revisar', () => {
 
   it('pdf_url ajeno: marca, y al volver a la apertura une', async () => {
     const p = await permiso();
-    const otro = p.almacen.subir(ruta('correccion_vieja'), await completo());
+    // Anterior al cierre: puede haber algo más nuevo que lo que se uniría.
+    const otro = p.almacen.subir(ruta('correccion_vieja'), await completo(), 'tk', p.creado(p.c) - 1);
     p.db.cambiar(ID, { pdf_url: otro.url });
     await marcado(p, 'pdf_url_ajeno');
     p.db.cambiar(ID, { pdf_url: p.a.url });
@@ -344,16 +345,23 @@ describe('siempre la apertura original', () => {
     expect(p.doc().unificacion.apertura.storage_path).toBe(p.a.ruta);
   });
 
-  it.each([
-    ['fecha_cierre_servidor', 'fecha_cierre_servidor'],
-    ['fecha_cierre_dispositivo', 'fecha_cierre_dispositivo'],
-  ])('la hora del cierre sale de %s antes que del PDF', async (_n, campo) => {
+  it.each(['fecha_cierre_servidor', 'fecha_cierre_dispositivo'])(
+    'una %s posterior al PDF de cierre no admite lo subido después de él',
+    async (campo) => {
+      const p = await permiso();
+      const nueva = await reemplazar(p, { antesDelCierre: false });
+      p.db.cambiar(ID, { [campo]: p.creado(nueva) + 1000 });
+      await p.correr();
+      expect(p.doc().unificacion.apertura.storage_path).toBe(p.a.ruta);
+    },
+  );
+
+  it('fecha_cierre_servidor anterior al PDF de cierre manda', async () => {
     const p = await permiso();
-    const nueva = await reemplazar(p, { antesDelCierre: false });
-    // El cierre ocurrió después de la corrección, aunque su PDF sea anterior (cola).
-    p.db.cambiar(ID, { [campo]: p.creado(nueva) + 1000 });
+    const nueva = await reemplazar(p, { antesDelCierre: true });
+    p.db.cambiar(ID, { fecha_cierre_servidor: p.creado(nueva) - 1 });
     await p.correr();
-    expect(p.doc().unificacion.apertura.storage_path).toBe(nueva.ruta);
+    expect(p.doc().unificacion.apertura.storage_path).toBe(p.a.ruta);
   });
 
   it('ninguna apertura anterior al cierre: revisar sin unir', async () => {
