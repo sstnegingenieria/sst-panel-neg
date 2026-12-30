@@ -340,3 +340,53 @@ describe('N4: una versión inservible no bloquea a la vigente', () => {
     expect((await p.correr()).razon).toBe('ruta_invalida');
   });
 });
+
+describe('F1: un aviso no da por juzgada a la vigente nueva', () => {
+  /** Unificado con la original; llega una corrección subida antes del cierre. */
+  async function llegaCorreccion() {
+    const p = await permiso();
+    await p.correr();
+    const antes = p.doc();
+    const nueva = await conHora(p, T + HORA);
+    p.db.cambiar(ID, { ...p.vigente(nueva), versiones_apertura: [p.version(p.a, 'reemplazada_por_correccion')] });
+    return { p, nueva, antes };
+  }
+
+  /** Cada causa impide usar la nueva y devuelve cómo se resuelve. */
+  const causas = {
+    origen_no_encontrado: ({ p, nueva }) => {
+      const { metadata } = p.almacen;
+      p.almacen.metadata = async (r) => (r === nueva.ruta ? null : metadata.call(p.almacen, r));
+      return () => { p.almacen.metadata = metadata; };
+    },
+    pdf_ilegible: async ({ p, nueva }) => {
+      p.almacen.subir(nueva.ruta, Buffer.from('%PDF-1.7 cortado'), 'tk', T + HORA);
+      const bytes = await apertura('completa', '— EN DOCUMENTO APARTE', 5);
+      return () => { p.almacen.subir(nueva.ruta, bytes, 'tk', T + HORA); };
+    },
+    pdf_url_ajeno: async ({ p, nueva }) => {
+      const otro = p.almacen.subir(ruta('otra_cosa'), await completo(), 'tk', T + 2 * HORA);
+      p.db.cambiar(ID, { pdf_url: otro.url });
+      return () => { p.db.cambiar(ID, { pdf_url: nueva.url }); };
+    },
+  };
+
+  it.each(Object.keys(causas))('%s: el aviso sigue mientras siga la causa', async (motivo) => {
+    const caso = await llegaCorreccion();
+    const { p, nueva, antes } = caso;
+    const resolver = await causas[motivo](caso);
+
+    for (const vuelta of [1, 2]) {
+      await p.correr();
+      expect(p.doc().unificacion.aviso, `vuelta ${vuelta}`).toMatchObject({ motivo });
+      expect(usada(p)).toBe(p.a.ruta);
+      expect(p.doc().pdf_unificado_url).toBe(antes.pdf_unificado_url);
+    }
+
+    resolver();
+    await p.correr();
+    expect(usada(p)).toBe(nueva.ruta);
+    expect(p.doc().unificacion.aviso).toBeUndefined();
+    expect((await p.correr()).enlazado).toBe(false);
+  });
+});

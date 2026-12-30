@@ -7,7 +7,7 @@ import type { Obra } from './ObrasTable'
 import { getEstadoGeo } from '../utils/geo'
 import { SeccionCierrePermiso } from './CierrePermiso'
 import {
-  documentosPdfDe, avisoPdfCierre, estadoUnificacion, MOTIVOS_UNIFICACION,
+  documentosPdfDe, avisoPdfCierre, estadoUnificacion, sinPdfCierreEnRegistro, MOTIVOS_UNIFICACION,
 } from '../types/formulario'
 
 interface Props {
@@ -349,15 +349,21 @@ function AvisoUnificacion({ f }: { f: Formulario }) {
       </p>
     )
   }
-  if (estado === 'vigente' && f.unificacion?.aperturaDescartada) {
-    return (
-      <p role="status" className={`${caja} bg-amber-50 border-amber-200 text-amber-800`}>
-        <strong>El permiso completo usa la apertura original.</strong> Hay una apertura refirmada
-        o generada después del cierre que no se incluyó.
-      </p>
-    )
-  }
-  return null
+  if (estado !== 'vigente') return null
+  const descartada = !!f.unificacion?.aperturaDescartada
+  const sinCierre = sinPdfCierreEnRegistro(f)
+  if (!descartada && !sinCierre) return null
+  return (
+    <p role="status" className={`${caja} bg-amber-50 border-amber-200 text-amber-800`}>
+      {descartada && (
+        <>
+          <strong>El permiso completo usa la apertura original.</strong> Hay otro documento que no
+          se incluyó: está refirmado o no consta que sea anterior al cierre.{' '}
+        </>
+      )}
+      {sinCierre && 'El registro ya no trae el PDF de cierre; el permiso completo conserva el que se unió.'}
+    </p>
+  )
 }
 
 /** El principal con visor; los soportes del permiso completo, como enlaces. */

@@ -160,7 +160,9 @@ async function evaluar({ id, datos, almacen, bucket, hostEmulador }) {
       usada = enDocumento ?? { url, ruta, vigente: false, refirmada: false, relegada: false };
     }
   }
-  const mismaVigente = !!usada && (previa.apertura_vigente_url ?? null) === vigente.url;
+  // La última vigente que de verdad se juzgó. `apertura_vigente_url` no sirve:
+  // un aviso la actualiza aunque la nueva no se haya podido usar ni descartar.
+  const mismaVigente = !!usada && (previa.apertura_juzgada_url ?? null) === vigente.url;
   const conservar = (motivo, detalle) =>
     avisar(datos, { aviso: { motivo, detalle }, aperturaVigenteUrl, descartadas });
   const marca = (motivo, detalle, claveRutas = sinGeneraciones) => (usada

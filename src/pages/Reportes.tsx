@@ -6,7 +6,7 @@ import { Formulario, TIPO_LABELS, normalizarDoc } from '../components/RegistrosT
 import StatCard from '../components/StatCard'
 import * as XLSX from 'xlsx'
 import {
-  documentosPdfDe, estadoUnificacion, MOTIVOS_UNIFICACION,
+  documentosPdfDe, estadoUnificacion, sinPdfCierreEnRegistro, MOTIVOS_UNIFICACION,
 } from '../types/formulario'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -28,8 +28,9 @@ function fmtHora(iso?: string) {
 function textoUnificacion(f: Formulario) {
   switch (estadoUnificacion(f)) {
     case 'vigente':
+      if (sinPdfCierreEnRegistro(f)) return 'Unificado (el registro ya no trae el PDF de cierre)'
       return f.unificacion?.aperturaDescartada
-        ? 'Unificado con la apertura original (hay una posterior al cierre)'
+        ? 'Unificado con la apertura original (hay un documento no incluido)'
         : 'Unificado'
     case 'en_proceso':
       return 'En proceso'
@@ -46,7 +47,7 @@ function columnasPdf(f: Formulario) {
   return {
     'PDF del permiso':       (unificado ? f.pdf_unificado_url : f.pdf_url) ?? '',
     'Soporte apertura':      (unificado ? f.unificacion?.aperturaUrl : f.pdf_apertura_url) ?? '',
-    'Soporte cierre':        f.pdf_cierre_url ?? '',
+    'Soporte cierre':        (unificado && sinPdfCierreEnRegistro(f) ? f.unificacion?.cierreUrl : f.pdf_cierre_url) ?? '',
     'Estado de unificación': textoUnificacion(f),
     'SHA-256':               (unificado ? f.pdf_unificado_sha256 : undefined) ?? '',
   }

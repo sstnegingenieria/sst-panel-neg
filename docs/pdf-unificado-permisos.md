@@ -9,7 +9,7 @@ las páginas. `pdf_url` y `revision_sst` no se tocan.
 | campo | contenido |
 |---|---|
 | `pdf_unificado_url`, `pdf_unificado_storage_path`, `pdf_unificado_sha256` | el permiso completo (solo en estado `ok`) |
-| `unificacion` | `estado` (`ok` \| `revisar`), `motivo`, claves, versión del algoritmo, fecha, apertura y cierre usados (ruta, generación, SHA-256, páginas), `apertura_vigente_url`, `aperturas_descartadas`, `sello`, `aviso` |
+| `unificacion` | `estado` (`ok` \| `revisar`), `motivo`, claves, versión del algoritmo, fecha, apertura y cierre usados (ruta, generación, SHA-256, páginas), `apertura_vigente_url`, `apertura_juzgada_url`, `aperturas_descartadas`, `sello`, `aviso` |
 | `unificacion_historial` | las 20 evaluaciones anteriores |
 
 Ningún cliente puede escribir estos campos (reglas, PR aparte).
@@ -53,8 +53,15 @@ cambien las fechas del documento o la quiten de `versiones_apertura`. Solo la
 reemplazan:
 
 - que la marquen `refirmada: true` (se rehace con las que queden), o
-- una `pdf_apertura_url` **nueva** que pase las reglas de arriba (una corrección
-  anterior al cierre que llegó tarde).
+- una `pdf_apertura_url` **nueva** que pase las reglas de arriba. Sirve para una
+  corrección anterior al cierre cuyo enlace llega tarde al documento, **solo si
+  su PDF ya había subido a Storage antes del tope**: si sube después (quedó en la
+  cola sin señal hasta después del cierre), no entra.
+
+Una vigente nueva que no se puede usar (no se deja leer, está cortada o
+`pdf_url` apunta a otra cosa) no cuenta como juzgada: el aviso sigue y se vuelve
+a mirar en la siguiente escritura (`unificacion.apertura_juzgada_url` guarda la
+última que sí se juzgó).
 
 Lo demás solo se anota en `unificacion.aviso = {motivo, detalle}`:
 `falta_cierre` (el documento ya no trae el PDF de cierre), `pdf_url_ajeno`,
@@ -142,7 +149,7 @@ npx firebase emulators:exec --project demo-neg --only firestore,storage "node fu
 
 Corrida del 29-dic-2026: 36 permisos (165 MiB de PDF), sin errores ni
 reescrituras; el más lento 2,8 s de 120 s. La memoria pico varía entre corridas:
-de 245 a **310 MiB** de 512 (39 % de margen en la peor). Peor caso sintético
+de 245 a **331 MiB** de 512 (35 % de margen en la peor). Peor caso sintético
 (dos PDF de casi 25 MB): hasta 8,1 s y 299 MiB (42 % de margen). La memoria
 queda por encima de la mitad.
 

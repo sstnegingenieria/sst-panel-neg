@@ -94,6 +94,25 @@ describe('Reportes — permiso unificado', () => {
     expect(enlaces('Por revisar')).toEqual([['Apertura', 'https://x/a'], ['Cierre', 'https://x/c']])
   })
 
+  it('sin el cierre en el documento, el completo se sigue mostrando como tal', async () => {
+    estado.docs = [{
+      id: 'sin', data: f('Sin cierre', {
+        ...unificado, pdf_cierre_url: null,
+        unificacion: { ...unificacion, aviso: { motivo: 'falta_cierre', detalle: null } },
+      }),
+    }]
+    render(<Reportes />)
+    await waitFor(() => expect(screen.getByRole('table')).toBeInTheDocument())
+    expect(enlaces('Sin cierre')).toEqual([
+      ['Permiso completo', 'https://x/todo'], ['Apertura', 'https://x/a'], ['Cierre', 'https://x/c'],
+    ])
+    fireEvent.click(screen.getByText(/Excel \(\.xlsx\)/))
+    expect(estado.hojas[0][0]).toMatchObject({
+      'Soporte cierre': 'https://x/c',
+      'Estado de unificación': 'Unificado (el registro ya no trae el PDF de cierre)',
+    })
+  })
+
   it('el Excel lleva estado de unificación y SHA-256', async () => {
     render(<Reportes />)
     await waitFor(() => expect(screen.getByRole('table')).toBeInTheDocument())

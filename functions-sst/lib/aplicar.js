@@ -67,6 +67,9 @@ function camposDelPlan(datos, plan, subida, { fecha, borrar }) {
         motivo: null,
         clave: plan.clave,
         sello: plan.sello,
+        // Solo al unir: la vigente quedó usada o descartada por las reglas. Un
+        // aviso conserva el valor anterior.
+        apertura_juzgada_url: plan.aperturaVigenteUrl,
         apertura: { ...plan.apertura, copia_storage_path: subida.copias.apertura },
         cierre: { ...plan.cierre, copia_storage_path: subida.copias.cierre },
       }
