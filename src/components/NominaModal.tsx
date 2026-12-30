@@ -18,6 +18,7 @@ import { doc, getDoc, setDoc, updateDoc, Timestamp } from 'firebase/firestore'
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage'
 import { db, storage } from '../firebase/config'
 import Modal from './shared/Modal'
+import { urlDocumento } from '../utils/documentosUsuario'
 import { toast } from './shared/Toast'
 import { useAuth } from '../contexts/AuthContext'
 import { getDocEstado, estadoLabel, estadoClasses, formatFechaVenc } from '../utils/vencimiento'
@@ -415,6 +416,9 @@ function BotonesCuenta({ t, acciones }: { t: Tecnico; acciones: AccionesCuenta }
 /** El bloque "Cuenta en la app" de la ficha. `cuenta === undefined` = el
  *  caller no trajo cuentas (no se pinta nada); `null` = sin cuenta. */
 function CuentaEnApp({ cuenta, acciones }: { cuenta: Tecnico | null; acciones?: AccionesCuenta }) {
+  const cedula = cuenta ? urlDocumento(cuenta, 'cedula_url') : undefined
+  const segSocial = cuenta ? urlDocumento(cuenta, 'seguridad_social_url') : undefined
+  const curso = cuenta ? urlDocumento(cuenta, 'curso_alturas_url') : undefined
   return (
     <div className="rounded border border-gray-200 bg-white px-2.5 py-2 space-y-1.5">
       <p className="text-[11px] font-semibold text-gray-700">📱 Cuenta en la app</p>
@@ -439,12 +443,12 @@ function CuentaEnApp({ cuenta, acciones }: { cuenta: Tecnico | null; acciones?: 
             </p>
           )}
           <p className="text-[10px] text-gray-400">{cuenta.email}</p>
-          {(cuenta.cedula_url || cuenta.seguridad_social_url || cuenta.curso_alturas_url) && (
+          {(cedula || segSocial || curso) && (
             <p className="text-[10px] text-gray-500">
               Subidos desde la app:{' '}
-              {cuenta.cedula_url && <a className="text-brand-700 underline underline-offset-2 mr-2" href={cuenta.cedula_url} target="_blank" rel="noreferrer">cédula</a>}
-              {cuenta.seguridad_social_url && <a className="text-brand-700 underline underline-offset-2 mr-2" href={cuenta.seguridad_social_url} target="_blank" rel="noreferrer">seguridad social</a>}
-              {cuenta.curso_alturas_url && <a className="text-brand-700 underline underline-offset-2" href={cuenta.curso_alturas_url} target="_blank" rel="noreferrer">curso de alturas</a>}
+              {cedula && <a className="text-brand-700 underline underline-offset-2 mr-2" href={cedula} target="_blank" rel="noreferrer">cédula</a>}
+              {segSocial && <a className="text-brand-700 underline underline-offset-2 mr-2" href={segSocial} target="_blank" rel="noreferrer">seguridad social</a>}
+              {curso && <a className="text-brand-700 underline underline-offset-2" href={curso} target="_blank" rel="noreferrer">curso de alturas</a>}
             </p>
           )}
           {acciones && <BotonesCuenta t={cuenta} acciones={acciones} />}
