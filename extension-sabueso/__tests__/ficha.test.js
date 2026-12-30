@@ -1,4 +1,4 @@
-// La estructura de estos HTML es INVENTADA: no hay muestra de una ficha real.
+// HTML armado a mano: se copian la forma y las etiquetas de una ficha, no datos.
 import { describe, expect, it } from 'vitest';
 import { leerFicha } from '../lib/ficha.js';
 import { aDocumento } from './ayudas.js';
@@ -41,6 +41,37 @@ describe('leerFicha', () => {
     expect(ficha(limitacion(null)).limitado_mipyme).toBeNull();
     expect(ficha(par('Limitación de todo el proceso a MiPymes', 'Sí No')).limitado_mipyme).toBeNull();
   });
+  // La forma vista en fichas reales: el adjudicado va en la tabla de publicidad
+  // y la firma, en el cronograma.
+  const AHORA = new Date('2026-12-29T22:00:00-05:00');
+  const leer = (filas) => leerFicha(aDocumento(`<table>${filas}</table>`), 'CO1.NTC.9000002', AHORA).ficha;
+  const TIPO = par('Tipo de proceso', 'Contratación régimen especial');
+
+  it('con proveedor adjudicado: dice que sí y el nombre no sale', () => {
+    const f = leer(TIPO + '<tr><td>Proveedor adjudicado</td><td>PERSONA DE PRUEBA SAS</td><td></td></tr>');
+    expect(f).toMatchObject({ tipo_proceso: 'Contratación régimen especial', adjudicado: true });
+    expect(JSON.stringify(f)).not.toContain('PERSONA DE PRUEBA');
+  });
+
+  it('contrato firmado solo cuenta la «Fecha de Firma del Contrato» ya pasada', () => {
+    const firma = (etiqueta, fecha) => leer(TIPO + par(etiqueta, fecha)).contrato_firmado;
+    expect(firma('Fecha de Firma del Contrato', '9/11/2026 12:00:00 PM ((UTC-05:00) Bogotá)')).toBe(true);
+    expect(firma('Fecha de Firma del Contrato', '9/02/2027 12:00:00 PM')).toBe(false);
+    // En un proceso abierto es la fecha PREVISTA, no un hecho.
+    expect(firma('Firma del Contrato', '8/02/2026')).toBe(false);
+  });
+
+  it('el cierre sale de «Presentación de Ofertas», aunque traiga la cuenta regresiva', () => {
+    const f = leer(TIPO + par('Presentación de Ofertas', '26 días para terminar (25/01/2027 8:00:00 AM((UTC-05:00) Bogotá))'));
+    expect(f).toMatchObject({ cierre_iso: '2027-01-25T08:00:00-05:00', adjudicado: false, contrato_firmado: false });
+  });
+
+  it('una página que no se reconoce no afirma que no haya adjudicado', () => {
+    expect(leer(par('Otra cosa', 'x'))).toMatchObject({
+      tipo_proceso: null, adjudicado: null, contrato_firmado: null, cierre_iso: null,
+    });
+  });
+
   it('captcha en la ficha', () => {
     expect(leerFicha(aDocumento('<div class="g-recaptcha"></div>'), 'x')).toEqual({ captcha: true });
   });

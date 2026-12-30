@@ -11,11 +11,19 @@ import { describe, it, expect } from 'vitest'
 import {
   MAX_FILAS_LOTE, noticeUidValido, urlFichaDe, validarFila, noticeUidDeUrl,
   claveEntidadReferencia, indicePorNoticeUid, planearLote,
-  PISO_MINIMO_COP, PISO_MAXIMO_COP, MAX_FICHAS_TURNO, LA_FICHA_DECIDE_EL_PISO,
+  PISO_MINIMO_COP, MAX_FICHAS_TURNO, LA_FICHA_DECIDE_EL_PISO, fechasPorActualizar,
   desdeDelLote, fichasDelMensaje,
-  type DocExistente, type LoteCrudo,
+  type DocExistente, type LoteCrudo, type FichasLeidas, type IndiceBandeja,
 } from '../puertaLote'
-import { PISO_POR_ZONA_COP } from '../semaforo'
+import { PISO_POR_ZONA_COP, umbralMipyme } from '../semaforo'
+
+/** El reloj de las pruebas, fijo: el plazo y el umbral dependen del día. */
+const AHORA = new Date('2026-12-29T22:12:00-05:00')
+const UMBRAL = umbralMipyme(2026).valor
+
+function planear(l: LoteCrudo, b: IndiceBandeja, f: FichasLeidas = {}) {
+  return planearLote(l, b, f, AHORA)
+}
 
 const BANDEJA_VACIA = indicePorNoticeUid([])
 
@@ -39,6 +47,7 @@ function fila(extra: Record<string, unknown> = {}) {
     fase: 'Presentación de oferta',
     estado: 'Publicado',
     publicacion_iso: '2026-12-23T15:21:00-05:00',
+    ofertas_desde_iso: '2027-01-15T12:00:00-05:00',
     cuantia_cop: 85_000_000,
     palabra_origen: 'mantenimiento',
     url_ficha: 'https://community.secop.gov.co/Public/…',
@@ -177,7 +186,7 @@ describe('puerta · los dos identificadores y el puente', () => {
         + 'OpportunityDetail/Index?noticeUID=CO1.NTC.11408169',
       objeto: OBJ, estado: 'detectada',
     }])
-    const p = planearLote(lote([fila()]), bandeja)
+    const p = planear(lote([fila()]), bandeja)
     expect(p.ya_estaban).toBe(1)
     expect(p.nuevos).toBe(0)
     expect(p.renglones[0].ya_estaba_en).toBe('secop_mc_100_2026_ab12cd34')
@@ -191,9 +200,9 @@ describe('puerta · los dos identificadores y el puente', () => {
       entidad: 'Alcaldía de Chía', url_proceso: null,
       objeto: OBJ, estado: 'detectada',
     }])
-    const p = planearLote(lote([fila()]), bandeja)
+    const p = planear(lote([fila()]), bandeja)
     expect(p.ya_estaban).toBe(1)
-    expect(p.renglones[0].motivo).toContain('entidad y número')
+    expect(p.renglones[0].motivo).toContain('ya está en la bandeja')
   })
 
   it('la clave de respaldo ignora tildes y mayúsculas', () => {
@@ -216,7 +225,7 @@ describe('puerta · los dos identificadores y el puente', () => {
       id: 'viejo', numero_proceso: 'MC-100-2026.', entidad: 'ALCALDIA DE CHIA',
       url_proceso: null, objeto: OBJ, estado: 'detectada',
     }])
-    const p = planearLote(lote([fila()]), bandeja)
+    const p = planear(lote([fila()]), bandeja)
     expect(p.ya_estaban).toBe(1)
     expect(p.renglones[0].ya_estaba_en).toBe('viejo')
   })
@@ -235,48 +244,95 @@ describe('puerta · los dos identificadores y el puente', () => {
         url_proceso: null, objeto: OBJ, estado: 'detectada',
       },
     ])
-    const p = planearLote(lote([fila()]), bandeja)
+    const p = planear(lote([fila()]), bandeja)
     expect(p.ya_estaban).toBe(1)
     expect(p.nuevos).toBe(0)
     expect(p.renglones[0].ya_estaba_en).toBe('a')
   })
 
-  it('pero si los dos candidatos NO dicen lo mismo, va a verificar', () => {
-    // El matiz que el relevo aceptó: refrescar uno de dos se acepta solo
-    // cuando el objeto es idéntico. Si difieren, decide una persona.
-    const bandeja = indicePorNoticeUid([
-      {
-        id: 'a', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA',
-        url_proceso: null, objeto: OBJ, estado: 'detectada',
-      },
-      {
-        id: 'b', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA',
-        url_proceso: null, objeto: 'SUMINISTRO DE PAPELERIA', estado: 'detectada',
-      },
-    ])
-    const p = planearLote(lote([fila()]), bandeja)
+  it('aunque los dos candidatos NO digan lo mismo, «ya estaba»: no se duplica', () => {
+    const doc = (id: string, objeto: string, estado: DocExistente['estado']) => ({
+      id, numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA',
+      url_proceso: null, objeto, estado,
+    })
+    const p = planear(lote([fila()]), indicePorNoticeUid([
+      doc('a', 'SUMINISTRO DE PAPELERIA', 'detectada'),
+      doc('b', OBJ, 'en_preparacion'),
+    ]))
     expect(p.nuevos).toBe(0)
-    expect(p.ya_estaban).toBe(0)
-    expect(p.renglones[0].destino).toBe('por_verificar')
-    expect(p.renglones[0].motivo).toContain('no es el mismo en todos')
+    expect(p.ya_estaban).toBe(1)
+    // Manda el vivo que dice lo mismo, y se avisa que hay más.
+    expect(p.renglones[0].ya_estaba_en).toBe('b')
+    expect(p.renglones[0].motivo).toContain('hay 2 con esa entidad y ese número')
   })
 
-  it('con dos iguales la puerta lo DICE, pero no toca el otro documento', () => {
-    // La puerta solo crea. Señalar el repetido es del radar, que mantiene la
-    // colección; acá se dice en el renglón, que es lo que la persona ve.
-    const bandeja = indicePorNoticeUid([
-      {
-        id: 'a', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA',
-        url_proceso: null, objeto: OBJ, estado: 'detectada',
-      },
-      {
-        id: 'b', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA',
-        url_proceso: null, objeto: OBJ, estado: 'en_preparacion',
-      },
+  it('mismo número con otro objeto: «ya estaba», y lo dice', () => {
+    const p = planear(lote([fila()]), indicePorNoticeUid([{
+      id: 'a', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA',
+      url_proceso: null, objeto: 'SUMINISTRO DE PAPELERIA', estado: 'detectada',
+    }]))
+    expect(p.ya_estaban).toBe(1)
+    expect(p.renglones[0].motivo).toContain('el objeto no dice lo mismo')
+  })
+
+  it('el objeto guardado con la fase entre paréntesis es el mismo objeto', () => {
+    // Así los escribe el radar, y por eso salían como «posible duplicado» de
+    // su propio número.
+    const p = planear(lote([fila()]), indicePorNoticeUid([{
+      id: 'radar', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA',
+      url_proceso: null, objeto: `${OBJ} (Manifestación de interés (Menor Cuantía))`,
+      estado: 'detectada',
+    }]))
+    expect(p.nuevos).toBe(0)
+    expect(p.ya_estaban).toBe(1)
+    expect(p.renglones[0].motivo).not.toContain('el objeto no dice lo mismo')
+  })
+
+  it.each([
+    ['descartada', 'descartado'],
+    ['perdida', 'cerrado'],
+  ] as const)('estando %s tampoco nace de nuevo', (estado, palabra) => {
+    const p = planear(lote([fila()]), indicePorNoticeUid([{
+      id: 'viejo', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA',
+      url_proceso: null, objeto: OBJ, estado,
+    }]))
+    expect(p.nuevos).toBe(0)
+    expect(p.ya_estaban).toBe(1)
+    expect(p.renglones[0].motivo).toContain(palabra)
+  })
+
+  it('vencido y con plazo nuevo: lo dice, propone retomarlo y corre la fecha', () => {
+    const p = planear(lote([fila()]), indicePorNoticeUid([{
+      id: 'v', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA',
+      url_proceso: null, objeto: OBJ, estado: 'detectada',
+      cierre_iso: '2026-12-01T15:00:00.000Z',
+    }]))
+    expect(p.renglones[0].motivo).toContain('vencido')
+    expect(p.renglones[0].motivo).toContain('vuelve a tener plazo')
+    expect(p.renglones[0].motivo).toContain('15 de enero de 2027')
+    expect(fechasPorActualizar(p)).toEqual([
+      { id: 'v', ahora: '2027-01-15T17:00:00.000Z' },
     ])
-    const p = planearLote(lote([fila()]), bandeja)
-    expect(p.renglones[0].motivo).toContain('el radar señalará los repetidos')
-    expect(p.renglones[0].ya_estaba_en).toBe('a')
+  })
+
+  it('un plazo ANTERIOR al guardado se muestra y no se escribe', () => {
+    const p = planear(lote([fila()]), indicePorNoticeUid([{
+      id: 'v', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA',
+      url_proceso: null, objeto: OBJ, estado: 'detectada',
+      cierre_iso: '2027-02-01T15:00:00.000Z',
+    }]))
+    expect(p.renglones[0].motivo).toContain('no se cambia')
+    expect(fechasPorActualizar(p)).toEqual([])
+  })
+
+  it('el mismo plazo no es una novedad', () => {
+    const p = planear(lote([fila()]), indicePorNoticeUid([{
+      id: 'v', numero_proceso: 'MC-100-2026', entidad: 'ALCALDIA DE CHIA',
+      url_proceso: null, objeto: OBJ, estado: 'detectada',
+      cierre_iso: '2027-01-15T17:00:00.000Z',
+    }]))
+    expect(fechasPorActualizar(p)).toEqual([])
+    expect(p.renglones[0].fecha_nueva).toBeNull()
   })
 
   it('el NTC manda sobre el respaldo cuando los dos hablan', () => {
@@ -291,21 +347,21 @@ describe('puerta · los dos identificadores y el puente', () => {
         url_proceso: null, objeto: OBJ, estado: 'detectada',
       },
     ])
-    const p = planearLote(lote([fila()]), bandeja)
+    const p = planear(lote([fila()]), bandeja)
     expect(p.renglones[0].ya_estaba_en).toBe('el_bueno')
   })
 })
 
 describe('puerta · el plan, fila por fila', () => {
   it('una licitación del oficio NACE', () => {
-    const p = planearLote(lote([fila()]), BANDEJA_VACIA)
+    const p = planear(lote([fila()]), BANDEJA_VACIA)
     expect(p.nuevos).toBe(1)
     expect(p.renglones[0].destino).toBe('nace')
     expect(p.renglones[0].motivo).toBeNull()
   })
 
   it('el filtro por objeto es EL MISMO del radar', () => {
-    const p = planearLote(lote([
+    const p = planear(lote([
       fila({ descripcion: 'MANTENIMIENTO DE ASCENSORES DEL PALACIO MUNICIPAL' }),
     ]), BANDEJA_VACIA)
     expect(p.excluidos).toBe(1)
@@ -314,15 +370,24 @@ describe('puerta · el plan, fila por fila', () => {
   })
 
   it('la interventoría entra marcada, nunca excluida', () => {
-    const p = planearLote(lote([
-      fila({ descripcion: 'INTERVENTORIA AL MEJORAMIENTO DE LA MALLA VIAL DEL MUNICIPIO' }),
+    const p = planear(lote([
+      fila({ descripcion: 'INTERVENTORIA A LAS OBRAS DE LA PLAZA DE MERCADO' }),
     ]), BANDEJA_VACIA)
     expect(p.nuevos).toBe(1)
     expect(p.renglones[0].es_interventoria).toBe(true)
   })
 
+  it('la interventoría de vías la decide una persona', () => {
+    const p = planear(lote([
+      fila({ descripcion: 'INTERVENTORIA AL MEJORAMIENTO DE LA MALLA VIAL DEL MUNICIPIO' }),
+    ]), BANDEJA_VACIA)
+    expect(p.nuevos).toBe(0)
+    expect(p.por_verificar).toBe(1)
+    expect(p.renglones[0].es_interventoria).toBe(true)
+  })
+
   it('el objeto ilegible va a verificar, no al Radar', () => {
-    const p = planearLote(lote([fila({ descripcion: 'LICITACION PUBLICA' })]), BANDEJA_VACIA)
+    const p = planear(lote([fila({ descripcion: 'LICITACION PUBLICA' })]), BANDEJA_VACIA)
     expect(p.por_verificar).toBe(1)
     expect(p.nuevos).toBe(0)
   })
@@ -330,7 +395,7 @@ describe('puerta · el plan, fila por fila', () => {
   it('bajo el piso de presupuesto se excluye, con la cifra en el motivo', () => {
     // La entidad de la fila es la Alcaldía de Chía: la zona SÍ se sabe
     // (Cundinamarca, piso $20M) y el motivo lo dice completo.
-    const p = planearLote(lote([fila({ cuantia_cop: 12_000_000 })]), BANDEJA_VACIA)
+    const p = planear(lote([fila({ cuantia_cop: 12_000_000 })]), BANDEJA_VACIA)
     expect(p.excluidos).toBe(1)
     expect(p.renglones[0].motivo).toContain('piso de 20.000.000')
     expect(p.renglones[0].motivo).toContain('Cundinamarca')
@@ -345,18 +410,16 @@ describe('puerta · el plan, fila por fila', () => {
   // puede decidir sola en los dos extremos, y la banda del medio es de la
   // persona que revisa el plan.
   describe('A0 — los dos pisos y la banda de duda', () => {
-    it('los dos pisos salen de PISO_POR_ZONA_COP, no de números a mano', () => {
+    it('el piso mínimo sale de PISO_POR_ZONA_COP, no de un número a mano', () => {
       // Si mañana una zona cambia su piso, la banda se mueve sola. Este test
       // es el que impide que alguien «arregle» eso cableando 20 y 80.
       const pisos = Object.values(PISO_POR_ZONA_COP).filter(v => v > 0)
       expect(PISO_MINIMO_COP).toBe(Math.min(...pisos))
-      expect(PISO_MAXIMO_COP).toBe(Math.max(...pisos))
-      expect(PISO_MINIMO_COP).toBeLessThan(PISO_MAXIMO_COP)
     })
 
     it('bajo el piso MÁS BAJO se excluye: ninguna zona lo admitiría', () => {
       // SIN zona: una entidad del orden nacional no dice dónde queda nada.
-      const p = planearLote(
+      const p = planear(
         lote([fila({ cuantia_cop: PISO_MINIMO_COP - 1, entidad: SIN_LUGAR })]),
         BANDEJA_VACIA)
       expect(p.excluidos).toBe(1)
@@ -367,7 +430,7 @@ describe('puerta · el plan, fila por fila', () => {
       // $30M entra en Cundinamarca y no nace en Antioquia. Sin departamento,
       // excluirlo sería botar trabajo real y admitirlo sería crear un
       // documento que el radar nunca habría creado.
-      const p = planearLote(
+      const p = planear(
         lote([fila({ cuantia_cop: 30_000_000, entidad: SIN_LUGAR })]), BANDEJA_VACIA)
       expect(p.por_verificar).toBe(1)
       expect(p.excluidos).toBe(0)
@@ -380,32 +443,43 @@ describe('puerta · el plan, fila por fila', () => {
       // La asimetría de A0: el umbral MiPyme es estrictamente mayor, pero el
       // piso se dijo como «desde». Exactamente $20M no está bajo el piso —
       // sin zona queda en la banda de duda, que es otra cosa.
-      const p = planearLote(
+      const p = planear(
         lote([fila({ cuantia_cop: PISO_MINIMO_COP, entidad: SIN_LUGAR })]),
         BANDEJA_VACIA)
       expect(p.excluidos).toBe(0)
       expect(p.por_verificar).toBe(1)
     })
 
-    it('desde el piso MÁS ALTO entra sin dudar: lo decide el objeto', () => {
-      const p = planearLote(
-        lote([fila({ cuantia_cop: PISO_MAXIMO_COP })]), BANDEJA_VACIA)
-      expect(p.nuevos).toBe(1)
-      expect(p.por_verificar).toBe(0)
+    it('sin zona, la duda llega hasta el umbral MiPyme y no hasta $80M', () => {
+      const de = (cuantia_cop: number) => planear(
+        lote([fila({ cuantia_cop, entidad: SIN_LUGAR })]), BANDEJA_VACIA)
+      expect(de(80_000_000).por_verificar).toBe(1)
+      expect(de(UMBRAL).por_verificar).toBe(1)
+      expect(de(UMBRAL + 1).nuevos).toBe(1)
     })
+
+    it('en el resto del país hay que SUPERAR el umbral', () => {
+      const de = (cuantia_cop: number | null) => planear(
+        lote([fila({ cuantia_cop, entidad: 'MUNICIPIO DE PASTO' })]), BANDEJA_VACIA)
+      expect(de(UMBRAL).excluidos).toBe(1)
+      expect(de(UMBRAL).renglones[0].motivo).toContain('umbral MiPyme')
+      expect(de(UMBRAL + 1).nuevos).toBe(1)
+      expect(de(null).por_verificar).toBe(1)
+    })
+
 
     it('con la zona conocida se aplica SU piso: $30M en Chía NACE', () => {
       // Lo que cambió el 27-dic-2026 (D). Antes toda la franja de $20 a $80
       // millones iba a «Por verificar» aunque el nombre de la entidad
       // dijera clarísimo dónde queda.
-      const p = planearLote(lote([fila({ cuantia_cop: 30_000_000 })]), BANDEJA_VACIA)
+      const p = planear(lote([fila({ cuantia_cop: 30_000_000 })]), BANDEJA_VACIA)
       expect(p.nuevos).toBe(1)
       expect(p.por_verificar).toBe(0)
       expect(p.renglones[0].departamento).toBe('Cundinamarca')
     })
 
     it('los mismos $30M en Antioquia NO nacen: su piso es $80M', () => {
-      const p = planearLote(
+      const p = planear(
         lote([fila({ cuantia_cop: 30_000_000, entidad: 'MUNICIPIO DE TURBO' })]),
         BANDEJA_VACIA)
       expect(p.excluidos).toBe(1)
@@ -413,71 +487,69 @@ describe('puerta · el plan, fila por fila', () => {
       expect(p.renglones[0].motivo).toContain('Antioquia')
     })
 
-    it('la ficha manda sobre la entidad', () => {
-      // La dirección de ejecución dice dónde se hace el trabajo; el nombre de
-      // la entidad, dónde queda la entidad. Con las dos, gana la primera.
-      const p = planearLote(
-        lote([fila({ cuantia_cop: 30_000_000 })]), BANDEJA_VACIA,
-        { 'CO1.NTC.11408169': { direccion_ejecucion: 'Calle 50 # 10-20, Medellín' } },
-      )
-      expect(p.renglones[0].departamento).toBe('Antioquia')
-    })
-
-    it('una zona leída SOLO en la ficha no descarta sola: queda por verificar', () => {
-      // El interruptor `LA_FICHA_DECIDE_EL_PISO` (82, 27-dic-2026): el lector
-      // de fichas todavía no se ha comparado contra una ficha real, así que
-      // una dirección mal leída no puede sacar un proceso en silencio.
+    it('la dirección de la ficha va de última: suele ser la sede', () => {
+      const medellin = {
+        'CO1.NTC.11408169': { direccion_ejecucion: 'Calle 50 # 10-20, Medellín' },
+      }
+      // Con la entidad clara, la ficha no la contradice.
+      const conEntidad = planear(
+        lote([fila({ cuantia_cop: 30_000_000 })]), BANDEJA_VACIA, medellin)
+      expect(conEntidad.renglones[0].departamento).toBe('Cundinamarca')
+      // Sola, no decide: ni descarta ni admite hasta el umbral.
       expect(LA_FICHA_DECIDE_EL_PISO).toBe(false)
-      const p = planearLote(
-        lote([fila({ cuantia_cop: 30_000_000 })]), BANDEJA_VACIA,
-        { 'CO1.NTC.11408169': { direccion_ejecucion: 'Calle 50 # 10-20, Medellín' } },
-      )
-      expect(p.excluidos).toBe(0)
-      expect(p.por_verificar).toBe(1)
-      // Lo leído, a la vista de quien decide.
-      expect(p.renglones[0].motivo).toContain('Calle 50 # 10-20, Medellín')
-      expect(p.renglones[0].motivo).toContain('piso de 80.000.000')
+      for (const cuantia_cop of [30_000_000, 120_000_000]) {
+        const p = planear(lote([fila({ cuantia_cop, entidad: SIN_LUGAR })]),
+          BANDEJA_VACIA, medellin)
+        expect(p.por_verificar).toBe(1)
+        expect(p.renglones[0].motivo).toContain('Calle 50 # 10-20, Medellín')
+        expect(p.renglones[0].motivo).toContain('sede')
+      }
     })
 
-    it('pero una ficha que ADMITE sí decide: ahí nunca hubo duda', () => {
-      const p = planearLote(
-        lote([fila({ cuantia_cop: 120_000_000 })]), BANDEJA_VACIA,
-        { 'CO1.NTC.11408169': { direccion_ejecucion: 'Calle 50 # 10-20, Medellín' } },
-      )
-      expect(p.nuevos).toBe(1)
-      expect(p.renglones[0].departamento).toBe('Antioquia')
+    it('el lugar del OBJETO manda sobre la entidad y sobre la ficha', () => {
+      const p = planear(lote([fila({
+        cuantia_cop: 300_000_000, entidad: 'ALCALDIA DE CHIA',
+        descripcion: 'MANTENIMIENTO DE LA SEDE DEL MUNICIPIO DE PASTO, NARIÑO',
+      })]), BANDEJA_VACIA)
+      expect(p.excluidos).toBe(1)
+      expect(p.renglones[0].motivo).toContain('Nariño')
+      expect(p.renglones[0].motivo).toContain('leído en el objeto')
     })
 
     it('la zona del NOMBRE DE LA ENTIDAD sí descarta: ese camino está medido', () => {
-      const p = planearLote(
+      const p = planear(
         lote([fila({ cuantia_cop: 30_000_000, entidad: 'MUNICIPIO DE TURBO' })]),
         BANDEJA_VACIA)
       expect(p.excluidos).toBe(1)
-      expect(p.renglones[0].motivo).toContain('del nombre de la entidad')
+      expect(p.renglones[0].motivo).toContain('leído en el nombre de la entidad')
     })
 
     it('un lugar que está en varios departamentos no resuelve, y lo dice', () => {
-      const p = planearLote(
+      const p = planear(
         lote([fila({ cuantia_cop: 30_000_000, entidad: 'ALCALDIA DE ALBANIA' })]),
         BANDEJA_VACIA)
       expect(p.por_verificar).toBe(1)
       expect(p.renglones[0].motivo).toContain('varios departamentos')
     })
 
-    it('las fichas se piden primero para la franja sin zona, de mayor a menor', () => {
-      const p = planearLote(lote([
-        fila({ id_secop: 'CO1.NTC.1', cuantia_cop: 25_000_000, entidad: SIN_LUGAR }),
-        fila({ id_secop: 'CO1.NTC.2', cuantia_cop: 70_000_000, entidad: SIN_LUGAR }),
-        // Con zona conocida no hace falta ficha: ya está decidido.
-        fila({ id_secop: 'CO1.NTC.3', cuantia_cop: 30_000_000 }),
-        // Por encima del piso más alto tampoco: entra en cualquier zona.
-        fila({ id_secop: 'CO1.NTC.4', cuantia_cop: 900_000_000, entidad: SIN_LUGAR }),
+    it('las fichas: primero la franja sin zona, después los nuevos', () => {
+      const otra = (n: number, extra: Record<string, unknown>) => fila({
+        id_secop: `CO1.NTC.${n}`, referencia_sin_fase: `MC-${n}-2026`, ...extra,
+      })
+      const p = planear(lote([
+        otra(1, { cuantia_cop: 25_000_000, entidad: SIN_LUGAR }),
+        otra(2, { cuantia_cop: 70_000_000, entidad: SIN_LUGAR }),
+        otra(3, { cuantia_cop: 30_000_000 }),
+        otra(4, { cuantia_cop: 900_000_000, entidad: SIN_LUGAR }),
+        // Sin plazo abierto no se gasta una ficha.
+        otra(5, { cuantia_cop: 600_000_000, ofertas_desde_iso: null }),
       ]), BANDEJA_VACIA)
-      expect(p.fichas_sugeridas).toEqual(['CO1.NTC.2', 'CO1.NTC.1'])
+      expect(p.fichas_sugeridas).toEqual(
+        ['CO1.NTC.2', 'CO1.NTC.1', 'CO1.NTC.4', 'CO1.NTC.3'])
     })
 
     it('nunca pide más fichas de las que la extensión lee en un turno', () => {
-      const p = planearLote(lote(
+      const p = planear(lote(
         Array.from({ length: 12 }, (_, i) => fila({
           id_secop: `CO1.NTC.${i}`, referencia_sin_fase: `MC-${i}-2026`,
           cuantia_cop: 21_000_000 + i, entidad: SIN_LUGAR,
@@ -491,7 +563,7 @@ describe('puerta · el plan, fila por fila', () => {
       // Un proceso de vías de $30M es ajeno, y eso no depende de dónde esté.
       // Mandarlo a «Por verificar» sería pedirle a una persona que mire algo
       // que el filtro ya sabe descartar.
-      const p = planearLote(
+      const p = planear(
         lote([fila({ descripcion: 'MANTENIMIENTO DE LA MALLA VIAL DEL MUNICIPIO',
           cuantia_cop: 30_000_000 })]), BANDEJA_VACIA)
       expect(p.excluidos).toBe(1)
@@ -500,12 +572,12 @@ describe('puerta · el plan, fila por fila', () => {
   })
 
   it('una cuantía AUSENTE no excluye: es lo normal en lo recién publicado', () => {
-    const p = planearLote(lote([fila({ cuantia_cop: null })]), BANDEJA_VACIA)
+    const p = planear(lote([fila({ cuantia_cop: null })]), BANDEJA_VACIA)
     expect(p.nuevos).toBe(1)
   })
 
   it('sin identificador va a verificar: no hay cómo saber si ya estaba', () => {
-    const p = planearLote(lote([fila({ id_secop: null })]), BANDEJA_VACIA)
+    const p = planear(lote([fila({ id_secop: null })]), BANDEJA_VACIA)
     expect(p.por_verificar).toBe(1)
     expect(p.renglones[0].motivo).toContain('sin identificador')
   })
@@ -518,7 +590,7 @@ describe('puerta · el plan, fila por fila', () => {
       url_proceso: '?noticeUID=CO1.NTC.11408169',
       objeto: 'MANTENIMIENTO DE ASCENSORES', estado: 'detectada',
     }])
-    const p = planearLote(lote([
+    const p = planear(lote([
       fila({ descripcion: 'MANTENIMIENTO DE ASCENSORES' }),
     ]), bandeja)
     expect(p.ya_estaban).toBe(1)
@@ -528,18 +600,30 @@ describe('puerta · el plan, fila por fila', () => {
   it('la misma licitación hallada por DOS palabras cuenta una vez', () => {
     // La extensión manda duplicados a propósito, uno por palabra. El segundo
     // no es «ya estaba» —eso es de la bandeja— ni infla ninguna cifra.
-    const p = planearLote(lote([
+    const p = planear(lote([
       fila({ palabra_origen: 'mantenimiento' }),
       fila({ palabra_origen: 'cubierta' }),
     ]), BANDEJA_VACIA)
     expect(p.leidos).toBe(2)
     expect(p.nuevos).toBe(1)
     expect(p.ya_estaban).toBe(0)
+    expect(p.repetidos).toBe(1)
     expect(p.renglones).toHaveLength(1)
+    expect(p.resumen).toContain('1 repetido entre palabras')
+  })
+
+  it('el mismo número en dos avisos cuenta una vez, y gana el abierto', () => {
+    const p = planear(lote([
+      fila({ id_secop: 'CO1.NTC.1', ofertas_desde_iso: null }),
+      fila({ id_secop: 'CO1.NTC.2' }),
+    ]), BANDEJA_VACIA)
+    expect(p.repetidos).toBe(1)
+    expect(p.nuevos).toBe(1)
+    expect(p.renglones[0].fila?.notice_uid).toBe('CO1.NTC.2')
   })
 
   it('las filas malformadas se cuentan y no tumban el lote', () => {
-    const p = planearLote(lote([
+    const p = planear(lote([
       fila(),
       null,
       'esto no es una fila',
@@ -552,9 +636,44 @@ describe('puerta · el plan, fila por fila', () => {
   })
 })
 
+describe('puerta · solo entra lo que todavía recibe ofertas', () => {
+  it.each([
+    ['sin fecha', null],
+    ['vencida', '2026-12-29T10:00:00-05:00'],
+  ])('%s: excluido por falta de plazo abierto', (_, ofertas_desde_iso) => {
+    const p = planear(lote([fila({ ofertas_desde_iso })]), BANDEJA_VACIA)
+    expect(p.excluidos).toBe(1)
+    expect(p.renglones[0].motivo).toContain('sin plazo de ofertas abierto')
+  })
+
+  it('una fecha rara vale «sin fecha», y queda contada', () => {
+    const p = planear(lote([fila({ ofertas_desde_iso: '-' })]), BANDEJA_VACIA)
+    expect(p.excluidos).toBe(1)
+    expect(p.renglones[0].campos_descartados).toContain('ofertas_desde_iso')
+  })
+
+  it.each([
+    [{ adjudicado: true }, 'adjudicó'],
+    [{ contrato_firmado: true }, 'firmado'],
+  ])('la ficha con %o lo saca de los nuevos', (extra, palabra) => {
+    const p = planear(lote([fila()]), BANDEJA_VACIA,
+      { 'CO1.NTC.11408169': { direccion_ejecucion: null, ...extra } })
+    expect(p.nuevos).toBe(0)
+    expect(p.excluidos).toBe(1)
+    expect(p.renglones[0].motivo).toContain(palabra)
+  })
+
+  it('el nombre del adjudicado no viaja, aunque el mensaje lo traiga', () => {
+    const m = fichasDelMensaje({ fichas: [{
+      id_secop: 'CO1.NTC.1', adjudicado: true, proveedor_adjudicado: 'ALGUIEN SAS',
+    }] })
+    expect(JSON.stringify(m)).not.toContain('ALGUIEN')
+  })
+})
+
 describe('puerta · el lote entero se rechaza, o no se rechaza', () => {
   it('sin lista de procesos no se recibe nada', () => {
-    const p = planearLote({ turno_id: 't', procesos: 'muchos' }, BANDEJA_VACIA)
+    const p = planear({ turno_id: 't', procesos: 'muchos' }, BANDEJA_VACIA)
     expect(p.rechazado).toBe(true)
     expect(p.renglones).toEqual([])
     expect(p.resumen).toContain('No se recibió nada')
@@ -563,7 +682,7 @@ describe('puerta · el lote entero se rechaza, o no se rechaza', () => {
   it('un lote por encima del tope se rechaza ENTERO, sin escribir a medias', () => {
     const muchas = Array.from({ length: MAX_FILAS_LOTE + 1 }, (_, i) =>
       fila({ id_secop: `CO1.NTC.${i + 1}` }))
-    const p = planearLote(lote(muchas), BANDEJA_VACIA)
+    const p = planear(lote(muchas), BANDEJA_VACIA)
     expect(p.rechazado).toBe(true)
     expect(p.nuevos).toBe(0)
     expect(p.motivo_rechazo).toContain(String(MAX_FILAS_LOTE))
@@ -572,13 +691,13 @@ describe('puerta · el lote entero se rechaza, o no se rechaza', () => {
   it('justo en el tope SÍ se procesa', () => {
     const justas = Array.from({ length: MAX_FILAS_LOTE }, (_, i) =>
       fila({ id_secop: `CO1.NTC.${i + 1}`, referencia_sin_fase: `MC-${i}-2026` }))
-    const p = planearLote(lote(justas), BANDEJA_VACIA)
+    const p = planear(lote(justas), BANDEJA_VACIA)
     expect(p.rechazado).toBe(false)
     expect(p.nuevos).toBe(MAX_FILAS_LOTE)
   })
 
   it('un lote vacío no es un error: es un turno sin novedades', () => {
-    const p = planearLote(lote([]), BANDEJA_VACIA)
+    const p = planear(lote([]), BANDEJA_VACIA)
     expect(p.rechazado).toBe(false)
     expect(p.resumen).toContain('Leídos 0')
   })
@@ -615,22 +734,22 @@ describe('puerta · la frase que ve la persona', () => {
         descripcion: 'LICITACION PUBLICA',
       }))
     }
-    const p = planearLote(lote(filas), bandeja)
+    const p = planear(lote(filas), bandeja)
     expect(p.resumen).toBe('Leídos 20: 6 nuevos, 5 ya estaban, 7 excluidos, 2 por verificar')
   })
 
   it('el singular se escribe en singular', () => {
-    const p = planearLote(lote([fila()]), BANDEJA_VACIA)
+    const p = planear(lote([fila()]), BANDEJA_VACIA)
     expect(p.resumen).toBe('Leídos 1: 1 nuevo, 0 ya estaban, 0 excluidos, 0 por verificar')
   })
 
   it('las ilegibles solo se nombran cuando las hay', () => {
-    expect(planearLote(lote([fila()]), BANDEJA_VACIA).resumen).not.toContain('ilegible')
-    expect(planearLote(lote([fila(), null]), BANDEJA_VACIA).resumen).toContain('1 ilegible')
+    expect(planear(lote([fila()]), BANDEJA_VACIA).resumen).not.toContain('ilegible')
+    expect(planear(lote([fila(), null]), BANDEJA_VACIA).resumen).toContain('1 ilegible')
   })
 
   it('los cinco cajones suman los renglones, y los renglones no superan lo leído', () => {
-    const p = planearLote(lote([
+    const p = planear(lote([
       fila(), null, fila({ descripcion: 'MANTENIMIENTO DE ASCENSORES', id_secop: 'CO1.NTC.3' }),
       fila({ descripcion: 'LICITACION PUBLICA', id_secop: 'CO1.NTC.4' }),
       fila({ palabra_origen: 'otra' }),
@@ -652,7 +771,7 @@ describe('turno sin novedades, turno roto y turno mudo', () => {
   ]
 
   it('cero filas CON la bandera: sin novedades, y con la fecha cubierta', () => {
-    const p = planearLote(
+    const p = planear(
       lote([], { sin_novedades: true, cobertura: COBERTURA }), BANDEJA_VACIA)
     expect(p.rechazado).toBe(false)
     expect(p.sin_novedades).toBe(true)
@@ -662,7 +781,7 @@ describe('turno sin novedades, turno roto y turno mudo', () => {
   })
 
   it('cero filas por estructura cambiada: NO es sin novedades', () => {
-    const p = planearLote(
+    const p = planear(
       lote([], { ok: false, motivo: 'estructura_cambiada' }), BANDEJA_VACIA)
     expect(p.sin_novedades).toBe(false)
     expect(p.falla).toBe('estructura_cambiada')
@@ -671,14 +790,14 @@ describe('turno sin novedades, turno roto y turno mudo', () => {
   it('cero filas sin ninguna señal: se queda en «no se sabe»', () => {
     // Una extensión vieja, o un lote recortado. Decir «no sé» es correcto
     // cuando de verdad no se sabe — por eso la bandera no se infiere.
-    const p = planearLote(lote([]), BANDEJA_VACIA)
+    const p = planear(lote([]), BANDEJA_VACIA)
     expect(p.sin_novedades).toBe(false)
     expect(p.falla).toBeNull()
     expect(p.cubierto_desde_iso).toBeNull()
   })
 
   it('la bandera con filas adentro se ignora: gana el dato', () => {
-    const p = planearLote(lote([fila()], { sin_novedades: true }), BANDEJA_VACIA)
+    const p = planear(lote([fila()], { sin_novedades: true }), BANDEJA_VACIA)
     expect(p.leidos).toBe(1)
     expect(p.sin_novedades).toBe(false)
   })
@@ -727,7 +846,7 @@ describe('puerta · las fichas que la extensión leyó', () => {
 
   it('con el mapa vacío, planearLote se comporta igual que sin fichas', () => {
     const l = lote([fila({ cuantia_cop: 30_000_000, entidad: SIN_LUGAR })])
-    expect(planearLote(l, BANDEJA_VACIA, fichasDelMensaje({})))
-      .toEqual(planearLote(l, BANDEJA_VACIA))
+    expect(planear(l, BANDEJA_VACIA, fichasDelMensaje({})))
+      .toEqual(planear(l, BANDEJA_VACIA))
   })
 })

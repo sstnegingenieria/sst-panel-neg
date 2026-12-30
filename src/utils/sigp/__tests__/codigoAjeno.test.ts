@@ -137,7 +137,8 @@ describe('el botón no mira el código y ya los deja nacer', () => {
         id_secop: 'CO1.NTC.11408169', referencia: 'SA-001-2026',
         referencia_sin_fase: 'SA-001-2026', entidad: 'ALCALDIA DE CHIA',
         descripcion: objeto, fase: 'Presentación de oferta', estado: 'Publicado',
-        publicacion_iso: '2026-12-23T15:21:00-05:00', cuantia_cop: 500_000_000,
+        publicacion_iso: '2026-12-23T15:21:00-05:00', cuantia_cop: 600_000_000,
+        ofertas_desde_iso: '2099-01-15T12:00:00-05:00',
         palabra_origen: 'mejoramiento', url_ficha: '', sin_identificador: false,
       }],
     }, indicePorNoticeUid([]))

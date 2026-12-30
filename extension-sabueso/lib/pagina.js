@@ -2,7 +2,7 @@
 import { CAMPOS, ESTADO_PUBLICADO } from './constantes.js';
 import { filasDeResultados, leerResultados } from './parser.js';
 import { detectarCaptcha } from './captcha.js';
-import { plano, visible } from './texto.js';
+import { fechaParaBuscador, plano, visible } from './texto.js';
 
 const VIEJO = 'data-neg-viejo';
 export const MARCA_CLIC = 'data-neg-clic';
@@ -38,13 +38,15 @@ export function enlaceVerMas(doc) {
 }
 
 /** Llena el formulario y marca lo que ya estaba en pantalla. El clic lo hace el llamador. */
-export function llenarBusqueda(doc, { palabra, desde }) {
+export function llenarBusqueda(doc, { palabra, desde, ahora = new Date() }) {
   const faltantes = camposFaltantes(doc);
   if (faltantes.length) return { faltantes };
   const estado = doc.getElementById(CAMPOS.estado);
   escribirCampo(estado, ESTADO_PUBLICADO);
   if (estado.value !== ESTADO_PUBLICADO) return { faltantes: [`${CAMPOS.estado}=${ESTADO_PUBLICADO}`] };
   escribirCampo(doc.getElementById(CAMPOS.publicacionDesde), desde);
+  // Solo lo que todavía recibe ofertas, desde hoy.
+  escribirCampo(doc.getElementById(CAMPOS.ofertasDesde), fechaParaBuscador(new Date(ahora)));
   escribirCampo(doc.getElementById(CAMPOS.descripcion), palabra);
   [...filasDeResultados(doc), ...avisosSinResultados(doc)].forEach((n) => n.setAttribute(VIEJO, '1'));
   return { faltantes: [] };

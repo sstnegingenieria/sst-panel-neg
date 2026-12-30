@@ -33,8 +33,8 @@ import { toast } from '../../components/shared/Toast'
 import { useLicitaciones } from '../../hooks/sigp/useLicitaciones'
 import {
   planearLote, indicePorNoticeUid, fichasDelMensaje, confirmadosPorElLote,
-  EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO,
-  type PlanLote, type Renglon, type DocExistente, type FichasLeidas,
+  EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO, fechasPorActualizar,
+  type PlanLote, type Renglon, type DocExistente, type FichasLeidas, type FichaLeida,
 } from '../../utils/sigp/puertaLote'
 import { sinConfirmarEnSecop } from '../../utils/sigp/publicacionSecop'
 import {
@@ -42,7 +42,7 @@ import {
 } from '../../utils/sigp/confirmacionBuscador'
 import { fraseDeCorte, huecosDelLote } from '../../utils/sigp/avisosDelTurno'
 import type { Licitacion } from '../../types/sigp/licitacion'
-import { isoEnBogota } from '../../utils/sigp/calendarioColombia'
+import { diaEnBogota, isoEnBogota } from '../../utils/sigp/calendarioColombia'
 import { construirLicitacionDePuerta, docIdPuerta } from '../../utils/sigp/puertaEscritura'
 import { fechaEnPalabras } from '../../utils/sigp/bandejaLicitaciones'
 
@@ -63,7 +63,8 @@ export default function PuertaBuscador() {
   const [plan, setPlan] = useState<PlanLote | null>(null)
   const [dudasAdmitidas, setDudasAdmitidas] = useState<Set<number>>(new Set())
   const [guardando, setGuardando] = useState(false)
-  const [escrito, setEscrito] = useState<{ creados: number, turno: string } | null>(null)
+  const [escrito, setEscrito] = useState<
+    { creados: number, actualizados: number, turno: string } | null>(null)
   // Las fichas que la extensión ya leyó, y el lote crudo para volver a
   // planearlo con ellas. El lote se guarda tal cual llegó: re-planear es
   // correr el MISMO `planearLote` con un dato más, no parchear el plan.
@@ -91,8 +92,7 @@ export default function PuertaBuscador() {
       objeto: l.objeto ?? null,
       estado: l.estado,
       motivo_descarte: l.motivo_descarte ?? null,
-      // Cuándo se tocó por última vez: en un descartado es cuándo salió.
-      salio_el: (l.revisado_en ?? l.actualizado_en)?.toDate?.().toISOString() ?? null,
+      cierre_iso: l.cronograma?.cierre?.toDate?.().toISOString() ?? null,
     })),
   ), [licitaciones])
 
@@ -248,8 +248,31 @@ export default function PuertaBuscador() {
           && r.fila?.notice_uid != null))
 
     let creados = 0
+    let actualizados = 0
     let yaEstaban = 0
     let fallidos = 0
+    // De lo que ya estaba solo se corre el plazo, y solo hacia adelante. Se
+    // relee dentro de la transacción: alguien pudo haberlo corregido ya.
+    for (const c of fechasPorActualizar(plan)) {
+      try {
+        const cambio = await runTransaction(db, async (tx) => {
+          const ref = doc(db, 'licitaciones', c.id)
+          const actual = (await tx.get(ref)).data() as Licitacion | undefined
+          const guardada = actual?.cronograma?.cierre?.toMillis?.() ?? null
+          const nueva = Date.parse(c.ahora)
+          if (!actual || (guardada !== null && guardada >= nueva)) return false
+          tx.update(ref, {
+            'cronograma.cierre': Timestamp.fromMillis(nueva),
+            actualizado_por: user.uid,
+            actualizado_en: ahora,
+          })
+          return true
+        })
+        if (cambio) actualizados++
+      } catch {
+        fallidos++
+      }
+    }
     for (const { r, i } of aCrear) {
       const ntc = r.fila!.notice_uid!
       const id = docIdPuerta(ntc)
@@ -279,10 +302,10 @@ export default function PuertaBuscador() {
     // Sin acuse: la ventana no avanza y el botón queda para reintentar (lo que
     // sí se creó se cuenta como «ya estaba»).
     if (fallidos > 0) {
-      toast(`Se crearon ${creados}; ${fallidos} no se pudieron crear. Vuelva a confirmar.`, 'error')
+      toast(`Se crearon ${creados}; ${fallidos} no se pudieron guardar. Vuelva a confirmar.`, 'error')
       return
     }
-    setEscrito({ creados, turno: plan.turno_id })
+    setEscrito({ creados, actualizados, turno: plan.turno_id })
     turnoAcusado.current = plan.turno_id
     // El acuse va DESPUÉS de escribir. El contrato es explícito: sin acuse la
     // ventana de búsqueda no avanza y el turno siguiente vuelve a buscar desde
@@ -300,6 +323,7 @@ export default function PuertaBuscador() {
 
   const porNacer = plan === null ? 0 : plan.renglones.filter(r => r.destino === 'nace').length
   const dudasElegidas = dudasAdmitidas.size
+  const plazos = plan === null ? 0 : fechasPorActualizar(plan).length
   const leidas = Object.keys(fichas).length
 
   return (
@@ -410,66 +434,76 @@ export default function PuertaBuscador() {
             </p>
           )}
 
-          {/* ── A QUIÉNES GASTARLES UNA FICHA (D del 27-dic-2026) ──────────
-              La extensión lee como máximo 8 fichas por turno y el panel decide
-              cuáles. La puerta ya sabe cuáles valen la pena: los que quedaron
-              en «Por verificar» solo porque no se supo el departamento y su
-              cuantía cae en la franja donde la zona decide. Una ficha ahí
-              convierte una duda en una decisión; en cualquier otro renglón se
-              gasta en algo que ya estaba resuelto. */}
-          {plan.fichas_sugeridas.length > 0 && (
+          {/* ── LAS FICHAS DEL TURNO ──────────────────────────────────────
+              La extensión lee como máximo 8 por turno y el panel decide
+              cuáles: primero las dudas de zona, después los nuevos, para saber
+              si ya tienen dueño. Lo leído se muestra ficha por ficha. */}
+          {(plan.fichas_sugeridas.length > 0 || leidas > 0) && (
             <div className="bg-white border rounded-lg p-4">
-              <p className="text-sm text-gray-800">
-                <strong>{fmt(plan.fichas_sugeridas.length)}</strong>{' '}
-                {plan.fichas_sugeridas.length === 1
-                  ? 'proceso quedaría resuelto' : 'procesos quedarían resueltos'}{' '}
-                con su ficha pública: están en la franja donde la zona decide el
-                piso y no se supo el departamento. Van de mayor a menor cuantía.
-              </p>
-              <ul className="mt-2 space-y-1">
-                {plan.fichas_sugeridas.map(id => {
-                  const r = plan.renglones.find(x => x.fila?.notice_uid === id)
-                  return (
-                    <li key={id} className="text-xs text-gray-600">
-                      {r?.fila?.referencia_sin_fase ?? id}
-                      {r?.fila?.cuantia_cop != null
-                        && ` · ${fmt(r.fila.cuantia_cop)} COP`}
-                      {r?.fila?.url_ficha != null && (
-                        <a href={r.fila.url_ficha} target="_blank" rel="noopener noreferrer"
-                          className="ml-2 text-brand-700 hover:underline">
-                          ficha en SECOP ↗
-                        </a>
-                      )}
-                    </li>
-                  )
-                })}
-              </ul>
-              {/* Las ABRE la extensión, no la persona: es lo aprobado, y es lo
-                  que hace que las pausas y el tope se respeten de verdad. Los
-                  enlaces de arriba quedan por si alguien quiere mirar una a
-                  mano, no como el camino normal. */}
-              <div className="mt-3 flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={pedirFichas}
-                  disabled={pidiendoFichas || leidas > 0}
-                  className="px-3 py-1.5 rounded-md border border-brand-600
-                    text-brand-700 text-sm font-medium hover:bg-brand-50
-                    disabled:opacity-40"
-                >
-                  {pidiendoFichas
-                    ? 'Leyendo las fichas…'
-                    : leidas > 0
-                      ? `${fmt(leidas)} fichas leídas`
+              {leidas === 0 ? (
+                <>
+                  <p className="text-sm text-gray-800">
+                    <strong>{fmt(plan.fichas_sugeridas.length)}</strong>{' '}
+                    {plan.fichas_sugeridas.length === 1 ? 'proceso vale' : 'procesos valen'}{' '}
+                    la pena de abrir: la ficha dice dónde es, si ya tiene adjudicado y
+                    hasta cuándo se reciben ofertas.
+                  </p>
+                  <ul className="mt-2 space-y-1">
+                    {plan.fichas_sugeridas.map(id => {
+                      const r = plan.renglones.find(x => x.fila?.notice_uid === id)
+                      return (
+                        <li key={id} className="text-xs text-gray-600">
+                          {r?.fila?.referencia_sin_fase ?? id}
+                          {r?.fila?.cuantia_cop != null
+                            && ` · ${fmt(r.fila.cuantia_cop)} COP`}
+                          {r?.fila?.url_ficha != null && (
+                            <a href={r.fila.url_ficha} target="_blank" rel="noopener noreferrer"
+                              className="ml-2 text-brand-700 hover:underline">
+                              ficha en SECOP ↗
+                            </a>
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </>
+              ) : (
+                <>
+                  <p className="text-sm font-medium text-gray-900">
+                    {fmt(leidas)} {leidas === 1 ? 'ficha leída' : 'fichas leídas'}
+                  </p>
+                  <ul className="mt-2 divide-y">
+                    {Object.entries(fichas).map(([id, f]) => (
+                      <FichaEnPantalla key={id} ficha={f}
+                        renglon={plan.renglones.find(x => x.fila?.notice_uid === id) ?? null} />
+                    ))}
+                  </ul>
+                </>
+              )}
+              {/* Las ABRE la extensión, no la persona: es lo que hace que las
+                  pausas y el tope se respeten de verdad. */}
+              {leidas === 0 && (
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={pedirFichas}
+                    disabled={pidiendoFichas}
+                    className="px-3 py-1.5 rounded-md border border-brand-600
+                      text-brand-700 text-sm font-medium hover:bg-brand-50
+                      disabled:opacity-40"
+                  >
+                    {pidiendoFichas
+                      ? 'Leyendo las fichas…'
                       : `Leer ${fmt(plan.fichas_sugeridas.length)} fichas`}
-                </button>
-                <span className="text-xs text-gray-500">
-                  {pidiendoFichas
-                    ? 'La extensión las abre de a una, con 5 segundos de pausa. '
-                      + 'No cierre esta pantalla: la respuesta llega una sola vez.'
-                    : 'Las abre la extensión, con pausas y tope de 8 por turno.'}
-                </span>
-              </div>
+                  </button>
+                  <span className="text-xs text-gray-500">
+                    {pidiendoFichas
+                      ? 'La extensión las abre de a una, con 5 segundos de pausa. '
+                        + 'No cierre esta pantalla: la respuesta llega una sola vez.'
+                      : 'Las abre la extensión, con pausas y tope de 8 por turno.'}
+                  </span>
+                </div>
+              )}
               {fichasMotivo !== null && (
                 <p className="mt-2 text-xs text-amber-800">{fichasMotivo}</p>
               )}
@@ -480,7 +514,9 @@ export default function PuertaBuscador() {
             <div className="bg-brand-50 border border-brand-200 rounded-lg p-4">
               <p className="text-sm text-brand-800">
                 Turno confirmado: se crearon <strong>{fmt(escrito.creados)}</strong>{' '}
-                {escrito.creados === 1 ? 'proceso' : 'procesos'}.
+                {escrito.creados === 1 ? 'proceso' : 'procesos'}
+                {escrito.actualizados > 0
+                  && ` y se corrió el plazo de ${fmt(escrito.actualizados)}`}.
               </p>
             </div>
           )}
@@ -509,7 +545,8 @@ export default function PuertaBuscador() {
 
           {escrito === null && !cerrado && (
             <div className="flex items-center gap-3">
-              {EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO && porNacer === 0 && dudasElegidas === 0 ? (
+              {EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO && porNacer === 0 && dudasElegidas === 0
+                && plazos === 0 ? (
                 <>
                   <button
                     type="button"
@@ -537,6 +574,7 @@ export default function PuertaBuscador() {
                   <span className="text-xs text-gray-500">
                     {porNacer} del filtro
                     {dudasElegidas > 0 && ` + ${dudasElegidas} admitidos con duda`}
+                    {plazos > 0 && ` · ${plazos} ${plazos === 1 ? 'plazo se actualiza' : 'plazos se actualizan'}`}
                   </span>
                 </>
               )}
@@ -565,7 +603,7 @@ export default function PuertaBuscador() {
           />
           <Tabla
             titulo="Excluidos"
-            ayuda="Salieron por el objeto o por el piso de presupuesto. Se muestran
+            ayuda="Sin plazo abierto, ya adjudicados, o fuera por objeto, zona o piso. Se muestran
               con su motivo para poder auditar el filtro, no para actuar sobre ellos."
             renglones={plan.renglones.map((r, i) => ({ r, i }))
               .filter(({ r }) => r.destino === 'excluido')}
@@ -657,17 +695,6 @@ function Tabla({ titulo, ayuda, renglones, admitibles, admitidos, alAdmitir }: {
                 {r.motivo !== null && (
                   <p className="text-xs text-gray-600 mt-1">{r.motivo}</p>
                 )}
-                {/* El cartel de re-publicación, ANTES de confirmar: este aviso
-                    repite un número que ya está en la bandeja, y quien
-                    confirma tiene que poder ver cuál. */}
-                {r.republicacion != null && (
-                  <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200
-                                rounded px-2 py-1 mt-1">
-                    ⚠ {r.republicacion.texto}.{' '}
-                    <Link to={`/licitaciones/${r.republicacion.de}`}
-                      className="underline hover:no-underline">Ver el anterior ↗</Link>
-                  </p>
-                )}
                 {r.ya_estaba_en !== null && (
                   <Link
                     to={`/licitaciones/${r.ya_estaba_en}`}
@@ -692,5 +719,43 @@ function Tabla({ titulo, ayuda, renglones, admitibles, admitidos, alAdmitir }: {
         ))}
       </ul>
     </section>
+  )
+}
+
+/** Lo que dijo una ficha. «No dice» es un dato: se muestra como tal. */
+function FichaEnPantalla({ ficha: f, renglon }: {
+  ficha: FichaLeida, renglon: Renglon | null
+}) {
+  const siNo = (v: boolean | null | undefined) => (v == null ? 'no dice' : v ? 'sí' : 'no')
+  const cuando = (iso: string | null | undefined) =>
+    (iso ? fechaEnPalabras(diaEnBogota(iso) ?? iso.slice(0, 10)) : 'no dice')
+  const datos: [string, string][] = [
+    ['Precio estimado', f.precio_estimado_cop != null
+      ? `${fmt(f.precio_estimado_cop)} COP` : 'no dice'],
+    ['Dirección', f.direccion_ejecucion || 'no dice'],
+    ['Tipo de proceso', f.tipo_proceso || 'no dice'],
+    ['Adjudicado', siNo(f.adjudicado)],
+    ['Contrato firmado', siNo(f.contrato_firmado)],
+    ['Manifestación de interés', cuando(f.manifestacion_iso)],
+    ['Limitado a mipymes', siNo(f.limitado_mipyme)],
+    ['Cierre', cuando(f.cierre_iso)],
+  ]
+  return (
+    <li className="py-2">
+      <p className="text-xs font-medium text-gray-900">
+        {renglon?.fila?.referencia_sin_fase ?? '(fuera de este turno)'}
+        {renglon?.fila?.entidad && (
+          <span className="text-gray-500 font-normal"> · {renglon.fila.entidad}</span>
+        )}
+      </p>
+      <dl className="mt-1 grid grid-cols-1 sm:grid-cols-2 gap-x-4 text-xs">
+        {datos.map(([k, v]) => (
+          <div key={k} className="flex gap-1">
+            <dt className="text-gray-500 shrink-0">{k}:</dt>
+            <dd className="text-gray-800 min-w-0 break-words">{v}</dd>
+          </div>
+        ))}
+      </dl>
+    </li>
   )
 }
