@@ -38,13 +38,14 @@ export function enlaceVerMas(doc) {
 }
 
 /** Llena el formulario y marca lo que ya estaba en pantalla. El clic lo hace el llamador. */
-export function llenarBusqueda(doc, { palabra, desde, ahora = new Date() }) {
+export function llenarBusqueda(doc, { palabra, desde, hasta, ahora = new Date() }) {
   const faltantes = camposFaltantes(doc);
   if (faltantes.length) return { faltantes };
   const estado = doc.getElementById(CAMPOS.estado);
   escribirCampo(estado, ESTADO_PUBLICADO);
   if (estado.value !== ESTADO_PUBLICADO) return { faltantes: [`${CAMPOS.estado}=${ESTADO_PUBLICADO}`] };
   escribirCampo(doc.getElementById(CAMPOS.publicacionDesde), desde);
+  if (hasta) escribirCampo(doc.getElementById(CAMPOS.publicacionHasta), hasta);
   // Solo lo que todavía recibe ofertas, desde hoy.
   escribirCampo(doc.getElementById(CAMPOS.ofertasDesde), fechaParaBuscador(new Date(ahora)));
   escribirCampo(doc.getElementById(CAMPOS.descripcion), palabra);

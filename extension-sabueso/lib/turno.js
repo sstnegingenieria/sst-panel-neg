@@ -2,7 +2,7 @@
 // dependencias, así los límites se prueban sin red.
 import { LIMITES } from '../limites.js';
 import { TIPOS } from './constantes.js';
-import { aIsoColombia, fechaParaBuscador } from './texto.js';
+import { aIsoColombia, fechaHoraParaBuscador, fechaParaBuscador } from './texto.js';
 
 const A_MANO = 'busca tú y oprime «Enviar lo que veo al panel»';
 
@@ -40,6 +40,8 @@ class Alto extends Error {
  *                se ha buscado (o cuando no hay nada guardado).
  * @param desdePorPalabra  { [palabra]: iso } — hasta dónde se cubrió CADA
  *                palabra. Ver el bloque de abajo.
+ * @param huecos  { [palabra]: { desde_iso, hasta_iso } } — si viene, el turno
+ *                busca solo esos tramos (`palabras` son las que tienen hueco).
  */
 // ── POR QUÉ LA FECHA ES POR PALABRA Y NO DEL TURNO (27-dic-2026) ────────────
 //
@@ -57,16 +59,20 @@ class Alto extends Error {
 // buscar dos veces lo mismo antes que dejar de buscarlo una.
 export async function ejecutarTurno({
   pagina, palabras, desde, dormir, ahora = () => new Date(), turnoId, progreso = () => {},
-  desdePorPalabra = {},
+  desdePorPalabra = {}, huecos = null,
 }) {
   const inicio = ahora();
   const lista = palabras.slice(0, LIMITES.MAX_PALABRAS_TURNO);
   /** Desde cuándo le toca a ESTA palabra. Sin registro, la ventana de respaldo. */
   const desdeDe = (palabra) => {
-    const iso = desdePorPalabra?.[palabra];
+    const iso = huecos ? huecos[palabra]?.desde_iso : desdePorPalabra?.[palabra];
     const d = typeof iso === 'string' ? new Date(iso) : null;
     return d !== null && !Number.isNaN(d.getTime()) ? d : desde;
   };
+  // Un minuto de más: la fila más vieja ya vista puede volver a salir, pero
+  // ninguna publicada en ese mismo minuto se queda por fuera.
+  const hastaDe = (palabra) => (huecos
+    ? fechaHoraParaBuscador(new Date(Date.parse(huecos[palabra].hasta_iso) + 60000)) : undefined);
   const porPalabra = [];
   const usadas = [];
   const avisos = [];
@@ -96,11 +102,11 @@ export async function ejecutarTurno({
       // de esta palabra, lo que queda guardado es «no se cubrió».
       const acumulado = {
         palabra, procesos: [], desde_iso: aIsoColombia(desdePalabra),
-        completa: false, vacia: false,
+        completa: false, vacia: false, cubierta: false, queda_hasta_iso: null,
       };
       porPalabra.push(acumulado);
 
-      let r = await pagina.buscar(palabra, fechaParaBuscador(desdePalabra));
+      let r = await pagina.buscar(palabra, fechaParaBuscador(desdePalabra), hastaDe(palabra));
       if (!r.sinBuscar) busquedas++;
       if (r.procesos) acumulado.procesos = r.procesos;
       revisar(r);
@@ -110,6 +116,7 @@ export async function ejecutarTurno({
         // completa hasta hoy, no una falla.
         acumulado.completa = true;
         acumulado.vacia = true;
+        acumulado.cubierta = true;
         avisos.push({ codigo: 'palabra_sin_resultados', palabra });
         continue;
       }
@@ -138,7 +145,10 @@ export async function ejecutarTurno({
       // más viejo, así que repetir la misma fecha volvería a leer las mismas filas
       // y el hueco no se cerraría nunca. Por una FALLA la fecha se conserva.
       acumulado.completa = !fallo;
-      if ((r.hayVerMas || fallo) && !alcanzo()) {
+      const falta = (r.hayVerMas || fallo) && !alcanzo();
+      acumulado.cubierta = !falta;
+      if (falta) {
+        acumulado.queda_hasta_iso = masAntigua();
         avisos.push({
           codigo: 'hueco', hueco: true, palabra, motivo: fallo ? 'sin_respuesta' : 'tope',
           desde_iso: acumulado.desde_iso,
@@ -187,7 +197,11 @@ export async function ejecutarTurno({
       desde_iso: p.desde_iso,
       completa: p.completa,
       procesos: p.procesos.length,
+      cubierta: p.cubierta,
+      queda_hasta_iso: p.queda_hasta_iso,
     })),
+    /** El turno buscó solo lo que había quedado sin ver: no mueve fechas. */
+    solo_hueco: huecos !== null,
     /** La página respondió bien y no había nada nuevo. No es una falla. */
     sin_novedades: sinNovedades,
     procesos,

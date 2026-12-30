@@ -7,6 +7,7 @@ import {
   urlFicha,
 } from './lib/constantes.js';
 import { palabrasDelTurno } from './lib/palabras.js';
+import { anotarHuecos, palabrasConHueco } from './lib/huecos.js';
 import { ejecutarTurno, mensajePausa, MENSAJES } from './lib/turno.js';
 import { aIsoColombia } from './lib/texto.js';
 
@@ -122,12 +123,12 @@ function paginaDeSecop(tabId) {
         faltantes: await enPagina(tabId, 'lib/pagina.js', 'camposFaltantes'),
       };
     },
-    async buscar(palabra, desde) {
+    async buscar(palabra, desde, hasta) {
       palabraActual = palabra;
       if (await enPagina(tabId, 'lib/captcha.js', 'detectarCaptcha')) {
         return { estado: 'captcha', sinBuscar: true };
       }
-      const { faltantes } = await enPagina(tabId, 'lib/pagina.js', 'llenarBusqueda', { palabra, desde });
+      const { faltantes } = await enPagina(tabId, 'lib/pagina.js', 'llenarBusqueda', { palabra, desde, hasta });
       if (faltantes.length) return { estado: 'estructura', faltantes };
       await clicEnPagina(tabId, `#${CAMPOS.botonBuscar}`);
       const estado = await esperar(async (vencido) => {
@@ -179,7 +180,7 @@ async function iniciarTurno(abrirPestana) {
     const hoy = aIsoColombia(ahora).slice(0, 10);
     const g = await chrome.storage.local.get([
       'dia', 'turnos', 'rotacion', 'ultimo_turno_iso', 'config_palabras', 'desde_por_palabra',
-      'pausa_hasta',
+      'pausa_hasta', 'huecos',
     ]);
     if (g.pausa_hasta > ahora.getTime()) {
       return { ok: false, motivo: 'pausa_captcha', hasta: g.pausa_hasta };
@@ -190,7 +191,11 @@ async function iniciarTurno(abrirPestana) {
     const tabId = await abrirPestana();
     const automatico = await esAutomatico();
     if (automatico) await chrome.storage.session.set({ tab_secop: tabId });
-    const { palabras, siguienteIndice } = palabrasDelTurno(g.config_palabras, g.rotacion ?? 0);
+    // El segundo turno del día busca solo lo que quedó sin ver, si hay.
+    const conHueco = turnos === 1 ? palabrasConHueco(g.huecos) : [];
+    const { palabras, siguienteIndice } = conHueco.length
+      ? { palabras: conHueco, siguienteIndice: g.rotacion ?? 0 }
+      : palabrasDelTurno(g.config_palabras, g.rotacion ?? 0);
     // El turno se cuenta al empezar, aunque falle: así un fallo no invita a insistir.
     await chrome.storage.local.set({ dia: hoy, turnos: turnos + 1, rotacion: siguienteIndice });
 
@@ -208,6 +213,7 @@ async function iniciarTurno(abrirPestana) {
       palabras,
       desde,
       desdePorPalabra: g.desde_por_palabra ?? {},
+      huecos: conHueco.length ? g.huecos : null,
       dormir,
       turnoId: crypto.randomUUID(),
       progreso: (p) => avisarPestana(tabId, { tipo: 'progreso', ...p, automatico }),
@@ -407,11 +413,17 @@ async function delPanel(m, tabId) {
     if (typeof m.leidos === 'number' && m.leidos !== lote_pendiente.procesos.length) return;
     // La ventana solo avanza cuando el panel confirma un turno completo. El
     // envío manual no es un turno: no mueve fechas.
-    if (lote_pendiente.ok && !lote_pendiente.manual) {
+    if (lote_pendiente.solo_hueco) {
+      // Lo que se alcanzó a ver quedó guardado aunque el turno se haya cortado.
+      const { huecos } = await chrome.storage.local.get('huecos');
+      await chrome.storage.local.set({
+        huecos: anotarHuecos(huecos, lote_pendiente.cobertura, { soloHueco: true }),
+      });
+    } else if (lote_pendiente.ok && !lote_pendiente.manual) {
       // La cobertura avanza PALABRA POR PALABRA, y solo las completas. Una
       // cortada por una falla conserva su fecha vieja; si todavía no tenía una
       // propia se le anota la que usó, para que no herede la del turno.
-      const { desde_por_palabra: previo } = await chrome.storage.local.get('desde_por_palabra');
+      const { desde_por_palabra: previo, huecos } = await chrome.storage.local.get(['desde_por_palabra', 'huecos']);
       const cobertura = { ...(previo ?? {}) };
       for (const c of lote_pendiente.cobertura ?? []) {
         if (c.completa) cobertura[c.palabra] = lote_pendiente.iniciado_en_iso;
@@ -420,6 +432,7 @@ async function delPanel(m, tabId) {
       await chrome.storage.local.set({
         ultimo_turno_iso: lote_pendiente.iniciado_en_iso,
         desde_por_palabra: cobertura,
+        huecos: anotarHuecos(huecos, lote_pendiente.cobertura),
       });
     }
     await quitar('lote_pendiente');

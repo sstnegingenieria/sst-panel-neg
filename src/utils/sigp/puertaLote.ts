@@ -332,6 +332,8 @@ export interface PlanLote {
  * rotativas eso no es cierto.
  */
 export function desdeDelLote(lote: LoteCrudo): string | null {
+  // El turno del hueco mira un tramo viejo, no «desde entonces hasta hoy».
+  if ((lote as { solo_hueco?: unknown }).solo_hueco === true) return null
   if (!Array.isArray(lote.cobertura)) return null
   const fechas = lote.cobertura
     .map(c => (c !== null && typeof c === 'object'

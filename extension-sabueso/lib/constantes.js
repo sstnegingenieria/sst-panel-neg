@@ -11,7 +11,7 @@ export const PATRON_PANEL = 'https://sst-panel-neg.vercel.app/*';
 export const CAMPOS = Object.freeze({
   descripcion: 'txtDescription',
   publicacionDesde: 'dtmbPublishDateFrom_txt',
-  publicacionHasta: 'dtmbPublishDateTo_txt', // opcional, no se llena
+  publicacionHasta: 'dtmbPublishDateTo_txt', // solo en el turno del hueco
   // Se llena con la fecha de hoy: deja por fuera lo que sale con «-», que es
   // como se publica un contrato ya hecho.
   ofertasDesde: 'dtmbTendersDeadlineFrom_txt',

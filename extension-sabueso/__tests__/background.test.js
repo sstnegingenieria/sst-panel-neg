@@ -137,6 +137,31 @@ describe('background', () => {
     }
   });
 
+  it('el segundo turno del día busca solo el hueco, sin mover fechas ni rotación', async () => {
+    vi.setSystemTime(new Date('2026-12-28T15:00:00-05:00'));
+    const hasta = '2026-12-27T09:00:00-05:00';
+    local.datos.dia = '2026-12-28';
+    local.datos.turnos = 1;
+    local.datos.huecos = { obra: { desde_iso: '2026-12-25T10:00:00-05:00', hasta_iso: hasta } };
+    const { desde_por_palabra, ultimo_turno_iso, rotacion } = structuredClone(local.datos);
+    const vistas = [];
+    const previa = respuestas.llenarBusqueda;
+    respuestas.llenarBusqueda = (a) => { vistas.push([a.palabra, a.hasta]); return previa(); };
+    try {
+      await turno();
+    } finally {
+      respuestas.llenarBusqueda = previa;
+    }
+    expect(vistas).toEqual([['obra', '27/12/2026 9:01 AM']]);
+    const lote = alPanel.at(-1);
+    expect(lote.solo_hueco).toBe(true);
+    // Sin acuse el hueco sigue ahí.
+    expect(local.datos.huecos.obra.hasta_iso).toBe(hasta);
+    await delPanel({ type: 'NEG_SABUESO_ACUSE_V1', turno_id: lote.turno_id });
+    expect(local.datos.huecos).toEqual({});
+    expect(local.datos).toMatchObject({ desde_por_palabra, ultimo_turno_iso, rotacion });
+  });
+
   // Nadie tiene que abrir SECOP ni buscar a mano antes.
   it('el botón de la barra abre el buscador y aplica las palabras', async () => {
     vi.setSystemTime(new Date('2026-12-29T08:00:00-05:00'));
