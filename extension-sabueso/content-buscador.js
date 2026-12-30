@@ -27,9 +27,20 @@
     estado.textContent = texto;
     estado.style.color = rojo ? '#b91c1c' : '#454545';
   };
+  // Cuando el panel guarda solo, la línea la arma la extensión (lib/linea.js).
+  let reloj;
+  const linea = (l) => {
+    clearTimeout(reloj);
+    boton.disabled = l.ocupado === true;
+    decir(l.texto, l.rojo);
+    if (l.si_no_llega) {
+      reloj = setTimeout(() => { boton.disabled = false; decir(l.si_no_llega, true); }, 20000);
+    }
+  };
   const terminar = (r) => {
     boton.disabled = false;
-    if (r.ok) decir(`Listo: ${r.procesos} filas enviadas al panel.`);
+    if (r.linea) linea(r.linea);
+    else if (r.ok) decir(`Listo: ${r.procesos} filas enviadas al panel.`);
     else decir(r.texto ?? 'La búsqueda falló.', true);
   };
 
@@ -47,7 +58,8 @@
     chrome.runtime.sendMessage({ tipo: 'enviar_visible' }, (r) => {
       manual.disabled = false;
       if (chrome.runtime.lastError || !r) return decir('No se pudo enviar: recarga la página y vuelve a intentarlo.', true);
-      if (r.ok) decir(`Enviadas al panel las ${r.procesos} filas que se ven.`);
+      if (r.linea) linea(r.linea);
+      else if (r.ok) decir(`Enviadas al panel las ${r.procesos} filas que se ven.`);
       else decir(r.texto, true);
     });
   });
@@ -55,16 +67,19 @@
   chrome.runtime.onMessage.addListener((m) => {
     if (m.tipo === 'progreso') {
       boton.disabled = true;
-      decir(`Buscando «${m.palabra}» (${m.numero} de ${m.total})…`);
+      decir(m.automatico ? 'Buscando…' : `Buscando «${m.palabra}» (${m.numero} de ${m.total})…`);
     }
     if (m.tipo === 'fin') terminar(m);
+    if (m.tipo === 'linea') linea(m);
   });
 
   chrome.runtime.sendMessage({ tipo: 'estado' }, (r) => {
     if (chrome.runtime.lastError || !r) return;
     if (r.ocupado) {
       boton.disabled = true;
-      decir('Buscando… no cierre ni use esta pestaña.');
+      decir(r.automatico ? 'Buscando…' : 'Buscando… no cierre ni use esta pestaña.');
+    } else if (r.linea) {
+      linea(r.linea);
     } else if (r.ultimo && Date.now() - r.ultimo.en < 120000) {
       // Un turno que falló apenas recargó la pestaña.
       terminar(r.ultimo);

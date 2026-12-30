@@ -1,22 +1,9 @@
-// LA PUERTA DE ENTRADA — recibe un turno de lectura del buscador público.
+// LA PUERTA DE ENTRADA EN MODO PRUEBA — muestra un turno de lectura del
+// buscador público sin guardar nada, para revisar el filtro.
 //
-// La extensión lee y entrega; el panel valida, muestra y escribe. Esta pantalla
-// es la mitad visible de esa frase. Lo que decide vive en `puertaLote.ts` y lo
-// que construye en `puertaEscritura.ts`, los dos puros y probados: acá no se
-// vuelve a decidir nada, para que no haya dos criterios.
-//
-// ── POR QUÉ LA PERSONA CONFIRMA, Y NO SE ESCRIBE SOLO ──────────────────────
-// Porque el lote viene de una página que nadie controla y porque el filtro se
-// equivoca. La confirmación no es una cortesía: es el punto donde alguien se
-// hace responsable de lo que entra, y queda firmado en cada documento
-// (`puerta.confirmado_por`).
-//
-// Única excepción: un proceso que YA está y figura «por confirmar» queda
-// confirmado al llegar el turno que lo encuentra. No crea nada y se puede
-// deshacer en su ficha.
-//
-// Con «Confirmar» bloqueado esta pantalla NO escribe nada ni manda el acuse: es
-// el modo prueba, y «nada se guarda» tiene que ser cierto.
+// Con el interruptor encendido esta pantalla no se usa: el turno se guarda solo
+// (`entregaSabueso.ts`). Lo que decide vive en `puertaLote.ts`, puro y probado:
+// acá no se vuelve a decidir nada, para que no haya dos criterios.
 //
 // ── EL MENSAJE ES DATO, NUNCA INSTRUCCIÓN ──────────────────────────────────
 // Se acepta un mensaje solo si viene de ESTA ventana y de ESTE origen, y solo
@@ -26,30 +13,19 @@
 // construye marcado a partir de ellos.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Timestamp, doc, runTransaction } from 'firebase/firestore'
-import { db } from '../../firebase/config'
-import { useAuth } from '../../contexts/AuthContext'
-import { toast } from '../../components/shared/Toast'
 import { useLicitaciones } from '../../hooks/sigp/useLicitaciones'
 import {
   planearLote, indicePorNoticeUid, fichasDelMensaje, confirmadosPorElLote,
-  EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO, fechasPorActualizar,
+  fechasPorActualizar,
   type PlanLote, type Renglon, type DocExistente, type FichasLeidas, type FichaLeida,
 } from '../../utils/sigp/puertaLote'
-import { sinConfirmarEnSecop } from '../../utils/sigp/publicacionSecop'
-import {
-  desmintieronAlBuscador, patchConfirmacionDelBuscador,
-} from '../../utils/sigp/confirmacionBuscador'
 import { fraseDeCorte, huecosDelLote } from '../../utils/sigp/avisosDelTurno'
-import type { Licitacion } from '../../types/sigp/licitacion'
-import { diaEnBogota, isoEnBogota } from '../../utils/sigp/calendarioColombia'
-import { construirLicitacionDePuerta, docIdPuerta } from '../../utils/sigp/puertaEscritura'
+import { diaEnBogota } from '../../utils/sigp/calendarioColombia'
 import { fechaEnPalabras } from '../../utils/sigp/bandejaLicitaciones'
 
 /** Los únicos `type` que esta pantalla reconoce. Nada más se mira. */
 const TIPO_LOTE = 'NEG_SABUESO_LOTE_V1'
 const TIPO_LISTO = 'NEG_SABUESO_PANEL_LISTO_V1'
-const TIPO_ACUSE = 'NEG_SABUESO_ACUSE_V1'
 /** Las fichas: el panel pide (la extensión las abre, con pausas y tope). */
 const TIPO_PEDIR_FICHAS = 'NEG_SABUESO_PEDIR_FICHAS_V1'
 const TIPO_FICHAS = 'NEG_SABUESO_FICHAS_V1'
@@ -58,13 +34,9 @@ const TIPO_FICHAS = 'NEG_SABUESO_FICHAS_V1'
 const fmt = (n: number) => n.toLocaleString('es-CO')
 
 export default function PuertaBuscador() {
-  const { user } = useAuth()
-  const { licitaciones, cargada, recargar } = useLicitaciones(true)
+  const { licitaciones, cargada } = useLicitaciones(true)
   const [plan, setPlan] = useState<PlanLote | null>(null)
   const [dudasAdmitidas, setDudasAdmitidas] = useState<Set<number>>(new Set())
-  const [guardando, setGuardando] = useState(false)
-  const [escrito, setEscrito] = useState<
-    { creados: number, actualizados: number, turno: string } | null>(null)
   // Las fichas que la extensión ya leyó, y el lote crudo para volver a
   // planearlo con ellas. El lote se guarda tal cual llegó: re-planear es
   // correr el MISMO `planearLote` con un dato más, no parchear el plan.
@@ -75,10 +47,6 @@ export default function PuertaBuscador() {
   /** Lo del lote que se muestra y el plan no trae. */
   const [turno, setTurno] = useState<{ manual: boolean, aMano: number, huecos: string[] }>(
     { manual: false, aMano: 0, huecos: [] })
-  const [cerrado, setCerrado] = useState(false)
-  // El turno ya acusado. Sin esto, un lote reenviado se volvería a mostrar
-  // encima del resultado que la persona acaba de ver.
-  const turnoAcusado = useRef<string | null>(null)
 
   // El índice de lo que YA está. Se arma una vez por carga: es lo único que la
   // puerta necesita de la bandeja. `objeto` y `estado` entran porque la regla
@@ -123,7 +91,6 @@ export default function PuertaBuscador() {
 
     if (d.type !== TIPO_LOTE) return
     const p = planearLote(d, bandeja)
-    if (turnoAcusado.current !== null && p.turno_id === turnoAcusado.current) return
     loteCrudo.current = d
     setFichas({})
     setFichasMotivo(null)
@@ -135,8 +102,6 @@ export default function PuertaBuscador() {
       huecos: huecosDelLote(d),
     })
     setDudasAdmitidas(new Set())
-    setEscrito(null)
-    setCerrado(false)
   }, [bandeja])
 
   /**
@@ -171,7 +136,7 @@ export default function PuertaBuscador() {
     window.addEventListener('message', alLlegar)
     // Avisar que el panel escucha va DESPUÉS de montar el oyente, nunca antes:
     // al revés, la extensión podría contestar al vacío.
-    window.postMessage({ type: TIPO_LISTO }, window.location.origin)
+    window.postMessage({ type: TIPO_LISTO, automatico: false }, window.location.origin)
     return () => window.removeEventListener('message', alLlegar)
   }, [cargada, recibir])
 
@@ -188,138 +153,6 @@ export default function PuertaBuscador() {
   const encontrados = useMemo(
     () => (plan === null ? [] : confirmadosPorElLote(plan, licitaciones)),
     [plan, licitaciones])
-
-  // Se confirman solos, sin esperar el clic del turno. En modo prueba, no.
-  const yaConfirmados = useRef(new Set<string>())
-  const [confirmados, setConfirmados] = useState<{ id: string, numero: string }[]>([])
-  useEffect(() => {
-    if (!EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO || !user?.uid) return
-    const actor = { uid: user.uid, nombre: user.nombre }
-    for (const c of encontrados) {
-      if (yaConfirmados.current.has(c.id)) continue
-      yaConfirmados.current.add(c.id)
-      const hoy = isoEnBogota(new Date())
-      // Se relee: la lista es la de cuando se abrió la pantalla, y alguien
-      // pudo haber respondido después.
-      void runTransaction(db, async (tx) => {
-        const ref = doc(db, 'licitaciones', c.id)
-        const actual = (await tx.get(ref)).data() as Licitacion | undefined
-        if (!actual || !sinConfirmarEnSecop(actual) || desmintieronAlBuscador(actual)) {
-          return false
-        }
-        tx.update(ref, patchConfirmacionDelBuscador(
-          actual, actor, Timestamp.now(), hoy, c.url_ficha))
-        return true
-      })
-        .then(escrito => {
-          if (escrito) setConfirmados(v => [...v, { id: c.id, numero: c.numero_proceso }])
-        })
-        .catch(() => {
-          yaConfirmados.current.delete(c.id)
-          toast(`No se pudo confirmar ${c.numero_proceso}`, 'error')
-        })
-    }
-  }, [encontrados, user?.uid, user?.nombre])
-
-  /**
-   * Un turno sin nada que crear también se acusa, cuando la persona lo vio y lo
-   * cierra: sin acuse la extensión volvería a leer desde la misma fecha.
-   */
-  const cerrarTurno = () => {
-    if (plan === null || !EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO) return
-    turnoAcusado.current = plan.turno_id
-    window.postMessage(
-      { type: TIPO_ACUSE, turno_id: plan.turno_id }, window.location.origin)
-    setCerrado(true)
-  }
-
-  const confirmar = async () => {
-    if (!user?.uid || plan === null || plan.rechazado) return
-    // El bloqueo no vive solo en el `disabled` del botón: un botón deshabilitado
-    // es una cortesía de la pantalla, y esto es una condición del dato.
-    if (!EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO) return
-    setGuardando(true)
-    const ahora = Timestamp.now()
-    const aCrear = plan.renglones
-      .map((r, i) => ({ r, i }))
-      .filter(({ r, i }) =>
-        r.destino === 'nace'
-        || (r.destino === 'por_verificar' && dudasAdmitidas.has(i)
-          && r.fila?.notice_uid != null))
-
-    let creados = 0
-    let actualizados = 0
-    let yaEstaban = 0
-    let fallidos = 0
-    // De lo que ya estaba solo se corre el plazo, y solo hacia adelante. Se
-    // relee dentro de la transacción: alguien pudo haberlo corregido ya.
-    for (const c of fechasPorActualizar(plan)) {
-      try {
-        const cambio = await runTransaction(db, async (tx) => {
-          const ref = doc(db, 'licitaciones', c.id)
-          const actual = (await tx.get(ref)).data() as Licitacion | undefined
-          const guardada = actual?.cronograma?.cierre?.toMillis?.() ?? null
-          const nueva = Date.parse(c.ahora)
-          if (!actual || (guardada !== null && guardada >= nueva)) return false
-          tx.update(ref, {
-            'cronograma.cierre': Timestamp.fromMillis(nueva),
-            actualizado_por: user.uid,
-            actualizado_en: ahora,
-          })
-          return true
-        })
-        if (cambio) actualizados++
-      } catch {
-        fallidos++
-      }
-    }
-    for (const { r, i } of aCrear) {
-      const ntc = r.fila!.notice_uid!
-      const id = docIdPuerta(ntc)
-      try {
-        const nuevo = construirLicitacionDePuerta(
-          { renglon: r, admitido_con_duda: dudasAdmitidas.has(i) },
-          plan, user.uid, ahora,
-        )
-        // TRANSACCIÓN con lectura previa, y no un `setDoc` a secas: un `setDoc`
-        // sobre un documento existente cuenta como `update` y PISARÍA lo que
-        // haya — incluido el trabajo que alguien ya hizo sobre ese proceso.
-        // Acá, si ya existe, se aborta y se cuenta como «ya estaba».
-        await runTransaction(db, async (tx) => {
-          const ref = doc(db, 'licitaciones', id)
-          const previo = await tx.get(ref)
-          if (previo.exists()) throw new Error('YA_EXISTE')
-          tx.set(ref, nuevo)
-        })
-        creados++
-      } catch (e) {
-        if ((e as Error).message === 'YA_EXISTE') yaEstaban++
-        else fallidos++
-      }
-    }
-
-    setGuardando(false)
-    // Sin acuse: la ventana no avanza y el botón queda para reintentar (lo que
-    // sí se creó se cuenta como «ya estaba»).
-    if (fallidos > 0) {
-      toast(`Se crearon ${creados}; ${fallidos} no se pudieron guardar. Vuelva a confirmar.`, 'error')
-      return
-    }
-    setEscrito({ creados, actualizados, turno: plan.turno_id })
-    turnoAcusado.current = plan.turno_id
-    // El acuse va DESPUÉS de escribir. El contrato es explícito: sin acuse la
-    // ventana de búsqueda no avanza y el turno siguiente vuelve a buscar desde
-    // la misma fecha. Acusar antes de escribir perdería un turno entero.
-    window.postMessage(
-      { type: TIPO_ACUSE, turno_id: plan.turno_id }, window.location.origin)
-
-    if (yaEstaban > 0) {
-      toast(`Se crearon ${creados}; ${yaEstaban} ya existían`)
-    } else {
-      toast(`Se crearon ${creados} ${creados === 1 ? 'proceso' : 'procesos'}`)
-    }
-    void recargar()
-  }
 
   const porNacer = plan === null ? 0 : plan.renglones.filter(r => r.destino === 'nace').length
   const dudasElegidas = dudasAdmitidas.size
@@ -414,20 +247,7 @@ export default function PuertaBuscador() {
             )}
           </div>
 
-          {confirmados.length > 0 && (
-            <p className="bg-brand-50 border border-brand-200 rounded-lg p-4 text-sm text-brand-800">
-              Estaban por confirmar y el buscador los encontró: quedaron como publicados,
-              con su enlace. Se puede deshacer en la ficha de cada uno:{' '}
-              {confirmados.map((c, i) => (
-                <span key={c.id}>
-                  {i > 0 && ' · '}
-                  <Link to={`/licitaciones/${c.id}`} className="underline">{c.numero}</Link>
-                </span>
-              ))}
-            </p>
-          )}
-
-          {!EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO && encontrados.length > 0 && (
+          {encontrados.length > 0 && (
             <p className="bg-gray-50 border border-gray-200 rounded-lg p-4 text-sm text-gray-700">
               Se marcaría publicado (están por confirmar y el buscador los encontró):{' '}
               {encontrados.map(c => c.numero_proceso).join(' · ')}
@@ -510,76 +330,32 @@ export default function PuertaBuscador() {
             </div>
           )}
 
-          {escrito !== null && (
-            <div className="bg-brand-50 border border-brand-200 rounded-lg p-4">
-              <p className="text-sm text-brand-800">
-                Turno confirmado: se crearon <strong>{fmt(escrito.creados)}</strong>{' '}
-                {escrito.creados === 1 ? 'proceso' : 'procesos'}
-                {escrito.actualizados > 0
-                  && ` y se corrió el plazo de ${fmt(escrito.actualizados)}`}.
-              </p>
-            </div>
-          )}
-
-          {cerrado && (
-            <p className="bg-brand-50 border border-brand-200 rounded-lg p-4 text-sm text-brand-800">
-              Turno cerrado.
+          <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
+            <p className="text-sm font-medium text-amber-900">
+              Modo prueba: nada se guarda
             </p>
-          )}
+            <p className="text-sm text-amber-800 mt-1">
+              El turno se puede revisar completo, pero no se crea ningún proceso ni se marca
+              ninguno como publicado, y el próximo turno vuelve a leer desde la misma fecha.
+              Cuando termine la prueba, lo que encuentre el buscador entrará solo al Radar.
+            </p>
+          </div>
 
-          {/* ── MODO PRUEBA ────────────────────────────────────────────────
-              Ver `EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO`: mientras esté apagada, un
-              proceso creado acá podría volver a nacer en la corrida del radar. */}
-          {!EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO && (
-            <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
-              <p className="text-sm font-medium text-amber-900">
-                Modo prueba: nada se guarda
-              </p>
-              <p className="text-sm text-amber-800 mt-1">
-                El turno se puede revisar completo, pero no se crea ningún proceso ni
-                se marca ninguno como publicado, y el próximo turno vuelve a leer desde
-                la misma fecha. «Confirmar» se habilita cuando termine la prueba.
-              </p>
-            </div>
-          )}
-
-          {escrito === null && !cerrado && (
-            <div className="flex items-center gap-3">
-              {EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO && porNacer === 0 && dudasElegidas === 0
-                && plazos === 0 ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={cerrarTurno}
-                    className="px-4 py-2 rounded-md bg-brand-600 text-white text-sm
-                      font-medium hover:bg-brand-700"
-                  >
-                    Cerrar el turno
-                  </button>
-                  <span className="text-xs text-gray-500">No hay nada nuevo que crear.</span>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => void confirmar()}
-                    disabled={guardando || !EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO}
-                    className="px-4 py-2 rounded-md bg-brand-600 text-white text-sm
-                      font-medium hover:bg-brand-700 disabled:opacity-40"
-                  >
-                    {guardando
-                      ? 'Guardando…'
-                      : `Confirmar y crear ${fmt(porNacer + dudasElegidas)}`}
-                  </button>
-                  <span className="text-xs text-gray-500">
-                    {porNacer} del filtro
-                    {dudasElegidas > 0 && ` + ${dudasElegidas} admitidos con duda`}
-                    {plazos > 0 && ` · ${plazos} ${plazos === 1 ? 'plazo se actualiza' : 'plazos se actualizan'}`}
-                  </span>
-                </>
-              )}
-            </div>
-          )}
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              disabled
+              className="px-4 py-2 rounded-md bg-brand-600 text-white text-sm
+                font-medium disabled:opacity-40"
+            >
+              Confirmar y crear {fmt(porNacer + dudasElegidas)}
+            </button>
+            <span className="text-xs text-gray-500">
+              {porNacer} del filtro
+              {dudasElegidas > 0 && ` + ${dudasElegidas} admitidos con duda`}
+              {plazos > 0 && ` · ${plazos} ${plazos === 1 ? 'plazo se actualiza' : 'plazos se actualizan'}`}
+            </span>
+          </div>
 
           <Tabla
             titulo="Nuevos"
@@ -592,7 +368,7 @@ export default function PuertaBuscador() {
               quedan con la duda registrada."
             renglones={plan.renglones.map((r, i) => ({ r, i }))
               .filter(({ r }) => r.destino === 'por_verificar')}
-            admitibles={escrito === null && !cerrado}
+            admitibles
             admitidos={dudasAdmitidas}
             alAdmitir={alternarDuda}
           />

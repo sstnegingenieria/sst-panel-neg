@@ -55,6 +55,10 @@ export interface Nacimiento {
    * sentido en un renglón `por_verificar`.
    */
   readonly admitido_con_duda: boolean
+  /** Entra solo, sin revisión del turno. */
+  readonly automatico?: boolean
+  /** El precio de la ficha; se usa solo si el listado no trae cuantía. */
+  readonly precio_ficha?: number | null
 }
 
 /**
@@ -78,6 +82,8 @@ export function construirLicitacionDePuerta(
   if (f.notice_uid === null) {
     throw new Error('construirLicitacionDePuerta: sin identificador del aviso')
   }
+
+  const porVerificar = n.automatico === true && n.renglon.destino === 'por_verificar'
 
   // REQUIERE_LECTURA cuando la persona admitió una duda, o siempre por la
   // modalidad que no se pudo leer. Es el motivo que ya existe para «hay que
@@ -112,7 +118,8 @@ export function construirLicitacionDePuerta(
       confirmado_por: uid,
       palabra_origen: f.palabra_origen,
       admitido_con_duda: n.admitido_con_duda,
-      motivo_duda: n.admitido_con_duda ? n.renglon.motivo : null,
+      motivo_duda: n.admitido_con_duda || porVerificar ? n.renglon.motivo : null,
+      ...(n.automatico ? { automatico: true, por_verificar: porVerificar } : {}),
     },
     revisado_por: null,
     revisado_en: null,
@@ -127,7 +134,7 @@ export function construirLicitacionDePuerta(
     objeto: f.objeto,
     categoria_unspsc: null,
     modalidad: 'minima_cuantia',
-    presupuesto_oficial: f.cuantia_cop ?? 0,
+    presupuesto_oficial: f.cuantia_cop ?? n.precio_ficha ?? 0,
     lotes: 1,
     cronograma: {
       publicacion: f.publicacion_iso === null
@@ -150,7 +157,8 @@ export function construirLicitacionDePuerta(
     // que registrar. Escribir un registro vacío sería afirmar que alguien la
     // leyó del portal.
     manifestacion_registro: null,
-    revision_gerencia: null,
+    // `revision_gerencia` NO se escribe: la regla de `update` lee dentro de ese
+    // mapa, y con un `null` guardado rechaza cualquier cambio posterior.
     estado: 'detectada',
     motivo_descarte: null,
     oferta_neg: null,

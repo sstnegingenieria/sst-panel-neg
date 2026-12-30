@@ -22,6 +22,7 @@ import {
 } from '../../hooks/sigp/useLicitaciones'
 import {
   gestionaLicitacionesUI, asignaLicitacionUI, esAsignableALicitacion, veVencidosUI,
+  veRegistroBuscadorUI,
 } from '../../types/sigp/permisos'
 import { listarAsignables } from '../../utils/sigp/tareas'
 import type { PersonaAsignable } from '../../utils/sigp/tareas'
@@ -38,6 +39,7 @@ import { avisarLimitacionMipyme, probabilidadSorteo } from '../../utils/sigp/sem
 import { avisoPorObjeto } from '../../utils/sigp/filtroObjeto'
 import { anioDeHoy } from '../../utils/sigp/secopMapeo'
 import type { MotivoDescarte, ProcedenciaRadar } from '../../types/sigp/licitacion'
+import { EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO } from '../../utils/sigp/puertaLote'
 import ModalDescartar from '../../components/sigp/licitaciones/ModalDescartar'
 import ModalAdmitir from '../../components/sigp/licitaciones/ModalAdmitir'
 import type { FechasFormulario } from '../../components/sigp/licitaciones/ModalAdmitir'
@@ -472,12 +474,15 @@ export default function Licitaciones() {
         </div>
         {puedeGestionar && (
           <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
-          <Link
-            to="/licitaciones/puerta"
-            className="px-4 py-2 rounded-lg border border-brand-600 text-brand-700 hover:bg-brand-50 text-sm font-semibold"
-          >
-            Procesos nuevos del buscador
-          </Link>
+          {(!EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO || veRegistroBuscadorUI(user?.rol)) && (
+            <Link
+              to="/licitaciones/puerta"
+              className="px-4 py-2 rounded-lg border border-brand-600 text-brand-700 hover:bg-brand-50 text-sm font-semibold"
+            >
+              {EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO
+                ? 'Registro del buscador' : 'Procesos nuevos del buscador'}
+            </Link>
+          )}
           <Link
             to="/licitaciones/nueva"
             className="px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold"
@@ -820,9 +825,9 @@ export default function Licitaciones() {
                 <span className="ml-2 font-normal text-gray-400">{radar.porVerificar.length}</span>
               </h2>
               <p className="text-xs text-gray-500">
-                La entidad los publicó con un código que no es de NEG, pero el objeto habla de
-                obra en una edificación, una torre de comunicaciones o espacio público. Lee el
-                alcance y admite o descarta.
+                No se pudo decidir solos si son de NEG: el código que puso la entidad es de otra
+                cosa, o el buscador los trajo con la duda que dice cada fila. Lee el alcance y
+                admite o descarta.
               </p>
               {radar.porVerificar.map(l => (
                 <Fila
@@ -1401,6 +1406,12 @@ function Fila({
       )}
 
       {enRadar && l.radar && <Procedencia radar={l.radar} />}
+      {enRadar && l.puerta?.por_verificar && l.puerta.motivo_duda && (
+        <p className="mt-1 px-2 py-0.5 rounded text-[11px] bg-amber-50 text-amber-800
+                      border border-amber-200">
+          Por verificar: {l.puerta.motivo_duda}
+        </p>
+      )}
 
       <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
         {/* Lo que dice la FUENTE (4-dic-2026). Va PRIMERO entre los chips: si

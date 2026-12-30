@@ -1,6 +1,7 @@
 // Service worker: maneja la pestaña, los contadores y el traspaso al panel.
 // No escribe en ninguna base de datos ni hace peticiones propias al sitio.
 import { LIMITES } from './limites.js';
+import { lineaDeEstado } from './lib/linea.js';
 import {
   CAMPOS, DIAS_PRIMER_TURNO, PATRON_PANEL, PAUSA_POR_CAPTCHA_MS, TIPOS, URL_BUSCADOR, URL_PANEL,
   urlFicha,
@@ -12,6 +13,41 @@ import { aIsoColombia } from './lib/texto.js';
 const PASO_SONDEO_MS = 500;
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 let ocupado = false; // una sola actividad contra SECOP a la vez
+
+// ── Modo automático ────────────────────────────────────────────────────
+// Lo declara el panel: guarda solo, sin que nadie revise. Mientras no lo diga,
+// todo funciona como en el modo de revisión.
+const esAutomatico = async () =>
+  (await chrome.storage.local.get('modo_automatico')).modo_automatico === true;
+
+// En automático el lote espera aunque se cierre el navegador; si no, se pierde
+// al cerrarlo y la ventana de búsqueda se vuelve a leer.
+async function guardar(clave, valor) {
+  const auto = await esAutomatico();
+  await (auto ? chrome.storage.session : chrome.storage.local).remove(clave);
+  await (auto ? chrome.storage.local : chrome.storage.session).set({ [clave]: valor });
+}
+const leer = async (clave) => (await chrome.storage.session.get(clave))[clave]
+  ?? (await chrome.storage.local.get(clave))[clave];
+async function quitar(clave) {
+  await chrome.storage.session.remove(clave);
+  await chrome.storage.local.remove(clave);
+}
+
+/** Cambia la línea de la pestaña de SECOP y la recuerda por si recarga. */
+async function anunciar(turnoId, paso, motivo = null) {
+  await chrome.storage.session.set({ guardado: { turno_id: turnoId, paso, motivo, en: Date.now() } });
+  const { tab_secop } = await chrome.storage.session.get('tab_secop');
+  if (tab_secop !== undefined) avisarPestana(tab_secop, { tipo: 'linea', ...lineaDeEstado(paso, motivo) });
+}
+
+/** La línea de un lote recién entregado, o la que ya contestó el panel. */
+async function lineaDelLote(turnoId, motivo) {
+  const { guardado } = await chrome.storage.session.get('guardado');
+  return guardado?.turno_id === turnoId
+    ? lineaDeEstado(guardado.paso, guardado.motivo)
+    : lineaDeEstado('esperando', motivo);
+}
 
 /** Ejecuta una función de lib/ dentro de la pestaña (mundo aislado). */
 async function enPagina(tabId, modulo, funcion, arg) {
@@ -33,7 +69,7 @@ async function clicEnPagina(tabId, selector) {
   });
 }
 
-async function cargar(tabId, url) {
+async function cargar(tabId, url, activa = true) {
   let listo;
   const fin = new Promise((resolve, reject) => {
     const reloj = setTimeout(() => reject(new Error('la pestaña no terminó de cargar')), LIMITES.MAX_ESPERA_RESULTADOS_MS);
@@ -48,7 +84,7 @@ async function cargar(tabId, url) {
     chrome.tabs.onUpdated.addListener(listo);
   });
   try {
-    await chrome.tabs.update(tabId, { url, active: true });
+    await chrome.tabs.update(tabId, { url, active: activa });
     await fin;
   } finally {
     chrome.tabs.onUpdated.removeListener(listo);
@@ -152,6 +188,8 @@ async function iniciarTurno(abrirPestana) {
     if (turnos >= LIMITES.MAX_TURNOS_DIA) return { ok: false, motivo: 'limite_turnos_dia' };
 
     const tabId = await abrirPestana();
+    const automatico = await esAutomatico();
+    if (automatico) await chrome.storage.session.set({ tab_secop: tabId });
     const { palabras, siguienteIndice } = palabrasDelTurno(g.config_palabras, g.rotacion ?? 0);
     // El turno se cuenta al empezar, aunque falle: así un fallo no invita a insistir.
     await chrome.storage.local.set({ dia: hoy, turnos: turnos + 1, rotacion: siguienteIndice });
@@ -172,7 +210,7 @@ async function iniciarTurno(abrirPestana) {
       desdePorPalabra: g.desde_por_palabra ?? {},
       dormir,
       turnoId: crypto.randomUUID(),
-      progreso: (p) => avisarPestana(tabId, { tipo: 'progreso', ...p }),
+      progreso: (p) => avisarPestana(tabId, { tipo: 'progreso', ...p, automatico }),
     });
 
     // Captcha antes de la primera búsqueda: el turno no se cobra ni rota las
@@ -189,18 +227,22 @@ async function iniciarTurno(abrirPestana) {
       ? [] : lote.procesos.map((p) => p.id_secop).filter(Boolean));
     // Si falla, el lote queda pendiente y se entrega cuando el panel avise que
     // está listo. Con captcha no se cambia de pestaña: hay que verlo.
-    await enviarAlPanel(lote, { activar: lote.motivo !== 'captcha' })
+    // En automático la persona se queda en SECOP: el panel trabaja por detrás.
+    await enviarAlPanel(lote, { activar: !automatico && lote.motivo !== 'captcha' })
       .catch((e) => console.error('[sabueso]', e));
-    return { ok: lote.ok, motivo: lote.motivo, procesos: lote.procesos.length };
+    return {
+      ok: lote.ok, motivo: lote.motivo, procesos: lote.procesos.length,
+      ...(automatico ? { automatico, linea: await lineaDelLote(lote.turno_id, lote.motivo) } : {}),
+    };
   } finally {
     ocupado = false;
   }
 }
 
-const guardarPendiente = (lote, idsConFicha) => chrome.storage.session.set({
-  lote_pendiente: lote,
-  fichas: { turno_id: lote.turno_id, ids: idsConFicha, leidas: [] },
-});
+async function guardarPendiente(lote, idsConFicha) {
+  await guardar('lote_pendiente', lote);
+  await guardar('fichas', { turno_id: lote.turno_id, ids: idsConFicha, leidas: [], resultados: {} });
+}
 
 const textoDe = (r) => {
   if (r.motivo === 'pausa_captcha') return mensajePausa(r.hasta);
@@ -221,7 +263,9 @@ async function enviarLoQueSeVe(tabId) {
     if (!r.procesos.length) return { ok: false, motivo: r.captcha ? 'captcha' : 'sin_filas' };
     const ahora = aIsoColombia(new Date());
     const sinId = r.procesos.filter((p) => p.sin_identificador).length;
-    const { lote_pendiente } = await chrome.storage.session.get('lote_pendiente');
+    const lote_pendiente = await leer('lote_pendiente');
+    const automatico = await esAutomatico();
+    if (automatico) await chrome.storage.session.set({ tab_secop: tabId });
     let lote;
     if (lote_pendiente) {
       // Hay un lote que el panel no ha acusado: lo visto se le suma, para no
@@ -235,7 +279,7 @@ async function enviarLoQueSeVe(tabId) {
         sin_novedades: lote_pendiente.sin_novedades && nuevas.length === 0,
         agregadas_a_mano: (lote_pendiente.agregadas_a_mano ?? 0) + nuevas.length,
       };
-      await chrome.storage.session.set({ lote_pendiente: lote });
+      await guardar('lote_pendiente', lote);
     } else {
       lote = {
         type: TIPOS.LOTE, version: 1, manual: true, turno_id: crypto.randomUUID(),
@@ -247,8 +291,13 @@ async function enviarLoQueSeVe(tabId) {
       };
       await guardarPendiente(lote, []);
     }
-    await enviarAlPanel(lote).catch((e) => console.error('[sabueso]', e));
-    return { ok: true, motivo: null, procesos: r.procesos.length };
+    // Lo que ya contestó el panel era de antes de sumar estas filas.
+    await chrome.storage.session.remove('guardado');
+    await enviarAlPanel(lote, { activar: !automatico }).catch((e) => console.error('[sabueso]', e));
+    return {
+      ok: true, motivo: null, procesos: r.procesos.length,
+      ...(automatico ? { automatico, linea: await lineaDelLote(lote.turno_id, lote.motivo) } : {}),
+    };
   } catch {
     return { ok: false, motivo: 'error_pagina' };
   } finally {
@@ -294,24 +343,34 @@ async function leerFichas({ turno_id, ids }) {
   ocupado = true;
   let tabId;
   try {
-    const { fichas: cupo } = await chrome.storage.session.get('fichas');
+    const cupo = await leer('fichas');
+    const automatico = await esAutomatico();
     if (!cupo || cupo.turno_id !== turno_id) return { ...base, no_leidas: pedidas, ok: false, motivo: 'turno_desconocido' };
     // Solo identificadores que salieron en el turno, sin repetir.
     const validas = pedidas.filter((id) => cupo.ids.includes(id) && !cupo.leidas.includes(id));
     const aLeer = validas.slice(0, LIMITES.MAX_FICHAS_TURNO - cupo.leidas.length);
-    base.no_leidas = pedidas.filter((id) => !aLeer.includes(id));
+    // En automático, si el panel se cerró antes de guardar y vuelve a pedirlas,
+    // se le contestan las ya leídas: sin eso entraría un contrato firmado.
+    cupo.resultados ??= {};
+    const yaLeidas = automatico ? pedidas.filter((id) => cupo.resultados[id]) : [];
+    base.fichas.push(...yaLeidas.map((id) => cupo.resultados[id]));
+    base.no_leidas = pedidas.filter((id) => !aLeer.includes(id) && !yaLeidas.includes(id));
     let motivo = null;
-    if (aLeer.length) tabId = (await chrome.tabs.create({ url: 'about:blank', active: true })).id;
+    if (aLeer.length) tabId = (await chrome.tabs.create({ url: 'about:blank', active: !automatico })).id;
     for (const [i, id] of aLeer.entries()) {
       try {
         if (cupo.leidas.length) await dormir(LIMITES.PAUSA_ENTRE_FICHAS_MS);
         cupo.leidas.push(id);
-        await chrome.storage.session.set({ fichas: cupo });
-        await cargar(tabId, urlFicha(id));
+        await guardar('fichas', cupo);
+        await cargar(tabId, urlFicha(id), !automatico);
         await dormir(LIMITES.ESPERA_RESULTADOS_MS);
         const r = await enPagina(tabId, 'lib/ficha.js', 'leerFicha', id);
         if (r.captcha) motivo = 'captcha';
-        else base.fichas.push(r.ficha);
+        else {
+          base.fichas.push(r.ficha);
+          cupo.resultados[id] = r.ficha;
+          await guardar('fichas', cupo);
+        }
       } catch {
         motivo = 'error_pagina';
       }
@@ -320,8 +379,9 @@ async function leerFichas({ turno_id, ids }) {
         break;
       }
     }
-    // Con captcha la pestaña se deja abierta para que la persona lo vea.
+    // Con captcha la pestaña se deja abierta y al frente para que la persona lo vea.
     if (tabId && !motivo) await chrome.tabs.remove(tabId);
+    else if (tabId && motivo === 'captcha') await chrome.tabs.update(tabId, { active: true });
     return { ...base, ok: motivo === null, motivo };
   } finally {
     ocupado = false;
@@ -330,11 +390,21 @@ async function leerFichas({ turno_id, ids }) {
 
 async function delPanel(m, tabId) {
   if (m?.type === TIPOS.PANEL_LISTO) {
-    const { lote_pendiente } = await chrome.storage.session.get('lote_pendiente');
+    // El aviso del puente no trae el modo: solo lo dice la página.
+    if (typeof m.automatico === 'boolean') {
+      await chrome.storage.local.set({ modo_automatico: m.automatico });
+    }
+    const lote_pendiente = await leer('lote_pendiente');
     if (lote_pendiente) await enviarAlPanel(lote_pendiente, { activar: false, destino: tabId });
+  } else if (m?.type === TIPOS.GUARDADO) {
+    // Solo lo manda un panel que guarda solo, aunque su primer aviso se haya perdido.
+    await chrome.storage.local.set({ modo_automatico: true });
+    await anunciar(m.turno_id, m.estado);
   } else if (m?.type === TIPOS.ACUSE) {
-    const { lote_pendiente } = await chrome.storage.session.get('lote_pendiente');
+    const lote_pendiente = await leer('lote_pendiente');
     if (!lote_pendiente || lote_pendiente.turno_id !== m.turno_id) return;
+    // Se le sumaron filas a mano mientras se guardaba: sigue pendiente.
+    if (typeof m.leidos === 'number' && m.leidos !== lote_pendiente.procesos.length) return;
     // La ventana solo avanza cuando el panel confirma un turno completo. El
     // envío manual no es un turno: no mueve fechas.
     if (lote_pendiente.ok && !lote_pendiente.manual) {
@@ -352,14 +422,18 @@ async function delPanel(m, tabId) {
         desde_por_palabra: cobertura,
       });
     }
-    await chrome.storage.session.remove('lote_pendiente');
+    await quitar('lote_pendiente');
+    if (await esAutomatico()) {
+      await anunciar(m.turno_id, 'listo', lote_pendiente.motivo ?? (m.aviso === 'captcha' ? 'captcha' : null));
+    }
   } else if (m?.type === TIPOS.CONFIG) {
     const config = {};
     if (Array.isArray(m.palabras_fijas)) config.palabras_fijas = m.palabras_fijas;
     if (Array.isArray(m.palabras_rotativas)) config.palabras_rotativas = m.palabras_rotativas;
     await chrome.storage.local.set({ config_palabras: config });
   } else if (m?.type === TIPOS.PEDIR_FICHAS) {
-    await enviarAlPanel(await leerFichas(m), { destino: tabId });
+    const activar = !(await esAutomatico());
+    await enviarAlPanel(await leerFichas(m), { destino: tabId, activar });
   }
 }
 
@@ -389,9 +463,13 @@ chrome.runtime.onMessage.addListener((m, remitente, responder) => {
   }
   if (m?.tipo === 'estado' && origen === 'https://community.secop.gov.co') {
     Promise.all([
-      chrome.storage.session.get('ultimo_resultado'), chrome.storage.local.get('pausa_hasta'),
+      chrome.storage.session.get(['ultimo_resultado', 'guardado']),
+      chrome.storage.local.get(['pausa_hasta', 'modo_automatico']),
     ]).then(([s, l]) => responder({
       ocupado,
+      automatico: l.modo_automatico === true,
+      linea: l.modo_automatico === true && s.guardado && Date.now() - s.guardado.en < 120000
+        ? lineaDeEstado(s.guardado.paso, s.guardado.motivo) : null,
       ultimo: s.ultimo_resultado ?? null,
       pausa: l.pausa_hasta > Date.now() ? mensajePausa(l.pausa_hasta) : null,
     }));

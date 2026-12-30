@@ -4,6 +4,7 @@ import Sidebar from './Sidebar'
 import Header from './Header'
 import RecordatorioCierreSesion from './sigp/horario/RecordatorioCierreSesion'
 import RecordatorioTareas from './sigp/tareas/RecordatorioTareas'
+import EntregaSabueso from './sigp/licitaciones/EntregaSabueso'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { usePresencia } from '../hooks/usePresencia'
 
@@ -51,6 +52,8 @@ export default function Layout() {
       {/* Módulo Tareas (SB2): recordatorio de tareas/balón pendientes, una
           vez por día — gateado por flag + rol dentro del propio componente. */}
       <RecordatorioTareas />
+      {/* El turno del buscador se guarda desde cualquier pantalla. */}
+      <EntregaSabueso />
     </div>
   )
 }

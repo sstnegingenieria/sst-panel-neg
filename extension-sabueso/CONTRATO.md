@@ -51,6 +51,7 @@ acusar, lo visto **se le suma** (mismo `turno_id`, con `agregadas_a_mano`) en ve
 | `NEG_SABUESO_CONFIG_V1` | panel → extensión | lista de palabras (opcional) |
 | `NEG_SABUESO_PEDIR_FICHAS_V1` | panel → extensión | pedir fichas (opcional) |
 | `NEG_SABUESO_FICHAS_V1` | extensión → panel | fichas leídas |
+| `NEG_SABUESO_GUARDADO_V1` | panel → extensión | cómo va el guardado (solo modo automático) |
 
 ## 2. Secuencia obligatoria
 
@@ -64,7 +65,31 @@ acusar, lo visto **se le suma** (mismo `turno_id`, con `agregadas_a_mano`) en ve
   misma fecha. Acusar solo después de haber escrito, o cuando la persona cierra un turno que no
   trajo nada para escribir. Con `ok: false` acusar después de mostrar
   el aviso (un lote con `ok: false` nunca avanza la ventana).
-- El lote pendiente se pierde al cerrar el navegador (no avanza la ventana, se vuelve a buscar).
+- En modo de revisión el lote pendiente se pierde al cerrar el navegador (no avanza la ventana,
+  se vuelve a buscar). En modo automático se conserva.
+
+### Modo automático
+
+El panel lo declara en su aviso: `{ "type": "NEG_SABUESO_PANEL_LISTO_V1", "automatico": true }`.
+`false` devuelve la extensión al modo de revisión; un aviso sin el campo (el del propio puente)
+no cambia nada. La extensión recuerda el último valor. Con `true`:
+
+- No trae el panel al frente: lo abre o le entrega por detrás. La pestaña de una ficha también
+  va por detrás, y solo sale al frente si hay captcha.
+- El lote sin acusar y las fichas ya leídas **sobreviven al cierre del navegador**. Si el panel
+  vuelve a pedir una ficha leída, se le contesta sin abrirla otra vez.
+- En la pestaña de SECOP solo se ve «Buscando…», «Listo.» o qué hacer. Sin cifras.
+
+El panel guarda desde cualquier pantalla, sin revisión, y responde:
+
+```jsonc
+{ "type": "NEG_SABUESO_GUARDADO_V1", "turno_id": "…", "estado": "guardando" }
+// "guardando" | "sin_guardar" | "rechazado"
+{ "type": "NEG_SABUESO_ACUSE_V1", "turno_id": "…", "leidos": 40, "aviso": null }
+```
+
+`leidos` es el número de filas del lote que se guardó: si el pendiente ya tiene otro (se le
+sumaron filas a mano), sigue pendiente. `aviso: "captcha"` dice que una ficha pidió captcha.
 
 ## 3. `NEG_SABUESO_LOTE_V1`
 
