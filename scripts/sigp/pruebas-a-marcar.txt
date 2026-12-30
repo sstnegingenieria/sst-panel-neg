@@ -1,0 +1,40 @@
+# Lo que `marcar-pruebas.mjs` marca como prueba. Nada que no esté aquí.
+# Un número de proceso por línea, o `id:<documento>` si el número lo comparten
+# varios. Las líneas que empiezan con # se ignoran.
+
+# Procesos creados para probar el panel.
+PRUEBA-BORRAR-01
+IP 002 DE 2026 - DELEGACION DE RISARALDA FRR
+
+# Repetidos que dejó la consolidación del 9-dic (su original tiene el mismo
+# número, por eso van por documento).
+id:secop_CO1_REQ_11238456_9350773c
+id:secop_CO1_REQ_11276491_adfc5948
+id:secop_CO1_REQ_11278895_8dd37564
+id:secop_CO1_REQ_11290006_cec8471f
+id:secop_CO1_REQ_11290254_9deebf9f
+id:secop_CO1_REQ_11291917_7d1b3e01
+id:secop_CO1_REQ_11292854_fb0577cb
+id:secop_CO1_REQ_11292888_b504cf28
+id:secop_CO1_REQ_11293528_54038b84
+id:secop_CO1_REQ_11298266_fc0567a5
+id:secop_CO1_REQ_11302447_5d8dcdf5
+id:secop_CO1_REQ_11313587_fd221913
+id:secop_CO1_REQ_11314222_059aa33b
+id:secop_CO1_REQ_11314743_8b9382ec
+id:secop_CO1_REQ_11319398_101633f4
+id:secop_CO1_REQ_11321371_fa4f3a05
+id:secop_CO1_REQ_11322177_52521e14
+id:secop_CO1_REQ_11326965_ee34912a
+id:secop_CO1_REQ_11327660_4003543f
+id:secop_CO1_REQ_11327812_66684069
+id:secop_CO1_REQ_11347854_f02dd048
+id:secop_CO1_REQ_11350240_f5d2a09f
+id:secop_CO1_REQ_11356030_3895d330
+id:secop_CO1_REQ_11356395_1afdc53d
+id:secop_CO1_REQ_11356755_454e21de
+id:secop_CO1_REQ_11361856_0f56c014
+id:secop_CO1_REQ_11367980_a1ee87d4
+id:secop_CO1_REQ_11370256_f1ea81e0
+id:secop_CO1_REQ_11370304_f09074d0
+id:secop_CO1_REQ_11373902_5b5ba6ec

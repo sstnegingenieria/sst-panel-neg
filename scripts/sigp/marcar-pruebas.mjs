@@ -4,19 +4,22 @@
 // Un documento marcado no aparece en ninguna pestaña ni cuenta en indicadores
 // (lo resuelve `seccionDe`). No se borra nada y ningún valor existente cambia.
 //
-// La marca guarda POR QUÉ se puso (`de_prueba_motivo`), decidido por lo que
-// dice cada documento, no por cuántos salgan:
+// La marca guarda POR QUÉ se puso (`de_prueba_motivo`):
 //   · `duplicado de la consolidación del 9-dic`
 //       motivo_descarte = DUPLICADO  Y  sacado el 2026-12-09.
 //   · `prueba`
-//       ni lo uno ni lo otro.
-//   · Si cumple solo una de las dos condiciones no se adivina: el inventario lo
-//     muestra SIN CLASIFICAR y --aplicar aborta sin escribir nada.
+//       cualquier otro de la lista.
 //
-// Candidato = no migrado, que alguien sacó de la bandeja (ya no está en
-// `detectada`) antes del corte. Casi todos llegaron por el radar: lo que los
-// hace de prueba es el acto humano sobre ellos, no su origen.
-// Si el inventario trae uno que no es de prueba, se acota con --corte.
+// SOLO SE MARCA LO QUE ESTÁ EN LA LISTA (`pruebas-a-marcar.txt`, al lado de
+// este archivo). Antes se tomaba todo lo que hubiera salido de `detectada`
+// antes de un corte, y con eso caía también el trabajo real.
+// Cada línea de la lista es:
+//   · un número de proceso, escrito igual que en el documento, que tiene que
+//     señalar a UN solo documento; o
+//   · `id:<documento>`, para los números que comparten varios (un repetido y su
+//     original llevan el mismo).
+// Lo que no esté en producción se informa y no se toca. Una línea que señale a
+// más de un documento detiene --aplicar.
 //
 // USO:
 //   node scripts/sigp/marcar-pruebas.mjs --llave <llave de LECTURA>
@@ -27,7 +30,7 @@
 //   node scripts/sigp/marcar-pruebas.mjs --llave <llave con escritura> \
 //        --revertir <respaldo.json>
 //       → quita los dos campos a los documentos del respaldo.
-//   --corte AAAA-MM-DD   (por defecto, la fecha de entrega: 2027-01-04)
+//   --lista <ruta>       otra lista en vez de la que está al lado
 //   --emulador           ensayo local, sin llave (127.0.0.1:8080, o el puerto
 //                        de FIRESTORE_EMULATOR_HOST)
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -47,7 +50,7 @@ function abortar(mensaje) {
 const EMULADOR = process.argv.includes('--emulador')
 const APLICAR = process.argv.includes('--aplicar')
 const REVERTIR = arg('revertir')
-const CORTE = arg('corte') ?? '2027-01-04'
+const LISTA = arg('lista') ?? new URL('./pruebas-a-marcar.txt', import.meta.url)
 const LLAVE = arg('llave')
 const ESPERADOS = arg('esperados') === null ? null : Number(arg('esperados'))
 
@@ -55,7 +58,9 @@ const DIA_CONSOLIDACION = '2026-12-09'
 const MOTIVO_DUPLICADO = 'duplicado de la consolidación del 9-dic'
 const MOTIVO_PRUEBA = 'prueba'
 
-if (!/^\d{4}-\d{2}-\d{2}$/.test(CORTE)) abortar(`--corte no es AAAA-MM-DD: "${CORTE}"`)
+if (process.argv.includes('--corte')) {
+  abortar('--corte ya no existe: se marca solo lo que está en la lista.')
+}
 if (!LLAVE && !EMULADOR) abortar('Falta --llave <ruta del .json>.')
 if (APLICAR && !Number.isInteger(ESPERADOS)) {
   abortar('Para aplicar hay que pasar --esperados <N>, el número que dio el inventario.')
@@ -135,31 +140,38 @@ if (REVERTIR) {
   process.exit(0)
 }
 
+const entradas = readFileSync(LISTA, 'utf8').split(/\r?\n/)
+  .map(l => l.trim()).filter(l => l !== '' && !l.startsWith('#'))
+if (entradas.length === 0) abortar('La lista está vacía.')
+
 const todos = await listar()
 const yaMarcados = todos.filter(d => d.fields.de_prueba?.booleanValue === true)
 const diaBogota = ts => new Date(Date.parse(ts) - 5 * 3_600_000).toISOString().slice(0, 10)
 const sacadoEn = f => f.revisado_en?.timestampValue ?? f.creado_en?.timestampValue
-const triados = todos.filter(d => d.fields.migrado?.booleanValue !== true
-  && d.fields.de_prueba?.booleanValue !== true
-  && texto(d.fields.estado) !== 'detectada')
-const candidatos = triados.filter(d => {
-  const ts = sacadoEn(d.fields)
-  // Sin fecha no se marca solo: se reporta aparte.
-  return ts !== undefined && diaBogota(ts) < CORTE
-})
-const sinFecha = triados.filter(d => sacadoEn(d.fields) === undefined)
+const dia = f => (sacadoEn(f) === undefined ? '(sin fecha)' : diaBogota(sacadoEn(f)))
 
-// null = encaja a medias y no se le inventa motivo.
+const elegidos = new Map()
+const noEstan = []
+const ambiguas = []
+for (const entrada of entradas) {
+  const encontrados = todos.filter(d => (entrada.startsWith('id:')
+    ? idDe(d) === entrada.slice(3).trim()
+    : texto(d.fields.numero_proceso).trim() === entrada))
+  if (encontrados.length === 0) noEstan.push(entrada)
+  else if (encontrados.length > 1) ambiguas.push({ entrada, ids: encontrados.map(idDe) })
+  else elegidos.set(idDe(encontrados[0]), encontrados[0])
+}
+const migrados = [...elegidos.values()].filter(d => d.fields.migrado?.booleanValue === true)
+const candidatos = [...elegidos.values()].filter(d => d.fields.migrado?.booleanValue !== true
+  && d.fields.de_prueba?.booleanValue !== true)
+
 function motivoDe(f) {
   const duplicado = texto(f.motivo_descarte) === 'DUPLICADO'
-  const delDia = diaBogota(sacadoEn(f)) === DIA_CONSOLIDACION
-  if (duplicado && delDia) return MOTIVO_DUPLICADO
-  if (!duplicado && !delDia) return MOTIVO_PRUEBA
-  return null
+  const delDia = sacadoEn(f) !== undefined && diaBogota(sacadoEn(f)) === DIA_CONSOLIDACION
+  return duplicado && delDia ? MOTIVO_DUPLICADO : MOTIVO_PRUEBA
 }
-const sinClasificar = candidatos.filter(d => motivoDe(d.fields) === null)
 
-console.log(`  licitaciones: ${todos.length} · ya marcadas: ${yaMarcados.length} · corte: ${CORTE}`)
+console.log(`  licitaciones: ${todos.length} · ya marcadas: ${yaMarcados.length} · en la lista: ${entradas.length}`)
 console.log(`  CANDIDATOS: ${candidatos.length}\n`)
 const reparto = {}
 const porMotivo = {}
@@ -167,23 +179,19 @@ for (const d of candidatos) {
   const f = d.fields
   const clave = `${texto(f.estado)}${texto(f.motivo_descarte) ? ` / ${texto(f.motivo_descarte)}` : ''}`
   reparto[clave] = (reparto[clave] ?? 0) + 1
-  const motivo = motivoDe(f) ?? 'SIN CLASIFICAR'
+  const motivo = motivoDe(f)
   porMotivo[motivo] = (porMotivo[motivo] ?? 0) + 1
-  console.log(`  ${idDe(d)} · ${clave} · sacado ${diaBogota(sacadoEn(f))}`
+  console.log(`  ${idDe(d)} · ${clave} · sacado ${dia(f)}`
     + ` · ${texto(f.numero_proceso)} · motivo: ${motivo}`)
 }
 console.log('\n  Reparto:', JSON.stringify(reparto))
 console.log('  Reparto por motivo:', JSON.stringify(porMotivo))
-if (sinClasificar.length > 0) {
-  console.log(`\n  ⚠ ${sinClasificar.length} SIN CLASIFICAR (con estos, --aplicar aborta):`)
-  for (const d of sinClasificar) {
-    const f = d.fields
-    console.log(`    ${idDe(d)} · estado ${texto(f.estado)} · motivo_descarte `
-      + `${texto(f.motivo_descarte) || '(ninguno)'} · sacado ${diaBogota(sacadoEn(f))}`)
-  }
+if (noEstan.length > 0) console.log(`\n  En la lista y no en la base (no se tocan): ${noEstan.join(' · ')}`)
+if (migrados.length > 0) {
+  console.log(`  ⚠ ${migrados.length} son del registro migrado (no se tocan): ${migrados.map(idDe).join(', ')}`)
 }
-if (sinFecha.length > 0) {
-  console.log(`  ⚠ ${sinFecha.length} sin fecha (no se tocan): ${sinFecha.map(idDe).join(', ')}`)
+for (const a of ambiguas) {
+  console.log(`  ⚠ «${a.entrada}» señala a ${a.ids.length}: ponga el que sea como id: → ${a.ids.join(' · ')}`)
 }
 
 if (!APLICAR) {
@@ -194,8 +202,8 @@ if (candidatos.length !== ESPERADOS) {
   abortar(`Hay ${candidatos.length} candidatos y se esperaban ${ESPERADOS}. No se escribió nada.`)
 }
 if (candidatos.length === 0) abortar('No hay nada que marcar.')
-if (sinClasificar.length > 0) {
-  abortar(`Hay ${sinClasificar.length} candidatos sin clasificar. No se escribió nada.`)
+if (ambiguas.length > 0) {
+  abortar(`Hay ${ambiguas.length} líneas de la lista que señalan a varios. No se escribió nada.`)
 }
 
 mkdirSync('_respaldos', { recursive: true })
