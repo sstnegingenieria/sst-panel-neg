@@ -102,9 +102,10 @@ npx firebase emulators:exec --project demo-neg --only firestore,storage "node fu
 ```
 
 Corrida del 29-dic-2026: 36 permisos (165 MiB de PDF), sin errores ni
-reescrituras; el más lento 1,4 s de 120 s; memoria pico **282 MiB** de 512
-(45 % de margen). Peor caso sintético (dos PDF de casi 25 MB): 4,8 s y
-**299 MiB** (42 % de margen).
+reescrituras; el más lento 1,8 s de 120 s. La memoria pico varía entre corridas:
+de 282 a **310 MiB** de 512 (39 % de margen en la peor). Peor caso sintético
+(dos PDF de casi 25 MB): hasta 8,1 s y 299 MiB (42 % de margen). La memoria
+queda por encima de la mitad.
 
 ## Despliegue (lo ejecuta el dueño)
 
