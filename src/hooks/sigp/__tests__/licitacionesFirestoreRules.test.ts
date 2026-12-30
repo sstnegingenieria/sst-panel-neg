@@ -868,4 +868,26 @@ describe('licitaciones/{id} — asignación del responsable (Cambio A)', () => {
       actualizado_por: 'karen',
     }))
   }, TIMEOUT)
+
+  it('58. gerencia corrige una manifestación que registró otro, y deja el valor anterior',
+    async () => {
+      await env.withSecurityRulesDisabled(async ctx => {
+        await setDoc(doc(ctx.firestore(), LIC), licValida('karen', {
+          manifestacion_registro: { por: 'karen', en: null, fuente: 'portal' },
+        }))
+      })
+      await assertSucceeds(updateDoc(doc(db('giovanny'), LIC), {
+        'cronograma.manifestacion': new Date('2027-01-07T12:00:00'),
+        manifestacion_registro: { por: 'giovanny', en: new Date(), fuente: 'portal' },
+        correcciones_manifestacion: [{
+          anterior: new Date('2026-01-07T12:00:00'), registrada_por: 'karen',
+          por: 'giovanny', por_nombre: 'Gerencia', en: new Date(),
+        }],
+        actualizado_por: 'giovanny',
+      }))
+      await assertSucceeds(updateDoc(doc(db('giovanny'), LIC), {
+        'cronograma.manifestacion': null, manifestacion_registro: null,
+        actualizado_por: 'giovanny',
+      }))
+    }, TIMEOUT)
 })
