@@ -1156,6 +1156,11 @@ export interface RepartoRadar {
    * propio grupo: hay que leerlos antes de saber si son de NEG.
    */
   porVerificar: LicitacionConId[]
+  /**
+   * Se podrían trabajar, pero superan lo que NEG puede sola. Van aparte y más
+   * abajo: ordenan, no excluyen.
+   */
+  sobreCapacidad: LicitacionConId[]
   /** Ya no alcanza. NO se esconden: se muestran al final, con el porqué. */
   noAlcanza: FilaSinSalida[]
   /**
@@ -1168,6 +1173,16 @@ export interface RepartoRadar {
   proximos: LicitacionConId[]
   /** Más de 60 días así: sale de «Próximos», con ese motivo. Sin escribir nada. */
   proximosSalieron: LicitacionConId[]
+}
+
+/** Capital de trabajo de NEG según el RUP. Por encima, NEG no llega sola. */
+export const CAPITAL_DE_TRABAJO_NEG_COP = 1_087_612_740
+
+/** La marca de lo que supera ese capital. Un presupuesto en 0 no se sabe. */
+export const TEXTO_SOBRE_CAPACIDAD = 'Supera la capacidad de NEG sola: requiere consorcio'
+
+export function superaCapacidadNeg(l: Pick<Licitacion, 'presupuesto_oficial'>): boolean {
+  return l.presupuesto_oficial > CAPITAL_DE_TRABAJO_NEG_COP
 }
 
 /**
@@ -1201,6 +1216,7 @@ export function repartirRadar(
   const sinFecha: LicitacionConId[] = []
   const vigentes: LicitacionConId[] = []
   const porVerificar: LicitacionConId[] = []
+  const sobreCapacidad: LicitacionConId[] = []
   const noAlcanza: FilaSinSalida[] = []
   const revisionGerencia: LicitacionConId[] = []
   const proximos: LicitacionConId[] = []
@@ -1213,7 +1229,11 @@ export function repartirRadar(
       continue
     }
     const dudoso = l.radar?.senal === 'obra_con_codigo_ajeno'
-    if (sinFechaEnElOrigen(l)) { (dudoso ? porVerificar : sinFecha).push(l); continue }
+    const grande = superaCapacidadNeg(l)
+    if (sinFechaEnElOrigen(l)) {
+      (grande ? sobreCapacidad : dudoso ? porVerificar : sinFecha).push(l)
+      continue
+    }
     // v1.2 · los dos grupos de la manifestación se evalúan ANTES de
     // `porQueNoAlcanza`, porque los dos caían en «ya no alcanza» y ahí la
     // distinción que importa se perdía: uno es «no se pudo» y el otro es
@@ -1226,7 +1246,7 @@ export function repartirRadar(
     // tiempo le da, exactamente como cualquier otro proceso.
     const porque = porQueNoAlcanza(l, hoy, horasUtilesDia)
     if (porque) noAlcanza.push({ l, porque })
-    else (dudoso ? porVerificar : vigentes).push(l)
+    else (grande ? sobreCapacidad : dudoso ? porVerificar : vigentes).push(l)
   }
   return {
     proximos: proximos.sort(ordenarZonaPrincipalPrimero),
@@ -1236,6 +1256,7 @@ export function repartirRadar(
     sinFecha: sinFecha.sort(ordenarZonaPrincipalPrimero),
     vigentes: vigentes.sort(ordenarZonaPrincipalPrimero),
     porVerificar: porVerificar.sort(ordenarZonaPrincipalPrimero),
+    sobreCapacidad: sobreCapacidad.sort(ordenarZonaPrincipalPrimero),
     // La más reciente primero: la que acaba de quedar fuera es la que todavía
     // puede importarle a alguien. La zona sigue mandando por encima, pero el
     // desempate va al revés —`b` contra `a`— como antes.

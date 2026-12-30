@@ -10,7 +10,7 @@ import { describe, it, expect } from 'vitest'
 import { esObraSobreEdificacionOTorre, hablaDeEspacioPublico, leerObjeto } from '../filtroObjeto'
 import { clasificarProceso, FAMILIAS_RUP_NEG, sePersiste } from '../secopMapeo'
 import { planearLote, indicePorNoticeUid } from '../puertaLote'
-import { repartirRadar } from '../bandejaLicitaciones'
+import { repartirRadar, CAPITAL_DE_TRABAJO_NEG_COP } from '../bandejaLicitaciones'
 import type { LicitacionConId } from '../bandejaLicitaciones'
 import { TERMINOS_NEG } from '../../../types/sigp/vocabularioNeg'
 
@@ -108,6 +108,24 @@ describe('72141000: solo el espacio público', () => {
   })
 })
 
+describe('72141100: también el espacio público', () => {
+  it.each([
+    'CONSTRUCCIÓN, REHABILITACIÓN Y ADECUACIÓN DE ESPACIO PÚBLICO EN EL SECTOR DE LA PAZ',
+    'CONSTRUCCIÓN DE PARQUE RECREATIVO EN EL MUNICIPIO DE FONSECA',
+    'CONSTRUCCIÓN DE ANDENES EN EL CASCO URBANO',
+  ])('se queda: %s', objeto => {
+    expect(clasificar('V1.72141100', objeto).senal).toBe('obra_con_codigo_ajeno')
+  })
+
+  it.each([
+    'MEJORAMIENTO DE LA VÍA QUE CONDUCE DEL CASCO URBANO A LA VEREDA VOLCÁN',
+    'CONSTRUCCIÓN DE PAVIMENTO EN CONCRETO RÍGIDO',
+    'MEJORAMIENTO DE LA VÍA QUE CONDUCE AL PARQUE NATURAL',
+  ])('vías y pavimento, fuera: %s', objeto => {
+    expect(sePersiste(clasificar('V1.72141100', objeto).veredicto)).toBe(false)
+  })
+})
+
 describe('el botón no mira el código y ya los deja nacer', () => {
   const objetos = [FACATATIVA, FUNDACION_SEDE, FUNDACION_VIDA, RIOHACHA, FUQUENE, SIMIJACA, TORRE, SOGAMOSO]
 
@@ -139,5 +157,24 @@ describe('el Radar los separa en su propio grupo', () => {
     expect(r.porVerificar.map(l => l.id)).toEqual(['a'])
     expect([...r.vigentes, ...r.noAlcanza.map(x => x.l), ...r.sinFecha].map(l => l.id))
       .toEqual(['b'])
+  })
+
+  it('lo que supera la capacidad de NEG va aparte, con o sin fecha, y no encabeza', () => {
+    const doc = (id: string, presupuesto: number, publicacion: unknown, senal = 'codigo_en_familia') => ({
+      id, consecutivo: '', numero_proceso: id, estado: 'detectada', presupuesto_oficial: presupuesto,
+      entidad: { nombre: 'x', departamento: 'Cundinamarca' },
+      cronograma: { cierre: null, publicacion, manifestacion: null, sorteo: null },
+      radar: { senal, origen_fecha: publicacion ? 'publicacion' : 'ninguna' },
+    }) as unknown as LicitacionConId
+    const hoy = { toDate: () => new Date('2026-12-29T12:00:00Z'), toMillis: () => 1 }
+    const r = repartirRadar([
+      doc('grande', 5_000_000_000, hoy), doc('grande-sin-fecha', 2_000_000_000, null),
+      doc('grande-dudoso', 2_000_000_000, hoy, 'obra_con_codigo_ajeno'),
+      doc('normal', CAPITAL_DE_TRABAJO_NEG_COP, hoy), doc('sin-valor', 0, hoy),
+    ], '2026-12-29', 8)
+    expect(r.sobreCapacidad.map(l => l.id).sort())
+      .toEqual(['grande', 'grande-dudoso', 'grande-sin-fecha'])
+    expect([...r.sinFecha, ...r.vigentes, ...r.porVerificar,
+      ...r.noAlcanza.map(x => x.l)].map(l => l.id).sort()).toEqual(['normal', 'sin-valor'])
   })
 })

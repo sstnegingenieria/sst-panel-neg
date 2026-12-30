@@ -132,6 +132,20 @@ describe('bandeja: solo lo alcanzable', () => {
     expect(screen.queryByText('No hay procesos vigentes sin revisar.')).toBeNull()
   })
 
+  it('lo que supera la capacidad de NEG lleva su marca y va en su grupo', async () => {
+    estado.licitaciones = [
+      { ...proceso('ENORME', 20), presupuesto_oficial: 318_000_000_000 },
+      proceso('NORMAL', 20),
+    ]
+    montar()
+    await waitFor(() => expect(screen.getByText('ENORME')).toBeTruthy())
+    expect(screen.getByRole('heading', { name: /^Requieren consorcio/ })).toBeTruthy()
+    expect(screen.getAllByText(/requiere consorcio/)).toHaveLength(1)
+    // Primero lo que NEG puede sola.
+    expect(screen.getByText('NORMAL').compareDocumentPosition(screen.getByText('ENORME')))
+      .toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  })
+
   it('confirmado por una persona: sin marca', async () => {
     estado.licitaciones = [enDuda({ respuesta: 'publicado' })]
     montar()

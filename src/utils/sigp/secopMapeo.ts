@@ -970,14 +970,20 @@ export interface Clasificacion {
 const CLASE_CARRETERAS = '721410'
 
 /**
+ * Clase `721411`, pavimentación: ahí también aparecen andenes y parques.
+ */
+const CLASE_PAVIMENTACION = '721411'
+
+/**
  * ¿Un proceso de código ajeno se queda a la vista? En carreteras, solo si habla
  * de espacio público —vías y pavimento no—; en el resto, si es obra sobre una
- * edificación o una torre de telecomunicaciones.
+ * edificación o una torre de telecomunicaciones, y en pavimentación también si
+ * habla de espacio público.
  */
 function obraQueNoSeBota(digitos: string, objeto: string | null | undefined): boolean {
-  return digitos.startsWith(CLASE_CARRETERAS)
-    ? hablaDeEspacioPublico(objeto)
-    : esObraSobreEdificacionOTorre(objeto)
+  if (digitos.startsWith(CLASE_CARRETERAS)) return hablaDeEspacioPublico(objeto)
+  if (digitos.startsWith(CLASE_PAVIMENTACION) && hablaDeEspacioPublico(objeto)) return true
+  return esObraSobreEdificacionOTorre(objeto)
 }
 
 /**

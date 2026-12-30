@@ -43,7 +43,7 @@ import ModalAdmitir from '../../components/sigp/licitaciones/ModalAdmitir'
 import type { FechasFormulario } from '../../components/sigp/licitaciones/ModalAdmitir'
 import {
   SECCIONES_BANDEJA, SECCION_LABEL, SEMAFORO_CHIP,
-  seccionDe, ordenarPorCierre, repartirRadar,
+  seccionDe, ordenarPorCierre, repartirRadar, superaCapacidadNeg, TEXTO_SOBRE_CAPACIDAD,
   avisoAlFilo, huboFaseManifestacion, avisoDeCobertura,
   clasificarManifestacion, TEXTO_MANIFESTACION,
   CITA_FUENTE_RADAR,
@@ -204,7 +204,7 @@ export default function Licitaciones() {
     [filtradas, esColaDeEntrada, hoy, horasUtilesDia],
   )
   const hayEnRadar = radar.sinFecha.length + radar.vigentes.length
-    + radar.porVerificar.length + radar.noAlcanza.length
+    + radar.porVerificar.length + radar.sobreCapacidad.length + radar.noAlcanza.length
   // La sección de «llegaron tarde» también se muestra sin documentos en la
   // cola, cuando la última corrida dejó de crear alguno: la cifra de los que
   // llegan tarde no puede desaparecer porque ya no se creen.
@@ -838,6 +838,31 @@ export default function Licitaciones() {
             </section>
           )}
 
+          {/* ── Por encima de la capacidad de NEG ── */}
+          {radar.sobreCapacidad.length > 0 && (
+            <section className="space-y-2 pt-4">
+              <h2 className="text-sm font-semibold text-gray-500">
+                Requieren consorcio
+                <span className="ml-2 font-normal text-gray-400">{radar.sobreCapacidad.length}</span>
+              </h2>
+              <p className="text-xs text-gray-500">
+                El presupuesto supera el capital de trabajo de NEG ($1.088 millones). Van
+                aparte para no tapar lo que NEG puede sola.
+              </p>
+              {radar.sobreCapacidad.map(l => (
+                <Fila
+                  key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia}
+                  puedeGestionar={puedeGestionar} uidQueMira={user?.uid} enRadar
+                  onConfirmarSecop={puedeGestionar ? r => responderSecop(l, r) : undefined}
+                  onAdmitir={puedeGestionar ? () => setAdmitiendo(l) : undefined}
+                  onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
+                  onManifestacion={puedeGestionar ? iso => registrarManifestacion(l, iso) : undefined}
+                  ocupado={guardando}
+                />
+              ))}
+            </section>
+          )}
+
           {/* ── Plazo apretado ── */}
           {radar.noAlcanza.length > 0 && (
             <section className="space-y-2 pt-4">
@@ -1326,6 +1351,15 @@ function Fila({
         <p className="mt-1 px-2 py-0.5 rounded text-[11px] bg-amber-50 text-amber-800
                       border border-amber-200">
           ⚠ {avisoPorObjeto(l.objeto)}
+        </p>
+      )}
+
+      {/* Supera lo que NEG puede sola. Derivado al leer, como el aviso de
+          arriba: no se guarda ni saca el proceso de ninguna parte. */}
+      {enRadar && superaCapacidadNeg(l) && (
+        <p className="mt-1 px-2 py-0.5 rounded text-[11px] bg-amber-50 text-amber-800
+                      border border-amber-200">
+          ⚠ {TEXTO_SOBRE_CAPACIDAD}
         </p>
       )}
 

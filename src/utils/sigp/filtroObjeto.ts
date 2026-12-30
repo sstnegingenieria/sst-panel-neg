@@ -921,10 +921,22 @@ const ESPACIO_PUBLICO: readonly string[] = [
   'ESPACIO PUBLICO', 'ESPACIOS PUBLICOS',
 ] as const
 
-/** ¿El objeto habla de andenes, plazoletas, parques o espacio público? */
+const VIAS_Y_PAVIMENTO: readonly string[] = [
+  'VIA', 'VIAS', 'VIAL', 'VIALES', 'CARRETERA', 'CARRETERAS',
+  'PAVIMENTO', 'PAVIMENTOS', 'PAVIMENTACION',
+] as const
+
+/**
+ * ¿El objeto habla de andenes, plazoletas, parques o espacio público? Si nombra
+ * antes una vía o el pavimento, es una obra vial que los menciona: no cuenta.
+ */
 export function hablaDeEspacioPublico(objeto: string | null | undefined): boolean {
   const norm = normalizarObjeto(objeto)
-  return !esSoloUnaCompra(norm) && primerIndice(norm, ESPACIO_PUBLICO) >= 0
+  if (esSoloUnaCompra(norm)) return false
+  const espacio = primerIndice(norm, ESPACIO_PUBLICO)
+  if (espacio < 0) return false
+  const via = primerIndice(norm, VIAS_Y_PAVIMENTO)
+  return via < 0 || espacio < via
 }
 
 /** Todas las claves de familia, para inicializar conteos sin olvidar ninguna. */
