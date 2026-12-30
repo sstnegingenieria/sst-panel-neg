@@ -11,8 +11,14 @@ Con **cualquiera** de dos botones; la persona no busca nada a mano:
   nueva (o usa la actual si ya está en el buscador);
 - el botón «Buscar procesos nuevos» que la extensión pone dentro del buscador.
 
-La extensión carga el buscador limpio, escribe cada palabra del turno, pone la fecha y el estado
-«Publicado», oprime «Buscar» y recorre «Ver más». El primer turno mira 2 días atrás.
+La extensión carga el buscador limpio, escribe cada palabra del turno, pone la fecha de
+publicación, el estado «Publicado» y **presentación de ofertas desde hoy**, oprime «Buscar» y
+recorre «Ver más». El primer turno mira 2 días atrás.
+
+El filtro de ofertas deja por fuera lo que el listado muestra con «-»: ahí salen, como
+«Publicado», contratos ya firmados. El panel repite la barrera: una fila sin plazo de ofertas
+abierto va a «Excluidos», también en el envío manual. Lo que se pierde a sabiendas son las
+invitaciones de entidades de régimen especial que no publican fecha.
 
 Si SECOP pide un captcha (redirección a `/Public/Common/GoogleReCaptcha/` o un desafío visible;
 que la página cargue el script no cuenta), se detiene y **no reanuda sola**. Si salió antes de la
@@ -211,6 +217,10 @@ se pueden volver a pedir en ese turno.
     "codigos_unspsc": [],               // string[] de 8 dígitos
     "limitado_mipyme": null,            // true | false | null (null = no se pudo saber)
     "direccion_ejecucion": null,        // string | null
+    "tipo_proceso": null,               // string | null
+    "adjudicado": null,                 // true | false | null. El nombre NO se lee ni se envía
+    "contrato_firmado": null,           // true | false | null. Solo «Fecha de Firma del Contrato»
+    "cierre_iso": null,                 // string | null. «Presentación de Ofertas»
     "garantias": [],                    // { etiqueta, valor }[]
     "documentos": [],                   // nombres; no se descarga nada
     "cronograma": [],                   // { etiqueta, fecha_iso, fecha_cruda }[]
@@ -224,5 +234,7 @@ se pueden volver a pedir en ese turno.
 `null` o `[]` significa «no determinado», nunca «no hay». Con `cronograma_ambiguo: true` las dos
 fechas de manifestación van en `null`.
 
-> El lector de fichas **no está verificado contra una ficha real**. No automatizar decisiones con
-> estos campos hasta compararlos a mano con varias fichas.
+> Precio, dirección, tipo de proceso, adjudicado, firma y cierre se compararon con las etiquetas
+> de dos fichas reales (una contratada y una abierta). Las fechas de manifestación y la
+> limitación a MiPymes **siguen sin comparar**. Con `adjudicado` o `contrato_firmado` en `true`
+> el panel excluye el proceso; la dirección sola no decide la zona.

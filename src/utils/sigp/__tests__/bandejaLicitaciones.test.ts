@@ -1435,7 +1435,7 @@ describe('compuertaManifestacion — exige el dato para COMPROMETERSE, no para m
 
   it('bloquea los tres estados de compromiso', () => {
     for (const d of ['en_preparacion', 'manifestada', 'presentada'] as EstadoLicitacion[]) {
-      const c = compuertaManifestacion(sinFecha, d, HOY_M)
+      const c = compuertaManifestacion(sinFecha, d)
       expect(c.permite, d).toBe(false)
       expect(c.razon).toBe(TEXTO_MANIFESTACION.compuerta_titulo)
     }
@@ -1445,8 +1445,27 @@ describe('compuertaManifestacion — exige el dato para COMPROMETERSE, no para m
     // Bloquear el descarte dejaría al proceso sin ninguna salida, que es la
     // definición de una trampa.
     for (const d of ['en_evaluacion', 'descartada'] as EstadoLicitacion[]) {
-      expect(compuertaManifestacion(sinFecha, d, HOY_M).permite, d).toBe(true)
+      expect(compuertaManifestacion(sinFecha, d).permite, d).toBe(true)
     }
+  })
+
+  it('admitirlo no abre la compuerta: sin la fecha no pasa a preparación', () => {
+    const admitido = con(sinFecha, { estado: 'en_evaluacion' })
+    expect(compuertaManifestacion(admitido, 'en_preparacion').permite).toBe(false)
+    const preparando = con(sinFecha, { estado: 'en_preparacion' })
+    expect(compuertaManifestacion(preparando, 'presentada').permite).toBe(false)
+  })
+
+  it('una menor cuantía sin fase del radar (a mano o del buscador) también la pide', () => {
+    const aMano = con(sinFecha, { estado: 'en_evaluacion', radar: null })
+    expect(compuertaManifestacion(aMano, 'en_preparacion').permite).toBe(false)
+  })
+
+  it('sin manifestación de por medio no estorba, y a quien ya manifestó tampoco', () => {
+    const otra = con(sinFecha, { estado: 'en_evaluacion', radar: null, modalidad: 'licitacion_publica' })
+    expect(compuertaManifestacion(otra, 'en_preparacion').permite).toBe(true)
+    const manifestado = con(sinFecha, { estado: 'manifestada' })
+    expect(compuertaManifestacion(manifestado, 'presentada').permite).toBe(true)
   })
 
   it('con la fecha registrada no bloquea nada', () => {
@@ -1454,7 +1473,7 @@ describe('compuertaManifestacion — exige el dato para COMPROMETERSE, no para m
       cronograma: { ...sinFecha.cronograma, manifestacion: AHORA },
     })
     for (const d of ESTADOS_LICITACION) {
-      expect(compuertaManifestacion(conFecha, d, HOY_M).permite, d).toBe(true)
+      expect(compuertaManifestacion(conFecha, d).permite, d).toBe(true)
     }
   })
 })
@@ -1581,8 +1600,8 @@ describe('la inferencia de manifestación NUNCA saca un proceso de la vista', ()
     // Sin esto la regla sería papel: un proceso visible al que no se le puede
     // hacer nada es un descarte silencioso con más pasos.
     for (const [nombre, l] of casos) {
-      expect(compuertaManifestacion(l, 'en_evaluacion', HOY_M).permite, nombre).toBe(true)
-      expect(compuertaManifestacion(l, 'descartada', HOY_M).permite, nombre).toBe(true)
+      expect(compuertaManifestacion(l, 'en_evaluacion').permite, nombre).toBe(true)
+      expect(compuertaManifestacion(l, 'descartada').permite, nombre).toBe(true)
     }
   })
 
@@ -1632,8 +1651,8 @@ describe('instrucción 15 — el inferido se marca, el muerto confirmado no entr
     expect(repartirRadar([l], HOY_M, HORAS).vigentes.map(x => x.id)).toEqual(['inf'])
     expect(porQueNoAlcanza(l, HOY_M, HORAS)).toBeNull()
     // …y las dos salidas siguen abiertas
-    expect(compuertaManifestacion(l, 'en_evaluacion', HOY_M).permite).toBe(true)
-    expect(compuertaManifestacion(l, 'descartada', HOY_M).permite).toBe(true)
+    expect(compuertaManifestacion(l, 'en_evaluacion').permite).toBe(true)
+    expect(compuertaManifestacion(l, 'descartada').permite).toBe(true)
   })
 
   it('(b) VIGENTE normal sigue normal: la 15 no lo tocó', () => {

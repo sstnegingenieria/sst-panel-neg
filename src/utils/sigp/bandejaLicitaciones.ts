@@ -1101,13 +1101,20 @@ export function enRevisionDeGerencia(
  *    de una trampa.
  */
 export function compuertaManifestacion(
-  l: Pick<Licitacion, 'estado' | 'radar' | 'cronograma'>,
-  destino: EstadoLicitacion, hoy: string,
+  l: Pick<Licitacion, 'estado' | 'radar' | 'cronograma' | 'modalidad'>,
+  destino: EstadoLicitacion,
 ): { permite: boolean; razon: string } {
-  if (!ESTADOS_TRAS_PORTERO.includes(destino)) return { permite: true, razon: '' }
-  if (clasificarManifestacion(l, hoy) !== 'sin_confirmar') {
-    return { permite: true, razon: '' }
-  }
+  const libre = { permite: true, razon: '' }
+  if (!ESTADOS_TRAS_PORTERO.includes(destino)) return libre
+  if (l.cronograma.manifestacion != null) return libre
+  // Quien ya manifestó pasó la puerta: pedirle el plazo sería encerrarlo.
+  if (l.estado === 'manifestada') return libre
+  // NO se usa `clasificarManifestacion`: esa reparte la bandeja y contesta «no
+  // aplica» apenas una persona decide, así que con admitir el proceso la
+  // compuerta se abría sola.
+  const conPuerta = l.modalidad === 'menor_cuantia'
+    || (!!l.radar && huboFaseManifestacion(l.radar.fase, l.radar.fases_previas))
+  if (!conPuerta) return libre
   return { permite: false, razon: TEXTO_MANIFESTACION.compuerta_titulo }
 }
 export const TEXTO_MANIFESTACION = {

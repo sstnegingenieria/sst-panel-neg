@@ -145,13 +145,37 @@ describe('zona por texto · lo que NO resuelve, a propósito', () => {
 })
 
 describe('zona por texto · el orden de las fuentes', () => {
-  it('la ficha manda sobre la entidad', () => {
-    // La dirección de ejecución dice dónde se hace el trabajo; el nombre de la
-    // entidad, dónde queda la entidad. No siempre es lo mismo.
+  it('el objeto manda sobre la entidad, y la entidad sobre la ficha', () => {
+    // La dirección de la ficha suele ser la sede de la entidad.
+    const base = {
+      direccion_ejecucion: 'Calle 1, Medellín', entidad: 'ALCALDIA DE SOACHA',
+    }
+    expect(zonaDelProceso(base))
+      .toEqual({ departamento: 'Cundinamarca', fuente: 'municipio', ambiguo: false, origen: 'entidad' })
     expect(zonaDelProceso({
-      direccion_ejecucion: 'Calle 1, Medellín',
-      entidad: 'ALCALDIA DE SOACHA',
-    })).toEqual({ departamento: 'Antioquia', fuente: 'municipio', ambiguo: false, origen: 'ficha' })
+      ...base, objeto: 'OBRAS EN LA SEDE DEL MUNICIPIO DE TURBO',
+    })).toMatchObject({ departamento: 'Antioquia', origen: 'objeto' })
+    expect(zonaDelProceso({ direccion_ejecucion: 'Calle 1, Medellín', entidad: 'UNIVERSIDAD X' }))
+      .toMatchObject({ departamento: 'Antioquia', origen: 'ficha' })
+  })
+
+  // Los cuatro que pasaron como «nuevos» en la primera lectura real.
+  it.each([
+    ['MUNICIPIO DE LA MERCED CALDAS', '', 'Caldas'],
+    ['E.S.E. HOSPITAL SAN ROQUE', 'MANTENIMIENTO DE LA SEDE EN EL DEPARTAMENTO DEL CHOCO', 'Chocó'],
+    ['EMPRESA DE ENERGIA DE PEREIRA S.A. E.S.P.', '', 'Risaralda'],
+    ['Gobernación Norte de Santander*', '', 'Norte de Santander'],
+  ])('%s: se sabe dónde es', (entidad, objeto, dep) => {
+    expect(zonaDelProceso({ entidad, objeto }).departamento).toBe(dep)
+  })
+
+  it.each([
+    'MANTENIMIENTO DE LA SEDE DE LA AVENIDA BOYACA',
+    'ADECUACION DEL COLEGIO FRANCISCO DE PAULA SANTANDER',
+    'CONSTRUCCION DE CUBIERTA CONTRATO MARCO PARA LA META DEL PLAN',
+    'MEJORAMIENTO DE LA IE SIMON BOLIVAR SEDE LA ESPERANZA',
+  ])('no inventa un lugar: %s', objeto => {
+    expect(zonaDelProceso({ entidad: 'UNIVERSIDAD X', objeto }).departamento).toBeNull()
   })
 
   it('sin ficha se cae a la entidad', () => {

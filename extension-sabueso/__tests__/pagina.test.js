@@ -64,12 +64,13 @@ describe('formulario y resultados', () => {
     expect(el.value).toBe('obra');
     expect(vistos).toEqual(['input:true', 'keyup:true', 'change:true', 'blur:true']);
   });
-  it('llena palabra, fecha y estado; no toca los campos vetados', () => {
+  it('llena palabra, fecha, estado y ofertas desde hoy', () => {
     const doc = montar();
-    expect(llenarBusqueda(doc, { palabra: 'eléctric', desde: '23/12/2026 12:00 AM' }).faltantes).toEqual([]);
+    const ahora = new Date('2026-12-29T22:12:00-05:00');
+    expect(llenarBusqueda(doc, { palabra: 'eléctric', desde: '23/12/2026 12:00 AM', ahora }).faltantes).toEqual([]);
     expect(doc.getElementById('txtDescription').value).toBe('eléctric');
     expect(doc.getElementById('selRequestStatus').value).toBe('50');
-    expect(doc.getElementById('dtmbTendersDeadlineFrom_txt').value).toBe('');
+    expect(doc.getElementById('dtmbTendersDeadlineFrom_txt').value).toBe('29/12/2026 12:00 AM');
     expect(estadoBusqueda(doc)).toBe('pendiente'); // las filas viejas no cuentan
     doc.querySelector('tbody').insertAdjacentHTML('beforeend', '<tr id="n_grdResultList_tr9"><td></td></tr>');
     expect(estadoBusqueda(doc)).toBe('filas');

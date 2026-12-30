@@ -12,7 +12,9 @@ export const CAMPOS = Object.freeze({
   descripcion: 'txtDescription',
   publicacionDesde: 'dtmbPublishDateFrom_txt',
   publicacionHasta: 'dtmbPublishDateTo_txt', // opcional, no se llena
-  ofertasDesde: 'dtmbTendersDeadlineFrom_txt', // NO usar: excluye los que traen «-»
+  // Se llena con la fecha de hoy: deja por fuera lo que sale con «-», que es
+  // como se publica un contrato ya hecho.
+  ofertasDesde: 'dtmbTendersDeadlineFrom_txt',
   tipoProceso: 'selProcedureType', // NO usar: ver MODALIDADES_RADAR
   region: 'txtRegion', // sin uso por ahora
   estado: 'selRequestStatus',

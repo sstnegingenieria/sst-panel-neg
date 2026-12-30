@@ -185,6 +185,10 @@ export default function LicitacionDetalle() {
   // v1.2 · Las cuatro situaciones de la manifestación. La misma función que
   // reparte la bandeja decide acá: una sola definición para las dos pantallas.
   const situacionManif = clasificarManifestacion(lic, hoy)
+  // La sección que pide la fecha sale también cuando la compuerta frena un
+  // proceso ya admitido: un botón gris sin dónde anotarla sería una trampa.
+  const pideFechaManif = situacionManif === 'sin_confirmar'
+    || salidas.some(d => !compuertaManifestacion(lic, d).permite)
   const puedeCerrarRevision = cierraRevisionGerenciaUI(user?.rol)
 
   const respuesta = respuestaVigente(lic)
@@ -479,7 +483,7 @@ export default function LicitacionDetalle() {
               hay. Por eso ofrece las DOS salidas en el mismo lugar — registrar
               o descartar con motivo. Una pantalla que exige un dato y no deja
               salir es una trampa. */}
-          {situacionManif === 'sin_confirmar' && (
+          {pideFechaManif && (
             <section className="bg-amber-50 border border-amber-300 rounded-lg p-4 space-y-3">
               <h2 className="text-sm font-semibold text-amber-900">
                 Falta la fecha límite de manifestación de interés
@@ -845,7 +849,7 @@ export default function LicitacionDetalle() {
                   // v1.2 · La compuerta se aplica acá, sobre CADA destino, en
                   // vez de esconder los botones: el usuario ve a qué no puede
                   // llegar y por qué, y descartar nunca se bloquea.
-                  const cm = compuertaManifestacion(lic, destino, hoy)
+                  const cm = compuertaManifestacion(lic, destino)
                   // ── REABRIR: su propio patch, no el de avanzar (27-dic-2026) ──
                   // `patchAvanzarLicitacion` RECHAZA por diseño cualquier
                   // movimiento desde `descartada` —la marcha atrás tiene su
