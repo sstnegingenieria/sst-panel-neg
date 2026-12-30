@@ -1153,7 +1153,7 @@ describe('etiquetas de la procedencia', () => {
   it('toda señal tiene texto: la bandeja no muestra la constante cruda', () => {
     const senales: SenalClasificacion[] = [
       'codigo_en_familia', 'codigo_en_clase_con_texto', 'codigo_en_clase_sin_texto',
-      'codigo_en_secundarios',
+      'codigo_en_secundarios', 'obra_con_codigo_ajeno',
       'codigo_fuera_de_familia', 'codigo_en_clase_excluida',
       'texto_coincide', 'texto_vetado',
       'sin_codigo_ni_texto', 'fuera_de_territorio',

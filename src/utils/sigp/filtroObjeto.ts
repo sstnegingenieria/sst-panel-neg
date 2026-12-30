@@ -783,6 +783,162 @@ export function avisoPorObjeto(objeto: string | null | undefined): string | null
   return null
 }
 
+// ───────────────────────────────────────────────────────────────────────────
+// OBRA QUE NO SE BOTA POR EL CÓDIGO
+// ───────────────────────────────────────────────────────────────────────────
+//
+// El código UNSPSC lo escoge la entidad, y escoge mal con frecuencia: una torre
+// de comunicaciones de la Policía salió como `22101500` (maquinaria) y una sala
+// educativa como `86141700`. Un código ajeno no basta para botar un proceso
+// cuyo objeto dice que es obra sobre una edificación o sobre una torre o
+// estación de telecomunicaciones: esos van a «Por verificar».
+//
+// Esto NO saca a nadie: solo se consulta cuando el proceso iba a caerse por
+// código, y el filtro por objeto de arriba sigue mandando.
+
+const VERBOS_DE_OBRA: readonly string[] = [
+  'CONSTRUIR', 'CONSTRUCCION', 'CONSTRUCCIONES', 'ADECUAR', 'ADECUACION',
+  'ADECUACIONES', 'MEJORAR', 'MEJORAMIENTO', 'MEJORAMIENTOS', 'MANTENER',
+  'MANTENIMIENTO', 'MANTENIMIENTOS', 'REPARAR', 'REPARACION', 'REPARACIONES',
+] as const
+
+/** Fórmulas de pago: van antes del verbo y no cuentan para «empieza por». */
+const FORMULAS_DE_PAGO: readonly string[] = [
+  'A PRECIOS UNITARIOS FIJOS SIN FORMULA DE REAJUSTE',
+  'A PRECIOS UNITARIOS SIN FORMULA DE REAJUSTE',
+  'A PRECIO GLOBAL FIJO SIN FORMULA DE REAJUSTE',
+  'POR EL SISTEMA DE PRECIOS UNITARIOS FIJOS',
+  'POR EL SISTEMA DE PRECIOS UNITARIOS',
+  'A PRECIOS UNITARIOS FIJOS', 'A PRECIOS UNITARIOS', 'A PRECIO GLOBAL FIJO',
+  'A TODO COSTO',
+] as const
+
+/** Lo que se contrata son personas, no una obra. */
+const APOYO_DE_PERSONAS: readonly string[] = [
+  'SERVICIOS PROFESIONALES', 'APOYO A LA GESTION', 'APOYO ASISTENCIAL',
+  'APOYO TECNICO', 'INTERVENTORIA',
+] as const
+
+/** Lo que hace que un objeto sea una edificación (o una parte de ella). */
+const NOMBRES_DE_EDIFICACION: readonly string[] = [
+  'SEDE', 'SEDES', 'EDIFICIO', 'EDIFICIOS', 'EDIFICACION', 'EDIFICACIONES',
+  'INMUEBLE', 'INMUEBLES', 'INSTALACIONES', 'DEPENDENCIAS', 'PLANTA FISICA',
+  'PISO', 'PISOS', 'TECHO', 'TECHOS', 'MUROS', 'GRADAS', 'MADERAMEN',
+  'PLANTAS FISICAS', 'INFRAESTRUCTURA FISICA', 'INFRAESTRUCTURAS FISICAS',
+  'INFRAESTRUCTURA EDUCATIVA', 'INFRAESTRUCTURA HOSPITALARIA',
+  'INFRAESTRUCTURA CULTURAL', 'AULA', 'AULAS', 'SALA', 'SALAS', 'SALON',
+  'SALONES', 'OFICINA', 'OFICINAS', 'AUDITORIO', 'COMEDOR', 'COMEDORES',
+  'RESTAURANTE ESCOLAR', 'RESTAURANTES ESCOLARES', 'COLEGIO', 'COLEGIOS',
+  'ESCUELA', 'ESCUELAS', 'INSTITUCION EDUCATIVA', 'INSTITUCIONES EDUCATIVAS',
+  'IE', 'IED', 'I E', 'I E D', 'JARDIN INFANTIL', 'BIBLIOTECA', 'HOSPITAL',
+  'PUESTO DE SALUD', 'CENTRO DE SALUD', 'CENTRO DE VIDA', 'CENTRO VIDA',
+  'CENTRO DIA', 'CASA DE', 'CASA DEL', 'PALACIO', 'COLISEO', 'POLIDEPORTIVO',
+  'CASETA COMUNAL', 'ESTACION DE POLICIA', 'ESTACION DE BOMBEROS', 'CUBIERTA',
+  'CUBIERTAS', 'FACHADA', 'FACHADAS', 'BATERIA SANITARIA',
+  'BATERIAS SANITARIAS', 'UNIDAD SANITARIA', 'UNIDADES SANITARIAS', 'BANOS',
+  'LOCATIVA', 'LOCATIVAS', 'LOCATIVO', 'LOCATIVOS',
+] as const
+
+/**
+ * Lo ÚNICO que puede ir entre el verbo y la edificación: conectores y palabras
+ * que siguen hablando de la obra. Cualquier otra cosa en el medio dice que el
+ * trabajo es sobre eso («mantenimiento de las sillas de la sede», «de los
+ * equipos del hospital») o que la edificación es parte del nombre de un lugar.
+ *
+ * Es una lista cerrada a propósito: enumerar lo ajeno no termina nunca.
+ */
+const PALABRAS_DE_LA_OBRA: ReadonlySet<string> = new Set([
+  ...VERBOS_DE_OBRA,
+  'A', 'AL', 'DE', 'DEL', 'EL', 'LA', 'LAS', 'LOS', 'EN', 'Y', 'E', 'O', 'UN',
+  'UNA', 'CON', 'PARA', 'TODO', 'COSTO', 'PREVENTIVO', 'CORRECTIVO',
+  'INTEGRAL', 'GENERAL', 'MENOR', 'LOCATIVO', 'LOCATIVOS', 'LOCATIVA',
+  'LOCATIVAS', 'ESPECIALIZADO', 'OBRA', 'OBRAS', 'CIVIL', 'CIVILES',
+  'COMPLEMENTARIAS', 'INFRAESTRUCTURA', 'FISICA', 'AMPLIACION',
+  'REFORZAMIENTO', 'ESTRUCTURAL', 'REHABILITACION', 'REMODELACION',
+  'TERMINACION', 'ADECUACIONES', 'MEJORAS', 'NUEVA', 'NUEVO', 'NUEVAS',
+  'ALGUNAS', 'ALGUNOS', 'DIFERENTES', 'DISTINTAS', 'ESPACIOS', 'AREA', 'AREAS',
+  'ZONA', 'ZONAS', 'APOYO', 'OPERATIVO',
+])
+
+/** Aunque todo lo demás concuerde, con estas palabras no es obra. */
+const NO_ES_OBRA: readonly string[] = [
+  'SEDE ELECTRONICA', 'PODA', 'ARBOLES',
+] as const
+
+/** Cuántas palabras después del verbo se busca la edificación. */
+const PALABRAS_HASTA_LA_EDIFICACION = 14
+
+const TORRES_Y_ESTACIONES: readonly string[] = [
+  'TORRE DE COMUNICACION', 'TORRE DE COMUNICACIONES',
+  'TORRES DE COMUNICACION', 'TORRES DE COMUNICACIONES',
+  'TORRE DE TELECOMUNICACION', 'TORRE DE TELECOMUNICACIONES',
+  'TORRES DE TELECOMUNICACION', 'TORRES DE TELECOMUNICACIONES',
+  'TORRE DE RADIOCOMUNICACIONES', 'TORRES DE RADIOCOMUNICACIONES',
+  'ESTACION DE COMUNICACIONES', 'ESTACIONES DE COMUNICACIONES',
+  'ESTACION DE TELECOMUNICACIONES', 'ESTACIONES DE TELECOMUNICACIONES',
+  'ESTACION DE RADIOCOMUNICACIONES', 'ESTACIONES DE RADIOCOMUNICACIONES',
+  'ESTACION REPETIDORA', 'ESTACIONES REPETIDORAS',
+  'ESTACION BASE', 'ESTACIONES BASE',
+] as const
+
+/**
+ * ¿El objeto EMPIEZA por construir, adecuar, mejorar, mantener o reparar una
+ * edificación, o trata de una torre o estación de telecomunicaciones? Una
+ * compra de muebles, equipos o materiales no cuenta.
+ */
+export function esObraSobreEdificacionOTorre(objeto: string | null | undefined): boolean {
+  let norm = normalizarObjeto(objeto)
+  if (norm === '' || esSoloUnaCompra(norm)) return false
+  if (primerIndice(norm, APOYO_DE_PERSONAS) >= 0) return false
+  if (primerIndice(norm, NO_ES_OBRA) >= 0) return false
+  // «Suministro de radios …» es comprar equipos aunque hable de estaciones;
+  // «adquisición, montaje y mantenimiento a torres» sí es trabajo sobre ellas.
+  if (primerIndice(norm, TORRES_Y_ESTACIONES) >= 0) {
+    return !VERBOS_DE_COMPRA.some(v => norm.startsWith(`${v} DE `))
+  }
+
+  let conEspacios = ` ${norm} `
+  for (const f of FORMULAS_DE_PAGO) conEspacios = conEspacios.split(` ${f} `).join(' ')
+  norm = conEspacios.trim()
+
+  const idxVerbo = primerIndice(norm, VERBOS_DE_OBRA)
+  if (idxVerbo < 0 || numeroDePalabra(norm, idxVerbo) > PALABRAS_DE_APERTURA) return false
+  // «Suministro de … para el mantenimiento de la sede» empieza comprando.
+  const idxCompra = primerIndice(norm, VERBOS_DE_COMPRA)
+  if (idxCompra >= 0 && idxCompra < idxVerbo) return false
+
+  const idxEdificacion = primerIndiceDespues(norm, NOMBRES_DE_EDIFICACION, idxVerbo)
+  if (idxEdificacion < 0) return false
+  // Las palabras que van entre el verbo y la edificación, sin contarlos.
+  const enMedio = norm.split(' ').slice(
+    numeroDePalabra(norm, idxVerbo), numeroDePalabra(norm, idxEdificacion) - 1)
+  return enMedio.length <= PALABRAS_HASTA_LA_EDIFICACION
+    && enMedio.every(p => PALABRAS_DE_LA_OBRA.has(p))
+}
+
+const ESPACIO_PUBLICO: readonly string[] = [
+  'ANDEN', 'ANDENES', 'PLAZOLETA', 'PLAZOLETAS', 'PARQUE', 'PARQUES',
+  'ESPACIO PUBLICO', 'ESPACIOS PUBLICOS',
+] as const
+
+const VIAS_Y_PAVIMENTO: readonly string[] = [
+  'VIA', 'VIAS', 'VIAL', 'VIALES', 'CARRETERA', 'CARRETERAS',
+  'PAVIMENTO', 'PAVIMENTOS', 'PAVIMENTACION',
+] as const
+
+/**
+ * ¿El objeto habla de andenes, plazoletas, parques o espacio público? Si nombra
+ * antes una vía o el pavimento, es una obra vial que los menciona: no cuenta.
+ */
+export function hablaDeEspacioPublico(objeto: string | null | undefined): boolean {
+  const norm = normalizarObjeto(objeto)
+  if (esSoloUnaCompra(norm)) return false
+  const espacio = primerIndice(norm, ESPACIO_PUBLICO)
+  if (espacio < 0) return false
+  const via = primerIndice(norm, VIAS_Y_PAVIMENTO)
+  return via < 0 || espacio < via
+}
+
 /** Todas las claves de familia, para inicializar conteos sin olvidar ninguna. */
 export const CLAVES_FAMILIAS_AJENAS: readonly string[] =
   FAMILIAS_AJENAS.map(f => f.clave)
