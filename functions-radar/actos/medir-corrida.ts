@@ -12,10 +12,16 @@
  *     node functions-radar/acto.mjs medir-corrida --foto <ruta.json>
  *
  * El emulador se reinicia entre una medición y otra: la siembra no borra.
+ * Con `--sin-siembra` corre otra vez sobre lo que dejó la corrida anterior y
+ * dice qué documentos cambiaron.
+ *
+ * Antes de la primera corrida siembra unos avisos como los de SST, que tienen
+ * que salir intactos.
  */
 import { initializeApp, getApps } from 'firebase-admin/app'
 import { getFirestore, Timestamp } from 'firebase-admin/firestore'
 import { readFileSync } from 'node:fs'
+import { comparar, fotografiar } from './_segunda'
 
 const TOPE_SEGUNDOS = 540
 const TOPE_MIB = 512
@@ -45,7 +51,8 @@ export async function main(): Promise<void> {
     licitaciones: Record<string, Record<string, unknown>>
     configuracion: Record<string, Record<string, unknown>>
   }
-  const ids = Object.keys(datos.licitaciones)
+  const sinSiembra = process.argv.includes('--sin-siembra')
+  const ids = sinSiembra ? [] : Object.keys(datos.licitaciones)
   for (let k = 0; k < ids.length; k += 400) {
     const lote = db.batch()
     for (const id of ids.slice(k, k + 400)) {
@@ -54,10 +61,21 @@ export async function main(): Promise<void> {
     }
     await lote.commit()
   }
-  for (const [id, doc] of Object.entries(datos.configuracion)) {
+  for (const [id, doc] of sinSiembra ? [] : Object.entries(datos.configuracion)) {
     await db.doc(`configuracion/${id}`).set(rehidratar(doc) as Record<string, unknown>)
   }
-  console.log(`sembrado: ${ids.length} licitaciones · marca ${String(datos.configuracion.radar_secop?.marca)}`)
+  console.log(sinSiembra ? 'sin siembra: corre sobre lo que quedó'
+    : `sembrado: ${ids.length} licitaciones · marca ${String(datos.configuracion.radar_secop?.marca)}`)
+  if (!sinSiembra) {
+    for (const i of [1, 2, 3]) {
+      await db.doc(`notificaciones/avisoSstDePrueba${i}`).set({
+        user_id: 'tecnico-de-prueba', tipo: 'aprobado', titulo: 'Formulario aprobado',
+        mensaje: 'Aviso de SST de prueba', leido: false, formulario_id: `f${i}`,
+      })
+    }
+  }
+  const vigiladas = ['licitaciones', 'notificaciones']
+  const antes = await fotografiar(db, vigiladas)
 
   let picoRss = 0
   const muestra = setInterval(() => {
@@ -81,7 +99,13 @@ export async function main(): Promise<void> {
   const ultima = (estado.ultima_corrida ?? {}) as Record<string, unknown>
   const escritura = (ultima.escritura ?? {}) as Record<string, unknown>
 
+  const despues = await fotografiar(db, vigiladas)
+  const sst = [...antes].filter(([ruta]) => ruta.startsWith('notificaciones/avisoSst'))
+  const sstIntactos = sst.length > 0 && sst.every(([ruta, v]) => despues.get(ruta) === v)
+
   console.log('\n── RESULTADO ──')
+  console.log(`  cambios: ${comparar(antes, despues)}`)
+  console.log(`  avisos de SST sembrados: ${sst.length} · intactos: ${sstIntactos ? 'sí' : 'NO'}`)
   console.log(`  ${murio === null ? 'TERMINÓ' : `MURIÓ: ${String(murio)}`}`)
   console.log(`  segundos: ${segundos.toFixed(1)} de ${TOPE_SEGUNDOS}`)
   console.log(`  pico RSS: ${picoMib.toFixed(0)} de ${TOPE_MIB} MiB`)
