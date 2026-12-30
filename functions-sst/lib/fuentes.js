@@ -13,6 +13,9 @@
  * contra el tope del servidor, y la hora del teléfono con que se generó la
  * apertura contra la del teléfono que cerró. Nunca se cruzan: apertura y cierre
  * pueden subir juntos, horas después, desde la cola sin conexión.
+ *
+ * Los campos del documento los escribe el teléfono: son un indicio, no una
+ * prueba. Lo único que no puede tocar es la hora de Storage y `unificacion`.
  */
 
 const texto = (v) => (typeof v === 'string' && v !== '' ? v : null);
@@ -49,6 +52,7 @@ function limitesDelCierre(datos, creadoCierre, rutaVigente) {
   const subida = subidaSegunTelefono(rutaVigente);
   const marcaPropia = generada !== null && (subida === null || generada <= subida + HOLGURA_MARCA_MS);
   return {
+    cerrado,
     tope: horas.length ? Math.min(...horas) : null,
     // La vigente se generó en un teléfono después de cerrarse el permiso.
     vigenteGeneradaDespues: marcaPropia && cerrado !== null && generada > cerrado,
@@ -83,15 +87,27 @@ function aperturasCandidatas(datos, rutaEnUrl) {
 }
 
 /**
+ * ¿`c` es posterior al cierre? Si la vigente se generó después, puede que las
+ * versiones también (dos correcciones seguidas): una versión solo vale si la
+ * hora de su nombre demuestra que se subió antes de cerrar.
+ */
+function esPosterior(c, { tope, cerrado, vigenteGeneradaDespues }) {
+  if (tope !== null && c.creado > tope) return true;
+  if (!vigenteGeneradaDespues) return false;
+  if (c.vigente) return true;
+  const subida = subidaSegunTelefono(c.ruta);
+  return subida === null || subida > cerrado;
+}
+
+/**
  * @param candidatas con `creado` (ms) las que no están refirmadas
  * @returns {{elegida: ?object, descartadas: object[]}}
  */
-function elegirApertura(candidatas, { tope, vigenteGeneradaDespues }) {
+function elegirApertura(candidatas, limites) {
   const descartadas = [];
   const validas = [];
   for (const c of candidatas) {
-    const posterior = !c.refirmada &&
-      ((tope !== null && c.creado > tope) || (c.vigente && vigenteGeneradaDespues));
+    const posterior = !c.refirmada && esPosterior(c, limites);
     if (c.refirmada || posterior) {
       descartadas.push({ storage_path: c.ruta, refirmada: c.refirmada, posterior_al_cierre: posterior });
     } else {
@@ -133,5 +149,6 @@ function huellaDeFuentes(datos) {
 }
 
 module.exports = {
-  texto, milisegundos, limitesDelCierre, aperturasCandidatas, elegirApertura, huellaDescartadas, huellaDeFuentes,
+  texto, milisegundos, limitesDelCierre, aperturasCandidatas, esPosterior, elegirApertura,
+  huellaDescartadas, huellaDeFuentes,
 };

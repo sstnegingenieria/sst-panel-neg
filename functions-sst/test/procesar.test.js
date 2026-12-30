@@ -378,12 +378,12 @@ describe('siempre la apertura original', () => {
     expect(p.db.escrituras).toHaveLength(1);
   });
 
-  it('versión con ruta de otro formulario: no se lee nada', async () => {
+  it('versión con ruta de otro formulario: no se lee ese objeto', async () => {
     const p = await permiso();
     const ajena = p.almacen.subir(ruta('x', 'otro'), await apertura('ajena'));
     p.db.cambiar(ID, { versiones_apertura: [{ pdf_url: ajena.url, pdf_storage_path: ajena.ruta }] });
-    expect((await p.correr()).razon).toBe('ruta_invalida');
-    expect(p.almacen.lecturas).toEqual([]);
+    expect((await p.correr()).razon).toBe('unificado');
+    expect(p.almacen.lecturas).not.toContain(ajena.ruta);
   });
 
   it('permiso abierto con la app anterior: sin ruta guardada se toma la de la URL', async () => {

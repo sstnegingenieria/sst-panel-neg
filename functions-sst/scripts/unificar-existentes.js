@@ -252,39 +252,53 @@ function decodificar(v, db) {
 
 /**
  * Deja en `carpeta/{id}/` el documento completo y cada PDF que referencia
- * (solo rutas del propio formulario). Lanza si algo no se puede guardar.
+ * (solo rutas del propio formulario). Devuelve los que quedaron respaldados
+ * enteros: los demás no se escriben (sin listar, un objeto inexistente puede
+ * responder 403) y la corrida sigue.
  */
-async function respaldar(fuente, planes, carpeta) {
-  const { rutaDeUrl } = require('../lib/rutas');
-  for (const { id, datos } of planes) {
-    const dir = path.join(carpeta, id);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'documento.json'), JSON.stringify(codificar(datos), null, 2), { flag: 'wx' });
-    const rutas = new Set([
-      datos.pdf_storage_path,
-      datos.pdf_apertura_storage_path,
-      datos.pdf_cierre_storage_path,
-      datos.pdf_unificado_storage_path,
-      rutaDeUrl(datos.pdf_url, fuente.bucket, fuente.hostEmulador),
-      ...(Array.isArray(datos.versiones_apertura) ? datos.versiones_apertura : []).map((v) => v?.pdf_storage_path),
-    ]);
-    const manifiesto = [];
-    for (const ruta of rutas) {
-      const propia = rutaValida(ruta, id) || String(ruta).startsWith(`permisos_unificados/${id}/`);
-      if (!ruta || !propia) continue;
-      const meta = await fuente.almacen.metadata(ruta);
-      if (!meta) {
-        manifiesto.push({ ruta, existe: false });
-        continue;
-      }
-      const bytes = await fuente.almacen.descargar(ruta, meta.generation);
-      if (!bytes) throw new Error(`no se pudo respaldar un PDF de ${id}`);
-      const archivo = `${sha256(ruta).slice(0, 8)}_${path.posix.basename(ruta)}`;
-      fs.writeFileSync(path.join(dir, archivo), bytes, { flag: 'wx' });
-      manifiesto.push({ ruta, existe: true, generation: meta.generation, sha256: sha256(bytes), archivo });
+async function respaldar(fuente, planes, carpeta, log) {
+  const listos = [];
+  for (const plan of planes) {
+    const dir = path.join(carpeta, plan.id);
+    try {
+      await respaldarUno(fuente, plan, dir);
+      listos.push(plan);
+    } catch (e) {
+      fs.rmSync(dir, { recursive: true, force: true }); // a medias no sirve para restaurar
+      log(`${plan.id}  FALLO: no se pudo respaldar (${e.code ? `código ${e.code}` : 'error'}); no se escribe`);
     }
-    fs.writeFileSync(path.join(dir, 'pdfs.json'), JSON.stringify(manifiesto, null, 2), { flag: 'wx' });
   }
+  return listos;
+}
+
+async function respaldarUno(fuente, { id, datos }, dir) {
+  const { rutaDeUrl } = require('../lib/rutas');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'documento.json'), JSON.stringify(codificar(datos), null, 2), { flag: 'wx' });
+  const rutas = new Set([
+    datos.pdf_storage_path,
+    datos.pdf_apertura_storage_path,
+    datos.pdf_cierre_storage_path,
+    datos.pdf_unificado_storage_path,
+    rutaDeUrl(datos.pdf_url, fuente.bucket, fuente.hostEmulador),
+    ...(Array.isArray(datos.versiones_apertura) ? datos.versiones_apertura : []).map((v) => v?.pdf_storage_path),
+  ]);
+  const manifiesto = [];
+  for (const ruta of rutas) {
+    const propia = rutaValida(ruta, id) || String(ruta).startsWith(`permisos_unificados/${id}/`);
+    if (!ruta || !propia) continue;
+    const meta = await fuente.almacen.metadata(ruta);
+    if (!meta) {
+      manifiesto.push({ ruta, existe: false });
+      continue;
+    }
+    const bytes = await fuente.almacen.descargar(ruta, meta.generation);
+    if (!bytes) throw new Error(`no se pudo respaldar un PDF de ${id}`);
+    const archivo = `${sha256(ruta).slice(0, 8)}_${path.posix.basename(ruta)}`;
+    fs.writeFileSync(path.join(dir, archivo), bytes, { flag: 'wx' });
+    manifiesto.push({ ruta, existe: true, generation: meta.generation, sha256: sha256(bytes), archivo });
+  }
+  fs.writeFileSync(path.join(dir, 'pdfs.json'), JSON.stringify(manifiesto, null, 2), { flag: 'wx' });
 }
 
 async function restaurar(carpeta, { fuente, ejecutar, log }) {
@@ -331,8 +345,9 @@ async function correr({ fuente, ejecutar, ids, respaldos, log, ahora = new Date(
   log(`\nPermisos: ${planes.length}\n${resumen(planes)}`);
   const noEstan = (ids ?? []).filter((id) => !planes.some((p) => p.id === id));
   if (noEstan.length) log(`\nNo encontrados entre los permisos: ${noEstan.join(', ')}`);
-  let fallos = planes.filter((p) => p.plan.accion === 'error').length;
-  if (fallos) log(`\nFallos de lectura: ${fallos}`);
+  const sinLeer = planes.filter((p) => p.plan.accion === 'error').length;
+  if (sinLeer) log(`\nFallos de lectura: ${sinLeer}`);
+  let fallos = sinLeer + noEstan.length;
   const aEscribir = planes.filter((p) => ['unir', 'revisar', 'avisar'].includes(p.plan.accion));
   if (!ejecutar) {
     log(`\nSIMULACRO: no se escribió nada. Con --ejecutar se escribirían ${aEscribir.length} documentos.`);
@@ -348,9 +363,10 @@ async function correr({ fuente, ejecutar, ids, respaldos, log, ahora = new Date(
   const marca = fuente.fecha();
   fs.mkdirSync(carpeta, { recursive: true });
   fs.writeFileSync(path.join(carpeta, 'corrida.json'), JSON.stringify({ fecha_ms: milisegundos(marca) }), { flag: 'wx' });
-  await respaldar(fuente, aEscribir, carpeta);
-  log(`\nRespaldo de ${aEscribir.length} documentos en ${carpeta}`);
-  for (const { id, datos, plan } of aEscribir) {
+  const respaldados = await respaldar(fuente, aEscribir, carpeta, log);
+  fallos += aEscribir.length - respaldados.length;
+  log(`\nRespaldo de ${respaldados.length} documentos en ${carpeta}`);
+  for (const { id, datos, plan } of respaldados) {
     try {
       const r = await aplicar({
         id,

@@ -12,7 +12,8 @@ const T = 1_000_000 * HORA;
 /** Apertura subida a `T` y cierre a `T + 8h`, salvo que se diga otra cosa. */
 async function permiso({ creadoApertura = T, creadoCierre = T + 8 * HORA, extra = {} } = {}) {
   const almacen = almacenFalso();
-  const a = almacen.subir(ruta('apertura_1'), await apertura(), 'tk', creadoApertura);
+  // Como la app: el nombre lleva la hora del teléfono al subirlo.
+  const a = almacen.subir(ruta(`permiso_alturas_${creadoApertura}`), await apertura(), 'tk', creadoApertura);
   const c = almacen.subir(ruta('cierre_2'), await soloCierre(), 'tk', creadoCierre);
   const db = dbFalsa({
     [ID]: {
@@ -223,5 +224,119 @@ describe('B3: nada posterior al cierre retira un unificado bueno', () => {
     });
     await p.correr();
     expect(usada(p)).toBe(otra.ruta);
+  });
+});
+
+/** Sube una apertura con el nombre que le pone la app. */
+const conHora = (p, hora, paginas) => p.subir(`permiso_alturas_${hora}`, hora, paginas);
+
+describe('N1: correcciones generadas después del cierre', () => {
+  /** Cierre sin señal a las 10; correcciones a las 11 y 12; el cierre sube a las 18. */
+  async function dosCorrecciones({ conOriginal }) {
+    const p = await permiso({ creadoCierre: T + 18 * HORA });
+    const a = await conHora(p, T + 11 * HORA);
+    const b = await conHora(p, T + 12 * HORA);
+    const previas = conOriginal ? [p.version(p.a, 'reemplazada_por_correccion')] : [];
+    p.db.cambiar(ID, {
+      ...p.vigente(b),
+      versiones_apertura: [...previas, p.version(a, 'reemplazada_por_correccion')],
+      pdf_apertura_generada_en: T + 12 * HORA,
+      fecha_cierre_dispositivo: T + 10 * HORA,
+      fecha_cierre_servidor: T + 18 * HORA,
+    });
+    return { ...p, correccion: a };
+  }
+
+  it('usa la original, no la corrección de las 11', async () => {
+    const p = await dosCorrecciones({ conOriginal: true });
+    await p.correr();
+    expect(usada(p)).toBe(p.a.ruta);
+    expect(p.doc().unificacion.aperturas_descartadas).toHaveLength(2);
+  });
+
+  it('sin ninguna anterior al cierre: revisar', async () => {
+    const p = await dosCorrecciones({ conOriginal: false });
+    expect((await p.correr()).razon).toBe('sin_apertura_original');
+  });
+});
+
+describe('N3: un ok conserva la apertura ya usada', () => {
+  /** Unificado con la original porque la vigente se generó después del cierre. */
+  async function conOriginalUsada() {
+    const p = await permiso({ creadoCierre: T + 18 * HORA });
+    const corregida = await conHora(p, T + 11 * HORA);
+    p.db.cambiar(ID, {
+      ...p.vigente(corregida),
+      versiones_apertura: [p.version(p.a, 'reemplazada_por_correccion')],
+      pdf_apertura_generada_en: T + 11 * HORA,
+      fecha_cierre_dispositivo: T + 10 * HORA,
+    });
+    expect((await p.correr()).razon).toBe('unificado');
+    expect(usada(p)).toBe(p.a.ruta);
+    return { ...p, antes: p.doc() };
+  }
+
+  const noSeRehace = async (p) => {
+    const escrituras = p.db.escrituras.length;
+    await p.correr();
+    expect(usada(p)).toBe(p.a.ruta);
+    expect(p.doc().pdf_unificado_url).toBe(p.antes.pdf_unificado_url);
+    expect(p.doc().unificacion.estado).toBe('ok');
+    expect(p.db.escrituras).toHaveLength(escrituras);
+  };
+
+  it.each([
+    ['bajar pdf_apertura_generada_en', { pdf_apertura_generada_en: T }],
+    ['subir fecha_cierre_dispositivo', { fecha_cierre_dispositivo: T + 15 * HORA }],
+    ['poner fecha_cierre_servidor antes de todo', { fecha_cierre_servidor: T - HORA }],
+  ])('%s no lo rehace', async (_n, cambios) => {
+    const p = await conOriginalUsada();
+    p.db.cambiar(ID, cambios);
+    await noSeRehace(p);
+  });
+
+  it('quitar de versiones la apertura usada no la cambia', async () => {
+    const p = await conOriginalUsada();
+    p.db.cambiar(ID, { versiones_apertura: [] });
+    await p.correr();
+    expect(usada(p)).toBe(p.a.ruta);
+    expect(p.doc().pdf_unificado_url).toBe(p.antes.pdf_unificado_url);
+  });
+
+  it.each([
+    ['con marca de cerrado', { fecha_cierre_servidor: T + 18 * HORA }],
+    ['sin ninguna marca', {}],
+  ])('si el documento ya no trae el cierre (%s), conserva y avisa', async (_n, marcas) => {
+    const p = await conOriginalUsada();
+    p.db.cambiar(ID, { pdf_cierre_url: null, pdf_cierre_storage_path: null, ...marcas });
+    await p.correr();
+    expect(p.doc().unificacion.estado).toBe('ok');
+    expect(p.doc().pdf_unificado_url).toBe(p.antes.pdf_unificado_url);
+    expect(p.doc().unificacion.aviso).toEqual({ motivo: 'falta_cierre', detalle: null });
+    expect((await p.correr()).enlazado).toBe(false);
+  });
+});
+
+describe('N4: una versión inservible no bloquea a la vigente', () => {
+  const rota = (ruta_) => ({ pdf_url: `https://x.invalid/${ruta_}`, pdf_storage_path: ruta_ });
+
+  it.each([
+    ['con ruta de otro formulario', 'pdfs/obra1/user1/otro/permiso_alturas_1.pdf'],
+    ['cuyo objeto no existe', ruta('permiso_alturas_borrada')],
+  ])('%s', async (_n, mala) => {
+    const p = await permiso();
+    p.db.cambiar(ID, { versiones_apertura: [rota(mala)] });
+    expect((await p.correr()).razon).toBe('unificado');
+    expect(usada(p)).toBe(p.a.ruta);
+  });
+
+  it('si la vigente no sirve, la versión inservible sí se revisa', async () => {
+    const p = await permiso();
+    const tarde = await conHora(p, T + 20 * HORA);
+    p.db.cambiar(ID, {
+      ...p.vigente(tarde),
+      versiones_apertura: [rota('pdfs/obra1/user1/otro/permiso_alturas_1.pdf')],
+    });
+    expect((await p.correr()).razon).toBe('ruta_invalida');
   });
 });

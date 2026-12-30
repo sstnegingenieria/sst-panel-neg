@@ -67,6 +67,28 @@ describe('B6: errores de lectura e ids que no están', () => {
     const r = await ejecutar(await fuente(), { ids: ['form1', 'noesta'] });
     expect(r.salida).toMatch(/No encontrados.*noesta/);
     expect(r.planes).toHaveLength(1);
+    expect(r.fallos).toBe(1); // main sale con código 1
+  });
+});
+
+describe('N5: un respaldo que no se puede leer no aborta la corrida', () => {
+  it('cuenta ese permiso como fallo, no lo escribe y sigue con los demás', async () => {
+    const f = await fuente();
+    // Referencia vieja a un objeto que ya no existe: sin listar responde 403.
+    f.db.cambiar('form1', { pdf_storage_path: 'pdfs/o/u/form1/borrado.pdf' });
+    const { metadata } = f.almacen;
+    f.almacen.metadata = async (ruta) => {
+      if (ruta.endsWith('/borrado.pdf')) throw Object.assign(new Error('lectura fallida'), { code: 403 });
+      return metadata.call(f.almacen, ruta);
+    };
+    const r = await ejecutar(f, { ejecutar: true });
+    expect(r.fallos).toBe(1);
+    expect(r.salida).toMatch(/form1 {2}FALLO: no se pudo respaldar/);
+    expect(f.db.datos.get('form1').unificacion).toBeUndefined();
+    expect(f.db.datos.get('form2').unificacion.estado).toBe('ok');
+    expect(fs.readdirSync(r.carpeta).sort()).toEqual(['corrida.json', 'form2']);
+    await restaurar(r.carpeta, { fuente: f, ejecutar: true, log: () => {} });
+    expect(f.db.datos.get('form2').unificacion).toBeUndefined();
   });
 });
 

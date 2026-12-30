@@ -32,22 +32,61 @@ Se descartan las `refirmada: true` y las posteriores al cierre:
   quedó de otro PDF, como en los permisos en que se restauró el original y el
   campo siguió con la hora de la refirmada.
 
-Si la vigente no se descarta, se usa **siempre**. Si no vale, se toma de las
-versiones la más reciente, dejando de últimas las `envio_atrasado` y
-`envio_repetido`. Si no queda ninguna: `sin_apertura_original` y no se une nada.
+Si la vigente no se descarta, se usa **siempre**, y una versión con ruta
+inválida o sin objeto no la bloquea. Solo si la vigente no vale se elige entre
+las versiones (ahí una inservible sí deja el permiso en `revisar`): la más
+reciente, dejando de últimas las `envio_atrasado` y `envio_repetido`. Si la
+vigente se generó después del cierre, de las versiones solo valen las que el
+nombre del archivo demuestra subidas antes (`…_<hora>.pdf` menor o igual a
+`fecha_cierre_dispositivo`): puede haber dos correcciones seguidas. Si no queda
+ninguna: `sin_apertura_original` y no se une nada. Una original que subió desde
+la cola después de cerrar, con una corrección posterior encima, cae en este
+caso y se revisa a mano.
 
 Las correcciones posteriores al cierre no entran en el unificado (decisión del
 dueño; a futuro irán como anexo fechado, que no existe todavía).
 
 ## Un unificado bueno no se retira
 
-Con un `ok` y las mismas URL de apertura y cierre, lo que ocurra después no lo
-quita. Solo se anota `unificacion.aviso = {motivo, detalle}`: `pdf_url_ajeno`,
+Con un `ok` y la misma URL de cierre, la apertura ya usada se conserva aunque
+cambien las fechas del documento o la quiten de `versiones_apertura`. Solo la
+reemplazan:
+
+- que la marquen `refirmada: true` (se rehace con las que queden), o
+- una `pdf_apertura_url` **nueva** que pase las reglas de arriba (una corrección
+  anterior al cierre que llegó tarde).
+
+Lo demás solo se anota en `unificacion.aviso = {motivo, detalle}`:
+`falta_cierre` (el documento ya no trae el PDF de cierre), `pdf_url_ajeno`,
 `origen_no_encontrado` (se borró un original), `origen_sobrescrito` (cambió en la
-misma ruta) u otro motivo de `revisar`. El aviso desaparece cuando la causa
-desaparece. Si `pdf_url` apunta a un PDF creado después del cierre, ni siquiera
-es aviso: se anota en `aperturas_descartadas`. Marcar como `refirmada` la
-apertura usada sí obliga a rehacerlo.
+misma ruta) u otro motivo de `revisar`. El aviso desaparece con su causa. Si
+`pdf_url` apunta a un PDF creado después del cierre, ni siquiera es aviso: se
+anota en `aperturas_descartadas`.
+
+Si el documento apunta a **otro** PDF de cierre, se evalúa de nuevo desde cero y
+puede terminar en `revisar` o con otra apertura.
+
+## Hasta dónde llega: los campos los escribe el teléfono
+
+`pdf_apertura_url`, `pdf_cierre_url`, `versiones_apertura` (con `motivo` y
+`refirmada`), `fecha_cierre_servidor`, `fecha_cierre_dispositivo`,
+`pdf_apertura_generada_en` y el nombre de cada archivo los escribe la app, y el
+dueño del formulario puede cambiarlos. Son indicios, no pruebas. Lo que no puede
+tocar es la hora de creación y la generación de cada objeto en Storage, ni
+`unificacion` (reglas, PR aparte). En concreto:
+
+- **Antes** de la primera unión, bajar o borrar `pdf_apertura_generada_en`,
+  subir `fecha_cierre_dispositivo` o nombrar un archivo con una hora anterior
+  puede colar una corrección que se hizo después de cerrar pero subió antes que
+  el PDF de cierre (el caso sin señal).
+- El tope de Storage sale del PDF de cierre al que apunta el documento: subir un
+  cierre nuevo y apuntarlo mueve el tope.
+- La marca de generación se ignora si es más de 5 min posterior a la hora del
+  nombre del archivo. Un teléfono con el reloj atrasado más que eso, en una
+  corrección (la app le pone la marca anterior + 1), pierde esa protección y
+  queda solo el tope de Storage.
+
+Cerrar esos huecos pide que las horas las ponga el servidor desde la app.
 
 La apertura se reconoce por **no** traer un cierre: no depende de la tabla ni de
 la casilla de firma de cierre, así que vale con solo el título «CIERRE DEL
@@ -103,7 +142,7 @@ npx firebase emulators:exec --project demo-neg --only firestore,storage "node fu
 
 Corrida del 29-dic-2026: 36 permisos (165 MiB de PDF), sin errores ni
 reescrituras; el más lento 1,8 s de 120 s. La memoria pico varía entre corridas:
-de 282 a **310 MiB** de 512 (39 % de margen en la peor). Peor caso sintético
+de 245 a **310 MiB** de 512 (39 % de margen en la peor). Peor caso sintético
 (dos PDF de casi 25 MB): hasta 8,1 s y 299 MiB (42 % de margen). La memoria
 queda por encima de la mitad.
 
@@ -134,7 +173,25 @@ gcloud iam service-accounts add-iam-policy-binding $SA --member="user:<quien-des
 # Comprobación: solo datastore.user y eventarc.eventReceiver. Cualquier rol de
 # Storage aquí (nivel proyecto) anula las condiciones del bucket.
 gcloud projects get-iam-policy neg-sst-app --flatten="bindings[].members" --filter="bindings.members:$SA" --format="value(bindings.role)"
+
+# Comprobación del bucket: exactamente estas dos filas, las dos con condición:
+#   roles/storage.objectCreator  solo-crear-unificados
+#   roles/storage.objectViewer   solo-pdf-de-permisos
+# Una fila de más, o sin título de condición, es un permiso que sobra.
+gcloud storage buckets get-iam-policy $BUCKET --flatten="bindings[].members" --filter="bindings.members:$SA" --format="table(bindings.role, bindings.condition.title)"
 ```
+
+**Firestore no queda acotado.** `roles/datastore.user` da lectura y escritura
+sobre **todo** Firestore, incluidos `ausentismos` y su detalle médico. IAM no
+permite acotarlo por colección. El código de la función solo toca
+`formularios/{id}`, pero eso no es un límite de permisos: quien despliegue
+código con esta cuenta, o la suplante, puede con todo.
+
+Alternativa más estrecha (no implementada): un rol propio con solo
+`datastore.entities.get` y `datastore.entities.update` (sin listar, crear ni
+borrar). Costo: mantener el rol y probar en el proyecto real que la transacción
+funciona con eso; seguiría pudiendo leer y cambiar cualquier documento cuya ruta
+conozca.
 
 Si el acceso uniforme está apagado, **no** se despliega: activarlo cambia cómo
 se autoriza todo el bucket (deja de haber ACL por objeto) y lo decide el dueño.
@@ -212,8 +269,9 @@ gcloud storage buckets remove-iam-policy-binding $BUCKET --member=$LLAVE --role=
 gcloud storage buckets get-iam-policy $BUCKET --flatten="bindings[].members" --filter="bindings.members:<cuenta-de-la-llave>" --format="value(bindings.role)"
 ```
 
-Un permiso que no se pueda leer cuenta como fallo y el script sale con código 1;
-los ids de `--ids` que no existan se avisan.
+Un permiso que no se pueda leer o respaldar cuenta como fallo: no se escribe y
+la corrida sigue con los demás. El script sale con código 1 si hubo fallos o si
+algún id de `--ids` no existe.
 
 Antes de escribir deja un respaldo (documentos completos y PDF) en
 `_respaldos/unificacion_<fecha>/`, fuera del repo. Ese respaldo tiene datos
