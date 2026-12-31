@@ -12,14 +12,19 @@
   manual.type = 'button';
   manual.textContent = 'Enviar lo que veo al panel';
   manual.style.cssText = 'display:block;margin-top:6px;background:#fff;color:#4F7330;border:1px solid #628E3A;border-radius:6px;padding:7px 14px;font-weight:700;cursor:pointer';
+  const seguir = document.createElement('button');
+  seguir.type = 'button';
+  seguir.textContent = 'Ya lo resolví, continuar';
+  seguir.style.cssText = manual.style.cssText;
+  seguir.style.display = 'none';
   const estado = document.createElement('div');
   estado.style.marginTop = '6px';
-  // En la página del captcha solo se dice qué pasó: nada que oprimir.
+  // En la página del captcha no se toca nada de SECOP: solo se avisa.
   const enCaptcha = /\/Public\/Common\/GoogleReCaptcha/i.test(location.pathname);
   if (enCaptcha) {
-    caja.append(estado);
+    caja.append(estado, seguir);
     caja.hidden = true;
-  } else caja.append(boton, manual, estado);
+  } else caja.append(boton, manual, estado, seguir);
   document.body.append(caja);
 
   const decir = (texto, rojo = false) => {
@@ -27,7 +32,18 @@
     estado.textContent = texto;
     estado.style.color = rojo ? '#b91c1c' : '#454545';
   };
+  const esperar = (si) => {
+    seguir.style.display = si ? 'block' : 'none';
+    manual.style.display = si ? 'none' : 'block';
+    boton.style.display = si ? 'none' : '';
+  };
+  const pedirAyuda = (texto) => {
+    esperar(true);
+    decir(texto, true);
+  };
   const terminar = (r) => {
+    if (r.motivo === 'esperando_captcha') return pedirAyuda(r.texto);
+    esperar(false);
     boton.disabled = false;
     if (r.ok) decir(`Listo: ${r.procesos} filas enviadas al panel.`);
     else decir(r.texto ?? 'La búsqueda falló.', true);
@@ -52,8 +68,17 @@
     });
   });
 
+  seguir.addEventListener('click', () => {
+    chrome.runtime.sendMessage({ tipo: 'continuar' }, (r) => {
+      if (chrome.runtime.lastError || !r) return;
+      if (r.motivo === 'esperando_captcha') decir('Todavía veo el captcha: resuélvelo y sigo solo.', true);
+    });
+  });
+
   chrome.runtime.onMessage.addListener((m) => {
+    if (m.tipo === 'captcha') pedirAyuda(m.texto);
     if (m.tipo === 'progreso') {
+      esperar(false);
       boton.disabled = true;
       decir(`Buscando «${m.palabra}» (${m.numero} de ${m.total})…`);
     }
@@ -62,14 +87,14 @@
 
   chrome.runtime.sendMessage({ tipo: 'estado' }, (r) => {
     if (chrome.runtime.lastError || !r) return;
-    if (r.ocupado) {
+    if (r.esperando) {
+      pedirAyuda(r.esperando);
+    } else if (r.ocupado) {
       boton.disabled = true;
       decir('Buscando… no cierre ni use esta pestaña.');
     } else if (r.ultimo && Date.now() - r.ultimo.en < 120000) {
       // Un turno que falló apenas recargó la pestaña.
       terminar(r.ultimo);
-    } else if (r.pausa) {
-      decir(r.pausa, true);
     }
   });
 })();
