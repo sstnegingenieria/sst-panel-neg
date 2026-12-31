@@ -139,12 +139,23 @@ npm test                      # incluye functions-sst/test
 npm run test:emulator:sst     # Firestore y Storage emulados
 ```
 
-**El emulador no aplica IAM.** Por eso la función se prueba vigilada: en el
-emulador, cada llamada que el cliente real de Firestore le mandaría al servidor
-se revisa (`test/guardia-firestore.js`) y cualquier consulta, listado, conteo,
-`add`, `create`, `set` o borrado hace fallar la prueba; en las unitarias, el
-doble de Firestore solo ofrece `get` y `update` por ruta. El script de
-existentes queda fuera: corre con otra credencial.
+**El emulador no aplica IAM.** Por eso, en el emulador, la función corre
+vigilada y la prueba falla aunque el código se trague el error:
+
+- Firestore (`test/guardia-firestore.js`): cualquier consulta, listado, conteo,
+  `add`, `create`, `set` o borrado, y cualquier lectura o escritura de una ruta
+  que no sea `formularios/{id}` del permiso del evento. IAM no acota por
+  colección: **esta prueba es la única barrera**.
+- Storage (`test/guardia-storage.js`): listar, borrar, copiar, mover, unir
+  objetos o cambiar metadatos; solo pasan leer un objeto por su nombre y subir.
+
+Las unitarias cubren menos: su doble de Firestore solo ofrece `get` y `update`,
+pero una consulta envuelta en `try/catch`, la ruta equivocada o un uso indebido
+de Storage **solo los detecta la prueba del emulador**. Por eso
+**`npm run test:emulator:sst` se corre antes de cada despliegue de este
+codebase**. Vigila las ramas que esas pruebas recorren: una rama nueva de la
+función necesita allí su caso. El script de existentes queda fuera: corre con
+otra credencial.
 
 Corrida completa (regla 11 de `CLAUDE.md`): lee producción (solo GET, llave de
 lectura), siembra los emuladores, pasa todos los permisos dos veces por el código
@@ -181,6 +192,8 @@ gcloud storage buckets describe $BUCKET --format="value(uniform_bucket_level_acc
 
 gcloud iam service-accounts create permisos-pdf --display-name="PDF unico de permisos" --project=neg-sst-app
 # Rol propio de Firestore (en vez de roles/datastore.user): leer y actualizar por ruta.
+# Si el rol ya existe, en vez de `create` se usa:
+#   gcloud iam roles update permisosPdfFirestore --project=neg-sst-app --file=functions-sst/iam/firestore-por-ruta.yaml
 gcloud iam roles create permisosPdfFirestore --project=neg-sst-app --file=functions-sst/iam/firestore-por-ruta.yaml
 gcloud projects add-iam-policy-binding neg-sst-app --member="serviceAccount:$SA" --role=projects/neg-sst-app/roles/permisosPdfFirestore --condition=None
 gcloud projects add-iam-policy-binding neg-sst-app --member="serviceAccount:$SA" --role=roles/eventarc.eventReceiver --condition=None
@@ -253,8 +266,12 @@ que quedó `ok` y que el log no tiene ese aviso.
 
 ### 2. Funciones — CUENTA NOMINAL, desde `main` actualizado
 
+Antes de **cada** despliegue de este codebase, las pruebas del emulador en
+verde (ver «Pruebas»):
+
 ```powershell
-npm --prefix functions-sst ci
+npm ci; npm --prefix functions-sst ci
+npm run test:emulator:sst
 .\scripts\deploy-funciones.ps1 -Codebase sst -Pr <número> -Simulacro
 .\scripts\deploy-funciones.ps1 -Codebase sst -Pr <número>
 ```

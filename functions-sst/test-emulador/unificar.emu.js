@@ -9,8 +9,9 @@
  * se prueba con el doble de `test/procesar.test.js`.
  *
  * LÍMITE: el emulador NO aplica IAM. Toda corrida de la función va vigilada
- * (`test/guardia-firestore.js`): cualquier llamada que su rol propio no permita
- * hace fallar la prueba.
+ * (`test/guardia-firestore.js` y `test/guardia-storage.js`): tocar otra ruta de
+ * Firestore que `formularios/{id}` del permiso, una operación que su rol no
+ * permita, o listar, borrar o copiar en Storage hace fallar la prueba.
  */
 
 const { describe, it, before, after } = require('node:test');
@@ -39,12 +40,18 @@ const { urlDeDescarga } = require('../lib/rutas');
 const { apertura, soloCierre, completo, pdf, TITULO } = require('../test/sinteticos');
 const script = require('../scripts/unificar-existentes');
 const { vigilar } = require('../test/guardia-firestore');
+const { vigilarStorage } = require('../test/guardia-storage');
 
 const db = getFirestore();
 const bucket = getStorage().bucket(BUCKET);
 const almacen = almacenDeBucket(bucket);
 
-const correr = async (id, extra = {}) => (await vigilar(db, () => procesar({
+/** Corre `fn` como la función del permiso `id`: Firestore y Storage vigilados. */
+const vigilado = async (id, fn) => {
+  const { resultado, llamadas } = await vigilar(db, id, () => vigilarStorage(HOST, fn));
+  return { resultado: resultado.resultado, firestore: llamadas, storage: resultado.pedidos };
+};
+const correr = async (id, extra = {}) => (await vigilado(id, () => procesar({
   id, db, almacen, bucket: BUCKET, hostEmulador: HOST,
   fecha: () => Timestamp.now(), borrar: FieldValue.delete(), ...extra,
 }))).resultado;
@@ -180,6 +187,15 @@ describe('unificar contra emuladores', () => {
     assert.equal((await correr(id)).razon, 'ya_unificado');
   });
 
+  it('el cierre pierde su PDF: conserva el unificado y lo anota', async () => {
+    const id = nuevoId('aviso');
+    await permiso(id);
+    await correr(id);
+    await db.collection('formularios').doc(id).update({ pdf_cierre_url: null, pdf_cierre_storage_path: null });
+    assert.deepEqual(await correr(id), { enlazado: true, razon: 'conservado_con_aviso' });
+    assert.equal((await doc(id)).unificacion.estado, 'ok');
+  });
+
   it('sin apertura anterior al cierre: revisar', async () => {
     const id = nuevoId('sin_original');
     await permiso(id, { fecha_cierre_servidor: Timestamp.fromMillis(Date.now() - 3600 * 1000) });
@@ -249,17 +265,18 @@ describe('unificar contra emuladores', () => {
     // El evento se arma fuera: es lo que entrega el disparador, no una lectura de la función.
     const disparar = async (cual, time) => {
       const e = await evento(cual, time);
-      return (await vigilar(db, () => unificarPdfPermiso.run(e))).llamadas;
+      return vigilado(cual, () => unificarPdfPermiso.run(e));
     };
-    assert.deepEqual(await disparar(viejo, new Date(Date.now() - 25 * 3600 * 1000).toISOString()), []);
+    const descartado = await disparar(viejo, new Date(Date.now() - 25 * 3600 * 1000).toISOString());
+    assert.deepEqual([descartado.firestore, descartado.storage], [[], []]);
     assert.equal((await doc(viejo)).unificacion, undefined);
     const id = nuevoId('funcion');
     await permiso(id);
     // Lectura, lectura dentro de la transacción y confirmación: nada más.
-    assert.deepEqual(
-      await disparar(id, new Date().toISOString()),
-      ['batchGetDocuments', 'batchGetDocuments', 'commit'],
-    );
+    const hecho = await disparar(id, new Date().toISOString());
+    assert.deepEqual(hecho.firestore, ['batchGetDocuments', 'batchGetDocuments', 'commit']);
+    // La guardia de Storage sí vio las lecturas y las subidas.
+    assert.deepEqual([...new Set(hecho.storage)].sort(), ['GET', 'POST']);
     assert.equal((await doc(id)).unificacion.estado, 'ok');
   });
 
@@ -283,9 +300,52 @@ describe('unificar contra emuladores', () => {
       delete: () => ref.delete(),
     };
     for (const [nombre, operacion] of Object.entries(operaciones)) {
-      await assert.rejects(vigilar(db, operacion), /prohibido/, nombre);
+      await assert.rejects(vigilar(db, id, operacion), /prohibido/, nombre);
     }
     assert.equal((await ref.get()).exists, false);
+  });
+
+  it('la guardia rechaza rutas que no sean las del permiso, aunque se trague el error', async () => {
+    const id = nuevoId('rutas');
+    const ref = db.collection('formularios').doc(id);
+    const otra = db.collection('ausentismos').doc(id);
+    await ref.set({ a: 1 });
+    await otra.set({ a: 1 });
+    const operaciones = {
+      'otra colección': () => otra.get(),
+      'otro formulario': () => db.collection('formularios').doc(`${id}_otro`).get(),
+      subcolección: () => ref.collection('privado').doc('detalle').get(),
+      getAll: () => db.getAll(ref, otra),
+      'en transacción': () => db.runTransaction((tx) => tx.get(otra)),
+      'update ajeno': () => otra.update({ a: 2 }),
+      'error tragado': async () => { await otra.get().catch(() => {}); },
+    };
+    for (const [nombre, operacion] of Object.entries(operaciones)) {
+      await assert.rejects(vigilar(db, id, operacion), /prohibido.*(ausentismos|formularios)/, nombre);
+    }
+    assert.deepEqual((await otra.get()).data(), { a: 1 });
+    await vigilar(db, id, () => ref.get());
+  });
+
+  it('la guardia de Storage rechaza listar, borrar y copiar con el cliente real', async () => {
+    const id = nuevoId('storage');
+    const { ruta } = await subir(id, 'apertura_1', await soloCierre());
+    const archivo = bucket.file(ruta);
+    const operaciones = {
+      listar: () => bucket.getFiles(),
+      borrar: () => archivo.delete(),
+      'borrar por prefijo': () => bucket.deleteFiles({ prefix: `pdfs/obra1/user1/${id}/` }),
+      copiar: () => archivo.copy(`${ruta}.copia`),
+      mover: () => archivo.rename(`${ruta}.movido`),
+      'unir objetos': () => bucket.combine([ruta], `${ruta}.unido`),
+      'cambiar metadatos': () => archivo.setMetadata({ metadata: { a: '1' } }),
+      'error tragado': async () => { await archivo.delete().catch(() => {}); },
+    };
+    for (const [nombre, operacion] of Object.entries(operaciones)) {
+      await assert.rejects(vigilarStorage(HOST, operacion), /Storage prohibido/, nombre);
+    }
+    const [existe] = await archivo.exists();
+    assert.equal(existe, true);
   });
 
   it('script de existentes: simula sin escribir, ejecuta con respaldo y restaura', async () => {
