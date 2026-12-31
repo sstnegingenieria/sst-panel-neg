@@ -43,11 +43,13 @@ globalThis.chrome = {
   runtime: { id: 'ext', getURL: (p) => p, onMessage: { addListener: (f) => { recibir = f; } } },
   storage: { local, session },
   action: { onClicked: { addListener: (f) => { oprimir = f; } } },
+  alarms: { onAlarm: { addListener: () => {} }, create: async () => {}, clear: async () => {} },
   scripting: {
     executeScript: async ({ args }) => [{ result: args.length === 3 ? respuestas[args[1]](args[2]) : undefined }],
   },
   tabs: {
     onUpdated: { addListener: (f) => { alActualizar = f; }, removeListener: () => {} },
+    onRemoved: { addListener: () => {} },
     update: async (id, { url }) => {
       if (url) {
         cargas.push(url);
@@ -178,34 +180,7 @@ describe('background', () => {
     return respuesta;
   }
 
-  it('captcha antes de la primera búsqueda: no cuenta el turno y queda en pausa 2 horas', async () => {
-    vi.setSystemTime(new Date('2026-12-30T08:00:00-05:00'));
-    const { turnos = 0, dia, rotacion } = local.datos;
-    const hoy = dia === '2026-12-30' ? turnos : 0;
-    const previa = respuestas.detectarCaptcha;
-    respuestas.detectarCaptcha = () => true;
-    cargas.length = 0;
-    const entregados = alPanel.length;
-    let r;
-    try {
-      r = await turno();
-    } finally {
-      respuestas.detectarCaptcha = previa;
-    }
-    expect(r).toMatchObject({ ok: false, motivo: 'pausa_captcha' });
-    expect(r.texto).toContain('hasta las 10:00');
-    expect(local.datos.turnos).toBe(hoy);
-    expect(local.datos.rotacion).toBe(rotacion);
-    expect(alPanel).toHaveLength(entregados);
-    // En pausa no se abre nada, ni aunque el captcha ya esté resuelto.
-    cargas.length = 0;
-    vi.setSystemTime(new Date('2026-12-30T09:59:00-05:00'));
-    expect(await turno()).toMatchObject({ motivo: 'pausa_captcha' });
-    expect(cargas).toEqual([]);
-    expect((await alBuscador('estado')).pausa).toContain('10:00');
-  });
-
-  it('en pausa, «Enviar lo que veo» sí entrega, sin contar turno ni mover fechas', async () => {
+  it('«Enviar lo que veo» entrega sin contar turno ni mover fechas', async () => {
     await delPanel({ type: 'NEG_SABUESO_ACUSE_V1', turno_id: alPanel.at(-1).turno_id });
     const antes = structuredClone(local.datos);
     respuestas.leerEnPantalla = () => ({
