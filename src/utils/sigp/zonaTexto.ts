@@ -142,6 +142,75 @@ function resolver(
 }
 
 /**
+ * ── LO QUE SE LEE CON UNA SEÑAL AL LADO ──────────────────────────────────
+ * «Departamento de X», «municipio de X», el municipio seguido de SU
+ * departamento, y los nombres de departamento que no son otra cosa. Sirve para
+ * el objeto y para los nombres de entidad que no empiezan por una cabeza
+ * locativa.
+ */
+
+/** Además de ser departamento, son apellido o palabra corriente. */
+const DEPARTAMENTOS_EQUIVOCOS = ['SANTANDER', 'CESAR', 'META']
+
+/** Lo que va delante convierte un nombre de lugar en el nombre de una calle. */
+const NOMBRE_DE_CALLE = / (AVENIDA|AV|CALLE|CARRERA|BARRIO|VEREDA|PUENTE DE) [A-ZÑ]+(?= )/g
+
+function lugaresConSenal(tokens: string, cues: readonly string[]): string[] {
+  const texto = tokens.replace(NOMBRE_DE_CALLE, ' ').replace(/ MAGDALENA MEDIO /g, ' ')
+  const hallados: string[] = []
+
+  for (const [nombre, dep] of DEPARTAMENTO_POR_NOMBRE) {
+    if (texto.includes(` DEPARTAMENTO DE ${nombre} `)
+      || texto.includes(` DEPARTAMENTO DEL ${nombre} `)) hallados.push(dep)
+  }
+
+  const departamentos = nombresPresentes(texto, DEPARTAMENTO_POR_NOMBRE.keys())
+    .filter(n => !NOMBRES_DE_MUNICIPIO.has(n) && !DEPARTAMENTOS_EQUIVOCOS.includes(n))
+  for (const n of departamentos) hallados.push(DEPARTAMENTO_POR_NOMBRE.get(n) as string)
+
+  for (const n of nombresPresentes(texto, DEPARTAMENTO_POR_MUNICIPIO.keys())) {
+    if (n === EL_PAIS) continue
+    const dep = DEPARTAMENTO_POR_MUNICIPIO.get(n) as string
+    const suDepartamento = aTokens(dep).trim()
+    if (texto.includes(` ${n} ${suDepartamento} `)
+      || cues.some(c => texto.includes(` ${c} ${n} `))) hallados.push(dep)
+  }
+  return [...new Set(hallados)]
+}
+
+function unSoloLugar(departamentos: string[]): ZonaDeTexto {
+  if (departamentos.length === 0) return SIN_ZONA
+  if (departamentos.length > 1) return { departamento: null, fuente: null, ambiguo: true }
+  return { departamento: departamentos[0], fuente: 'departamento', ambiguo: false }
+}
+
+/**
+ * Delante de un municipio, dentro de un objeto, dicen que ahí es el trabajo.
+ * «Sede» y «en» no sirven: las sedes de los colegios llevan nombre de pueblo.
+ */
+const CUES_DE_OBJETO = [
+  'MUNICIPIO DE', 'MUNICIPIO DEL', 'CIUDAD DE', 'DISTRITO DE',
+]
+
+/** El lugar donde se hace el trabajo, según el objeto. */
+export function lugarDelObjeto(objeto: string | null | undefined): ZonaDeTexto {
+  if (typeof objeto !== 'string' || objeto.trim() === '') return SIN_ZONA
+  return unSoloLugar(lugaresConSenal(aTokens(objeto), CUES_DE_OBJETO))
+}
+
+/** La razón social estorba para saber cómo termina un nombre. */
+const RAZON_SOCIAL = / (S A S|S A|SAS|E S P|ESP|E I C E|EICE)(?= )/g
+
+/** «Empresa de energía de Pereira» queda en Pereira; un hospital «de Paúl», no. */
+function empresaDeUnMunicipio(tokens: string): string[] {
+  const limpio = tokens.replace(RAZON_SOCIAL, '')
+  if (!/^ EMPRESAS? /.test(limpio)) return []
+  return [...DEPARTAMENTO_POR_MUNICIPIO]
+    .filter(([m]) => limpio.endsWith(` DE ${m} `))
+    .map(([, dep]) => dep)
+}
+
+/**
  * El departamento que nombra un texto libre: una dirección de ejecución, el
  * nombre de una entidad, lo que sea.
  *
@@ -216,36 +285,51 @@ export function departamentoDeTexto(
 
   if (tokens.includes(' LOCAL ')) return SIN_ZONA
   const cabeza = tokens.trim().split(' ')[0]
-  if (CABEZAS_MUNICIPALES.includes(cabeza)) {
-    return porMunicipio(true) ?? porDepartamento(true) ?? ambiguoSuelto(true)
+  const conSenal = () => unSoloLugar([...new Set([
+    ...lugaresConSenal(tokens, ['MUNICIPIO DE', 'MUNICIPIO DEL']),
+    ...empresaDeUnMunicipio(tokens),
+  ])])
+  if (CABEZAS_MUNICIPALES.includes(cabeza) || CABEZAS_DEPARTAMENTALES.includes(cabeza)) {
+    const porCabeza = CABEZAS_MUNICIPALES.includes(cabeza)
+      ? porMunicipio(true) ?? porDepartamento(true)
+      : porDepartamento() ?? porMunicipio(true)
+    if (porCabeza !== null && porCabeza.departamento !== null) return porCabeza
+    // «Municipio de La Merced, Caldas»: el pueblo seguido de su departamento.
+    const s = conSenal()
+    if (s.departamento !== null) return s
+    return porCabeza ?? ambiguoSuelto(true)
   }
-  if (CABEZAS_DEPARTAMENTALES.includes(cabeza)) {
-    return porDepartamento() ?? porMunicipio(true) ?? ambiguoSuelto(true)
-  }
-  return SIN_ZONA
+  return conSenal()
 }
 
 /**
- * La zona de un proceso del buscador: primero la ficha, después la entidad.
+ * La zona de un proceso del buscador: manda el lugar del objeto, después el
+ * nombre de la entidad y, de último, la ficha.
  *
- * `direccion_ejecucion` llega `null` mientras nadie haya leído la ficha —y
- * las fichas son un recurso escaso, 8 por turno—, así que lo normal al
- * principio es resolver por la entidad y gastar las fichas en los casos donde
- * la entidad no alcanzó. Ver `puertaLote`.
+ * La dirección de la ficha va de última porque suele ser la SEDE de la
+ * entidad, no el sitio del trabajo: una subestación en Girardot sale con la
+ * dirección de Fusagasugá, y las obras de una sede en el Caribe con la de
+ * Bogotá. Cuando es lo único que hay, `origen: 'ficha'` avisa a quien decide.
+ *
+ * Si el objeto nombra dos departamentos no se desempata con la entidad.
  */
 export interface ZonaDelProceso extends ZonaDeTexto {
-  /** De cuál de los dos textos salió. `null` si no salió de ninguno. */
-  readonly origen: 'ficha' | 'entidad' | null
+  /** De cuál de los textos salió. `null` si no salió de ninguno. */
+  readonly origen: 'objeto' | 'entidad' | 'ficha' | null
 }
 
 export function zonaDelProceso(entrada: {
-  direccion_ejecucion?: string | null
+  objeto?: string | null
   entidad?: string | null
+  direccion_ejecucion?: string | null
 }): ZonaDelProceso {
-  const porFicha = departamentoDeTexto(entrada.direccion_ejecucion)
-  if (porFicha.departamento !== null) return { ...porFicha, origen: 'ficha' }
+  const porObjeto = lugarDelObjeto(entrada.objeto)
+  if (porObjeto.departamento !== null) return { ...porObjeto, origen: 'objeto' }
+  if (porObjeto.ambiguo) return { ...porObjeto, origen: null }
   const porEntidad = departamentoDeTexto(entrada.entidad, { esNombreDeEntidad: true })
   if (porEntidad.departamento !== null) return { ...porEntidad, origen: 'entidad' }
+  const porFicha = departamentoDeTexto(entrada.direccion_ejecucion)
+  if (porFicha.departamento !== null) return { ...porFicha, origen: 'ficha' }
   // Ninguna resolvió: se conserva que ALGUNA nombró algo, para el motivo.
   return porFicha.ambiguo || porEntidad.ambiguo
     ? { departamento: null, fuente: null, ambiguo: true, origen: null }

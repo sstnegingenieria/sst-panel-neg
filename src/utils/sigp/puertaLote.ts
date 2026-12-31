@@ -59,33 +59,36 @@
  * Por fila, y en este orden, porque cada paso cuesta más que el anterior:
  *
  *  1. ¿La fila es válida? → si no, `malformada`, contada y fuera.
- *  2. ¿Ya está en la bandeja? → `ya_estaba`. Se mira ANTES de filtrar: lo que
- *     ya existe no se vuelve a juzgar («no recalcules documentos existentes»).
- *  3. ¿Sin identificador? → `por_verificar`. Sin `CO1.NTC` no hay forma de
- *     saber si es nuevo, y crear a ciegas es crear un duplicado.
- *  4. ¿Qué dice el filtro por objeto? → `excluido` / `por_verificar` / sigue.
- *  5. ¿Está bajo el piso de presupuesto DE SU ZONA? Con la zona conocida se
- *     aplica su piso; sin zona, `excluido` solo si no lo admitiría ninguna, y
- *     `por_verificar` en la franja que depende de cuál sea. Después del
- *     objeto porque una cuantía ausente NO excluye y el objeto sí decide
- *     solo.
- *  6. Nace.
+ *  2. ¿Es la misma de otra palabra? → se cuenta como repetida y no se muestra.
+ *  3. ¿Ya está en la bandeja (mismo aviso, o misma entidad y mismo número)? →
+ *     `ya_estaba`, esté vivo, vencido, descartado o cancelado. No se duplica.
+ *  4. ¿Tiene plazo de ofertas abierto? → si no, `excluido`.
+ *  5. ¿La ficha dice que ya se adjudicó o se firmó? → `excluido`.
+ *  6. ¿Sin identificador? → `por_verificar`.
+ *  7. ¿Qué dice el filtro por objeto? → `excluido` / `por_verificar` / sigue.
+ *  8. ¿Entra por presupuesto en SU zona? (la misma regla del radar:
+ *     `admisionPorZona`). Sin zona, la duda va hasta el umbral MiPyme.
+ *  9. Nace.
  *
  * Nada de esto escribe. Devuelve un PLAN, y la persona lo confirma.
  */
 
-import { leerObjeto, type VeredictoObjeto } from './filtroObjeto'
 import {
-  claveEntidadReferencia, indiceRepublicacion, resolverRepublicacion,
-  type IndiceRepublicacion,
-} from './republicados'
+  leerObjeto, traeLaPalabraCompleta, type VeredictoObjeto,
+} from './filtroObjeto'
+import { claveEntidadReferencia, diaEnPalabras } from './republicados'
+import { diaEnBogota, isoEnBogota } from './calendarioColombia'
+import { normalizarObjeto } from '../../types/sigp/vocabularioNeg'
 import { sinConfirmarEnSecop } from './publicacionSecop'
 import { desmintieronAlBuscador } from './confirmacionBuscador'
 import type { DatosDePublicacion } from './publicacionSecop'
-import type {
-  AvisoRepublicacion, EstadoLicitacion, MotivoDescarte,
+import {
+  ESTADO_LICITACION_LABEL, MOTIVO_DESCARTE_LABEL, esLicitacionActiva,
+  type EstadoLicitacion, type MotivoDescarte,
 } from '../../types/sigp/licitacion'
-import { PISO_POR_ZONA_COP, pisoDeZona, bajoElPisoDeZona, zonaDe } from './semaforo'
+import {
+  PISO_POR_ZONA_COP, pisoDeZona, admisionPorZona, umbralMipyme, zonaDe,
+} from './semaforo'
 import { zonaDelProceso } from './zonaTexto'
 
 /**
@@ -116,26 +119,16 @@ import { zonaDelProceso } from './zonaTexto'
  *
  * Sin zona, la puerta aplica lo único que puede afirmar sin el dato:
  *
- *  · por debajo del piso MÁS BAJO de todas las zonas → **excluido**. Ahí no
- *    hay duda posible: ninguna zona lo admitiría.
- *  · entre ese piso y el MÁS ALTO → **«Por verificar»**, no excluido. Sin el
- *    departamento no se sabe si vale $30M en Cundinamarca (entra) o $30M en
- *    Antioquia (no nace). Es el mismo principio que la adopción inversa: ante
- *    la duda no se decide solo, decide la persona — que además está mirando
- *    el plan y sí ve de qué entidad se trata.
- *  · por encima del más alto → sigue, lo decide el objeto.
+ *  · por debajo del piso MÁS BAJO de todas las zonas → **excluido**: ninguna
+ *    zona lo admitiría.
+ *  · de ahí hasta el umbral MiPyme → **«Por verificar»**: según dónde sea
+ *    entra o no (en el resto del país hace falta superar el umbral).
+ *  · por encima del umbral → sigue, lo decide el objeto.
  *
- * Los dos números SALEN de `PISO_POR_ZONA_COP`: si mañana una zona cambia su
- * piso, la banda de duda se mueve sola. Fijarlos acá a mano sería tener dos
- * fuentes para una sola decisión.
- *
- * Y CON la zona conocida no se usa ninguno de los dos: se usa `pisoDeZona`,
- * el mismo del radar. Dos caminos para una misma pregunta serían dos
- * criterios, y el día que uno cambie nadie se entera de que el otro no.
+ * Y CON la zona conocida se usa `admisionPorZona`, la misma regla del radar.
  */
 const PISOS_DE_ZONA = Object.values(PISO_POR_ZONA_COP).filter(v => v > 0)
 export const PISO_MINIMO_COP = Math.min(...PISOS_DE_ZONA)
-export const PISO_MAXIMO_COP = Math.max(...PISOS_DE_ZONA)
 
 /**
  * Tope de filas de un lote. Más que esto no es un turno: es un error.
@@ -159,12 +152,10 @@ export const MAX_FICHAS_TURNO = 8
  * ejecución sirve para SABER, no para DESCARTAR — un campo leído mal en la
  * página equivocada excluiría un proceso real sin que nadie se entere.
  *
- * Con el interruptor en `false`: si la zona viene SOLO de la ficha y el
- * proceso quedaría excluido por su piso, va a «Por verificar» con lo leído a
- * la vista, para que quien revisa compare la dirección con la realidad. Si la
- * zona viene del nombre de la entidad (medido: 100 % de acierto del piso sobre
- * 1.438 entidades reales), el piso se aplica igual que siempre. Y una ficha
- * que ADMITE —por encima del piso— nunca estuvo en duda: ahí el proceso nace.
+ * Además, la dirección de la ficha suele ser la SEDE de la entidad y no el
+ * sitio del trabajo. Con el interruptor en `false`, una zona que sale SOLO de
+ * la ficha no decide: entre el piso más bajo y el umbral va a «Por verificar»
+ * con lo leído a la vista.
  *
  * Se pone en `true` cuando Giovanny y el relevo hayan comparado al menos 5
  * fichas reales contra la página en la prueba en pantalla. Un solo sitio para
@@ -237,6 +228,8 @@ export interface FilaValida {
   readonly estado: string
   readonly publicacion_iso: string | null
   readonly cuantia_cop: number | null
+  /** Plazo de presentación de ofertas que muestra el listado; `null` si sale «-». */
+  readonly ofertas_iso: string | null
   readonly palabra_origen: string
   /** Reconstruido desde el dominio oficial. `null` sin identificador. */
   readonly url_ficha: string | null
@@ -269,11 +262,10 @@ export interface Renglon {
    */
   readonly departamento?: string | null
   /**
-   * El cartel de republicado, cuando esta fila repite un número que ya está.
-   * Viaja con el renglón para que la pantalla lo muestre ANTES de confirmar y
-   * para que se escriba en el documento que nazca. Ausente = nació limpio.
+   * En `ya_estaba`: el listado trae un plazo de ofertas distinto del que tiene
+   * el documento. Es lo único que la puerta actualiza en algo que ya existe.
    */
-  readonly republicacion?: AvisoRepublicacion | null
+  readonly fecha_nueva?: { readonly antes: string | null, readonly ahora: string } | null
 }
 
 export interface PlanLote {
@@ -295,6 +287,8 @@ export interface PlanLote {
   readonly leidos: number
   readonly nuevos: number
   readonly ya_estaban: number
+  /** La misma fila hallada por otra palabra: se lee, no se cuenta dos veces. */
+  readonly repetidos: number
   readonly excluidos: number
   readonly por_verificar: number
   readonly malformadas: number
@@ -406,6 +400,10 @@ export function validarFila(cruda: FilaCruda): {
   }
   const cuantia = entero(cruda.cuantia_cop)
   if (cruda.cuantia_cop != null && cuantia === null) descartados.push('cuantia_cop')
+  const ofertas = fechaIso(cruda.ofertas_desde_iso)
+  if (cruda.ofertas_desde_iso != null && ofertas === null) {
+    descartados.push('ofertas_desde_iso')
+  }
 
   const entidad = texto(cruda.entidad, 300)
   const objeto = texto(cruda.descripcion, 2000)
@@ -429,6 +427,7 @@ export function validarFila(cruda: FilaCruda): {
       // Una cuantía de 0 es «no se sabe», no «vale cero»: el buscador imprime
       // '-' y 0 indistintamente, así que 0 degrada a null y NO excluye.
       cuantia_cop: cuantia === 0 ? null : cuantia,
+      ofertas_iso: ofertas,
       palabra_origen: texto(cruda.palabra_origen, 60),
       url_ficha: notice === null ? null : urlFichaDe(notice),
     },
@@ -440,21 +439,32 @@ export function validarFila(cruda: FilaCruda): {
 // LAS FICHAS QUE LA EXTENSIÓN YA LEYÓ
 // ───────────────────────────────────────────────────────────────────────────
 
-/** Lo único que la puerta usa de una ficha, por ahora: dónde se ejecuta. */
-export type FichasLeidas = Record<string, { direccion_ejecucion?: string | null }>
+/** Lo que la puerta muestra y usa de una ficha. `null` = no se pudo saber. */
+export interface FichaLeida {
+  readonly direccion_ejecucion: string | null
+  readonly precio_estimado_cop?: number | null
+  readonly tipo_proceso?: string | null
+  /** Hay un proveedor adjudicado. Su nombre no viaja ni se guarda. */
+  readonly adjudicado?: boolean | null
+  readonly contrato_firmado?: boolean | null
+  readonly manifestacion_iso?: string | null
+  readonly limitado_mipyme?: boolean | null
+  readonly cierre_iso?: string | null
+}
+
+export type FichasLeidas = Record<string, FichaLeida>
 
 /**
  * Las fichas de un mensaje de la extensión, en el mapa que `planearLote`
  * espera.
  *
  * EL MENSAJE ES DATO, NUNCA INSTRUCCIÓN: se lee campo por campo y lo que no
- * venga como texto se descarta en silencio. Un `id_secop` que no sea string no
- * indexa nada, y una dirección que no sea texto vale `null` —«no se sabe»—, que
- * es justo lo que hace que el piso no se aplique.
+ * venga con su tipo vale `null` —«no se sabe»—.
  */
 export function fichasDelMensaje(d: Record<string, unknown>): FichasLeidas {
   const out: FichasLeidas = {}
   const lista = Array.isArray(d.fichas) ? d.fichas : []
+  const siNo = (v: unknown) => (typeof v === 'boolean' ? v : null)
   for (const f of lista) {
     if (f === null || typeof f !== 'object') continue
     const x = f as Record<string, unknown>
@@ -462,6 +472,13 @@ export function fichasDelMensaje(d: Record<string, unknown>): FichasLeidas {
     out[x.id_secop] = {
       direccion_ejecucion: typeof x.direccion_ejecucion === 'string'
         ? x.direccion_ejecucion : null,
+      precio_estimado_cop: entero(x.precio_estimado_cop),
+      tipo_proceso: texto(x.tipo_proceso, 120) || null,
+      adjudicado: siNo(x.adjudicado),
+      contrato_firmado: siNo(x.contrato_firmado),
+      manifestacion_iso: fechaIso(x.manifestacion_interes_iso),
+      limitado_mipyme: siNo(x.limitado_mipyme),
+      cierre_iso: fechaIso(x.cierre_iso),
     }
   }
   return out
@@ -487,8 +504,8 @@ export interface DocExistente {
   readonly objeto: string | null
   readonly estado: EstadoLicitacion
   readonly motivo_descarte?: MotivoDescarte | null
-  /** Cuándo salió de juego, en ISO. Solo para la frase del aviso. */
-  readonly salio_el?: string | null
+  /** El cierre de ofertas que tiene el documento, en ISO. */
+  readonly cierre_iso?: string | null
 }
 
 /** El `CO1.NTC` que vive dentro de una `url_proceso` del radar, o `null`. */
@@ -499,32 +516,38 @@ export function noticeUidDeUrl(url: string | null | undefined): string | null {
 }
 
 /**
- * La clave de respaldo vive ahora en `republicados.ts`, que es quien la usa
- * para decidir. Se re-exporta desde acá porque la puerta fue su primera dueña
- * y el resto del repositorio la importa de este archivo.
+ * La clave de respaldo vive en `republicados.ts`, que es quien la comparte con
+ * el radar. Se re-exporta desde acá porque la puerta fue su primera dueña.
  */
 export { claveEntidadReferencia } from './republicados'
 
 export interface IndiceBandeja {
-  readonly porNoticeUid: ReadonlyMap<string, string>
-  /** Por entidad+número, con el documento entero: lo usa la regla de republicados. */
-  readonly republicacion: IndiceRepublicacion
+  readonly porNoticeUid: ReadonlyMap<string, DocExistente>
+  readonly porNumero: ReadonlyMap<string, readonly DocExistente[]>
+}
+
+/** La clave entidad+número, o `null` si la fila o el documento no traen número. */
+function claveDeNumero(entidad: string, numero: string): string | null {
+  return normalizarObjeto(numero) === '' || normalizarObjeto(entidad) === ''
+    ? null : claveEntidadReferencia(entidad, numero)
 }
 
 /**
  * Arma los dos índices de lo que ya está. El primero es el bueno; el segundo
- * existe porque los documentos del radar anteriores a que se guardara
- * `url_proceso` no tienen de dónde sacar el NTC.
+ * cubre los avisos nuevos de un mismo proceso y los documentos sin enlace.
  */
 export function indicePorNoticeUid(docs: readonly DocExistente[]): IndiceBandeja {
-  const porNoticeUid = new Map<string, string>()
+  const porNoticeUid = new Map<string, DocExistente>()
+  const porNumero = new Map<string, DocExistente[]>()
   for (const d of docs) {
     const ntc = noticeUidDeUrl(d.url_proceso)
     // El PRIMERO gana: si dos docs comparten NTC eso ya es un duplicado de la
     // bandeja, y resolverlo no es trabajo de la puerta.
-    if (ntc !== null && !porNoticeUid.has(ntc)) porNoticeUid.set(ntc, d.id)
+    if (ntc !== null && !porNoticeUid.has(ntc)) porNoticeUid.set(ntc, d)
+    const k = claveDeNumero(d.entidad, d.numero_proceso)
+    if (k !== null) porNumero.set(k, [...(porNumero.get(k) ?? []), d])
   }
-  return { porNoticeUid, republicacion: indiceRepublicacion(docs) }
+  return { porNoticeUid, porNumero }
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -533,9 +556,12 @@ export function indicePorNoticeUid(docs: readonly DocExistente[]): IndiceBandeja
 
 const VACIO = { familia: null, es_interventoria: false, ya_estaba_en: null }
 
+/** Desde este largo el listado ya cortó la descripción: la palabra puede estar después. */
+const OBJETO_CORTADO = 180
+
 function frase(p: {
   leidos: number, nuevos: number, ya_estaban: number,
-  excluidos: number, por_verificar: number, malformadas: number,
+  excluidos: number, por_verificar: number, malformadas: number, repetidos: number,
 }): string {
   const partes = [
     `${p.nuevos} ${p.nuevos === 1 ? 'nuevo' : 'nuevos'}`,
@@ -543,33 +569,87 @@ function frase(p: {
     `${p.excluidos} ${p.excluidos === 1 ? 'excluido' : 'excluidos'}`,
     `${p.por_verificar} por verificar`,
   ]
-  // Las malformadas solo se nombran cuando las hay: en un turno sano la frase
-  // no tiene por qué cargar un cero que no le dice nada a nadie.
+  // Repetidos y malformadas solo se nombran cuando los hay. Con ellos, las
+  // cifras suman lo leído.
+  if (p.repetidos > 0) {
+    partes.push(`${p.repetidos} ${p.repetidos === 1 ? 'repetido' : 'repetidos'} entre palabras`)
+  }
   if (p.malformadas > 0) {
     partes.push(`${p.malformadas} ${p.malformadas === 1 ? 'ilegible' : 'ilegibles'}`)
   }
   return `Leídos ${p.leidos}: ${partes.join(', ')}`
 }
 
+const millones = (v: number) => `${v.toLocaleString('es-CO')} COP`
+const dia = (iso: string) => diaEnPalabras(iso) ?? iso
+
+/** En qué está el documento que ya existe, dicho para quien revisa. */
+function situacionDe(d: DocExistente, hoy: string): { texto: string, vencido: boolean } {
+  const cierre = d.cierre_iso ? diaEnBogota(d.cierre_iso) : null
+  if (d.estado === 'descartada') {
+    const m = d.motivo_descarte ? MOTIVO_DESCARTE_LABEL[d.motivo_descarte] : null
+    return { texto: `descartado${m ? ` (${m.toLowerCase()})` : ''}`, vencido: false }
+  }
+  const estado = (ESTADO_LICITACION_LABEL[d.estado] ?? d.estado).toLowerCase()
+  if (!esLicitacionActiva(d.estado)) return { texto: `cerrado: ${estado}`, vencido: false }
+  if (cierre !== null && cierre < hoy) {
+    return { texto: `vencido (cerraba el ${dia(cierre)}), en ${estado}`, vencido: true }
+  }
+  return { texto: `en ${estado}`, vencido: false }
+}
+
+/** El plazo leído es posterior al guardado, o no había ninguno guardado. */
+function seAdelanta(f: { antes: string | null, ahora: string }): boolean {
+  return f.antes === null || Date.parse(f.ahora) > Date.parse(f.antes)
+}
+
+/** El renglón de algo que ya está: se dice en qué está y si cambió el plazo. */
+function yaEstaba(
+  fila: FilaValida, docs: readonly DocExistente[], hoy: string,
+  campos_descartados: readonly string[],
+): Renglon {
+  const mismo = (d: DocExistente) =>
+    normalizarObjeto(d.objeto ?? '').startsWith(normalizarObjeto(fila.objeto).slice(0, 80))
+  const d = docs.find(x => esLicitacionActiva(x.estado) && mismo(x))
+    ?? docs.find(x => esLicitacionActiva(x.estado))
+    ?? docs[0]
+  const s = situacionDe(d, hoy)
+  const antes = d.cierre_iso ?? null
+  const cambio = fila.ofertas_iso !== null
+    && (antes === null || diaEnBogota(antes) !== diaEnBogota(fila.ofertas_iso))
+    ? { antes, ahora: fila.ofertas_iso } : null
+  const atrasa = cambio !== null && !seAdelanta(cambio)
+  const partes = [`ya está en la bandeja: ${s.texto}`]
+  if (docs.length > 1) partes.push(`hay ${docs.length} con esa entidad y ese número`)
+  if (cambio !== null) {
+    partes.push(`SECOP muestra plazo hasta el ${dia(cambio.ahora)}`
+      + (antes === null ? '' : ` (antes ${dia(antes)})`)
+      + (atrasa ? ': es anterior a la guardada, no se cambia; revísela' : ''))
+  }
+  if (cambio !== null && !atrasa && (s.vencido || d.estado === 'descartada')) {
+    partes.push('vuelve a tener plazo: ábralo y decida si se retoma desde su ficha')
+  }
+  if (d.objeto && !mismo(d)) partes.push('el objeto no dice lo mismo: revíselo')
+  return {
+    destino: 'ya_estaba', fila, familia: null, es_interventoria: false,
+    motivo: partes.join('. '), ya_estaba_en: d.id, campos_descartados,
+    fecha_nueva: cambio,
+  }
+}
+
 /**
  * Decide qué hacer con cada fila del lote. PURO: no escribe, no lee Firestore,
  * no mira el reloj salvo por lo que se le pase.
  *
- * `duplicadosDelLote` existe porque la misma licitación llega una vez por cada
- * palabra que la encontró — la extensión manda duplicados A PROPÓSITO, y
- * deduplicarlos es trabajo de acá. El primero nace; los demás no son «ya
- * estaban» (eso es de la bandeja) sino la misma fila otra vez, y se cuentan
- * aparte para no inflar ninguna cifra.
+ * La misma licitación llega una vez por cada palabra que la encontró — la
+ * extensión manda duplicados A PROPÓSITO. Se quitan acá y se cuentan.
  */
 export function planearLote(
   lote: LoteCrudo,
   bandeja: IndiceBandeja,
-  /**
-   * Las fichas YA leídas, por identificador del aviso. Su dirección de
-   * ejecución es la primera fuente de la zona. Vacío mientras nadie haya
-   * pedido ninguna, que es el caso normal del primer turno.
-   */
-  fichas: Readonly<Record<string, { direccion_ejecucion?: string | null }>> = {},
+  /** Las fichas YA leídas, por identificador del aviso. */
+  fichas: Readonly<FichasLeidas> = {},
+  ahora: Date = new Date(),
 ): PlanLote {
   const turno_id = texto(lote.turno_id, 80) || '(sin turno)'
   const crudas = Array.isArray(lote.procesos) ? lote.procesos : null
@@ -583,20 +663,37 @@ export function planearLote(
       + 'no se escribe nada')
   }
 
+  const hoy = isoEnBogota(ahora)
+  const anio = Number(hoy.slice(0, 4))
+  const umbral = umbralMipyme(anio).valor
   const renglones: Renglon[] = []
   const vistosEnElLote = new Set<string>()
-  /** `[notice_uid, cuantía]` de los que una ficha convertiría en decisión. */
-  const pidenFicha: [string, number][] = []
+  let repetidos = 0
+  /** `[notice_uid, prioridad, cuantía]` de los que vale la pena abrir. */
+  const pidenFicha: [string, number, number][] = []
+  const pedir = (fila: FilaValida, prioridad: number) => {
+    if (fila.notice_uid !== null && fichas[fila.notice_uid] === undefined) {
+      pidenFicha.push([fila.notice_uid, prioridad, fila.cuantia_cop ?? 0])
+    }
+  }
 
-  for (const cruda of crudas) {
-    if (cruda === null || typeof cruda !== 'object') {
+  const abierta = (f: FilaValida | null) =>
+    f !== null && f.ofertas_iso !== null && Date.parse(f.ofertas_iso) >= ahora.getTime()
+  // Las de plazo abierto primero: si el mismo número llega con y sin plazo,
+  // la que se queda es la que todavía recibe ofertas.
+  const validadas = crudas
+    .map(c => (c === null || typeof c !== 'object' ? null : validarFila(c as FilaCruda)))
+    .sort((a, b) => Number(abierta(b?.fila ?? null)) - Number(abierta(a?.fila ?? null)))
+
+  for (const validada of validadas) {
+    if (validada === null) {
       renglones.push({
         destino: 'malformada', fila: null, ...VACIO,
         motivo: 'la fila no es un objeto', campos_descartados: [],
       })
       continue
     }
-    const { fila, campos_descartados } = validarFila(cruda as FilaCruda)
+    const { fila, campos_descartados } = validada
     if (fila === null) {
       renglones.push({
         destino: 'malformada', fila: null, ...VACIO,
@@ -605,66 +702,49 @@ export function planearLote(
       continue
     }
 
-    // Duplicado DENTRO del lote: la misma licitación hallada por dos palabras.
-    const claveLote = fila.notice_uid
-      ?? claveEntidadReferencia(fila.entidad, fila.referencia_sin_fase)
-    if (vistosEnElLote.has(claveLote)) continue
-    vistosEnElLote.add(claveLote)
+    // 2. La misma fila hallada por otra palabra.
+    const numero = claveDeNumero(fila.entidad, fila.referencia_sin_fase)
+    const claves = [fila.notice_uid, numero].filter((c): c is string => c !== null)
+    if (claves.some(c => vistosEnElLote.has(c))) { repetidos++; continue }
+    claves.forEach(c => vistosEnElLote.add(c))
 
-    // 2. ¿Ya está en la bandeja? Antes de filtrar: lo que existe no se rejuzga.
-    if (fila.notice_uid !== null) {
-      const id = bandeja.porNoticeUid.get(fila.notice_uid)
-      if (id !== undefined) {
-        renglones.push({
-          destino: 'ya_estaba', fila, familia: null, es_interventoria: false,
-          motivo: 'ya está en la bandeja', ya_estaba_en: id, campos_descartados,
-        })
-        continue
-      }
+    // 3. ¿Ya está? Antes de filtrar: lo que existe no se rejuzga.
+    const porAviso = fila.notice_uid !== null
+      ? bandeja.porNoticeUid.get(fila.notice_uid) : undefined
+    const existentes = porAviso !== undefined
+      ? [porAviso]
+      : numero !== null ? bandeja.porNumero.get(numero) ?? [] : []
+    if (existentes.length > 0) {
+      renglones.push(yaEstaba(fila, existentes, hoy, campos_descartados))
+      continue
     }
-    // 2.b REPUBLICADOS: la misma entidad, el mismo número. Qué se hace con eso
-    //     lo decide `resolverRepublicacion` —la misma regla que el radar—, y
-    //     depende de si el anterior sigue vivo. Ver `republicados.ts`.
-    const rep = resolverRepublicacion(bandeja.republicacion, {
-      entidad: fila.entidad,
-      numero_proceso: fila.referencia_sin_fase,
-      objeto: fila.objeto,
-    })
-    if (rep.decision === 'actualiza') {
-      // El mismo proceso sigue vivo. La puerta no toca documentos que ya
-      // existen —solo crea—, así que acá se queda en «ya estaba»: lo que la
-      // regla pide (que no nazca un duplicado) se cumple igual.
-      //
-      // LOS DUPLICADOS VIEJOS LOS SEÑALA EL RADAR, no esta puerta. La regla es
-      // la misma; quien la ESCRIBE no: el radar pasa por la colección dos veces
-      // al día y la mantiene, mientras que la puerta solo crea lo que la
-      // persona confirmó. Que un lote del buscador modifique de paso un
-      // documento que nadie nombró es justo lo que no se quiere. Acá se dice en
-      // el renglón, que es lo que la persona ve antes de confirmar.
+
+    // 4. Sin plazo abierto. La entidad que publica el contrato ya hecho deja
+    //    el estado en «Publicado»: lo único que la delata es el plazo.
+    if (fila.ofertas_iso === null || Date.parse(fila.ofertas_iso) < ahora.getTime()) {
       renglones.push({
-        destino: 'ya_estaba', fila, familia: null, es_interventoria: false,
-        motivo: rep.duplicados.length === 0
-          ? 'coincide por entidad y número de proceso: el mismo proceso sigue '
-            + 'vivo en la bandeja'
-          : `coincide por entidad y número de proceso, y hay ${rep.duplicados.length + 1} `
-            + 'con el mismo objeto en la bandeja: el radar señalará los repetidos',
-        ya_estaba_en: rep.doc_id, campos_descartados,
+        destino: 'excluido', fila, ...VACIO,
+        motivo: 'sin plazo de ofertas abierto'
+          + (fila.ofertas_iso === null ? '' : `: cerró el ${dia(fila.ofertas_iso)}`),
+        campos_descartados,
       })
       continue
     }
-    if (rep.decision === 'por_verificar') {
-      // Varios candidatos que no dicen lo mismo: no se crea ni se toca nada.
+
+    // 5. La ficha dice que ya hay dueño.
+    const ficha = fila.notice_uid !== null ? fichas[fila.notice_uid] : undefined
+    if (ficha?.adjudicado === true || ficha?.contrato_firmado === true) {
       renglones.push({
-        destino: 'por_verificar', fila, ...VACIO,
-        motivo: rep.motivo, campos_descartados,
+        destino: 'excluido', fila, ...VACIO,
+        motivo: ficha.contrato_firmado === true
+          ? 'la ficha muestra el contrato ya firmado'
+          : 'la ficha muestra que ya se adjudicó',
+        campos_descartados,
       })
       continue
     }
-    const republicacion: AvisoRepublicacion | null = rep.decision === 'crea'
-      ? null
-      : { de: rep.doc_id, clase: rep.decision, texto: rep.aviso }
 
-    // 3. Sin identificador no se puede saber si es nuevo.
+    // 6. Sin identificador no se puede saber si es nuevo.
     if (fila.notice_uid === null) {
       renglones.push({
         destino: 'por_verificar', fila, ...VACIO,
@@ -675,8 +755,17 @@ export function planearLote(
       continue
     }
 
-    // 4. El filtro por objeto, el mismo del radar.
-    const l = leerObjeto(fila.objeto)
+    // 7. El filtro por objeto, el mismo del radar.
+    const completa = traeLaPalabraCompleta(fila.objeto, fila.palabra_origen)
+    if (!completa && fila.objeto.length < OBJETO_CORTADO) {
+      renglones.push({
+        destino: 'excluido', fila, ...VACIO,
+        motivo: `la trajo «${fila.palabra_origen}», pero el objeto no tiene esa palabra completa`,
+        campos_descartados,
+      })
+      continue
+    }
+    const l = leerObjeto(fila.objeto, { delBuscador: true })
     const destinoObjeto: Record<VeredictoObjeto, DestinoFila> = {
       adentro: 'nace', fuera_por_objeto: 'excluido', por_verificar: 'por_verificar',
     }
@@ -684,80 +773,96 @@ export function planearLote(
       renglones.push({
         destino: destinoObjeto[l.veredicto], fila, familia: l.familia,
         es_interventoria: l.es_interventoria, motivo: l.motivo,
-        ya_estaba_en: null, campos_descartados, republicacion,
+        ya_estaba_en: null, campos_descartados,
       })
       continue
     }
 
-    // 5. El piso de presupuesto. Una cuantía ausente NO excluye.
-    //    Ver el bloque del piso arriba: la zona sale del texto (la dirección
-    //    de ejecución de la ficha, o el municipio en el nombre de la
-    //    entidad). Con zona se aplica SU piso, el mismo del radar; sin zona,
-    //    la puerta solo afirma lo que vale en TODAS las zonas y la franja
-    //    intermedia va a «Por verificar» en vez de decidirse sola.
-    const direccion = fila.notice_uid !== null
-      ? fichas[fila.notice_uid]?.direccion_ejecucion ?? null
-      : null
+    // 8. El presupuesto, con la zona del lugar del trabajo.
+    const direccion = ficha?.direccion_ejecucion ?? null
     const zona = zonaDelProceso({
-      direccion_ejecucion: direccion,
-      entidad: fila.entidad,
+      objeto: fila.objeto, entidad: fila.entidad, direccion_ejecucion: direccion,
     })
     const comun = {
       fila, familia: null, es_interventoria: l.es_interventoria,
       ya_estaba_en: null, campos_descartados, departamento: zona.departamento,
-      republicacion,
     }
+    const deDonde = { objeto: 'el objeto', entidad: 'el nombre de la entidad', ficha: 'la ficha' }
+    const cuantia = fila.cuantia_cop
+    const dep = zona.departamento !== null
+      && (zona.origen !== 'ficha' || LA_FICHA_DECIDE_EL_PISO)
+      ? zona.departamento : null
 
-    if (fila.cuantia_cop !== null && zona.departamento !== null) {
-      if (bajoElPisoDeZona(zona.departamento, fila.cuantia_cop)) {
-        const piso = `${fila.cuantia_cop.toLocaleString('es-CO')} COP: por debajo `
-          + `del piso de ${pisoDeZona(zona.departamento).toLocaleString('es-CO')} `
-          + `de ${zona.departamento} (${ETIQUETA_ZONA[zonaDe(zona.departamento)]})`
-        // Ver `LA_FICHA_DECIDE_EL_PISO`: mientras el lector de fichas no esté
-        // comprobado, una zona leída SOLO en la ficha no descarta sola.
-        if (zona.origen === 'ficha' && !LA_FICHA_DECIDE_EL_PISO) {
-          renglones.push({
-            ...comun, destino: 'por_verificar',
-            motivo: `${piso}. El departamento salió de la dirección que trae la `
-              + `ficha —«${texto(direccion, 120)}»— y ese lector todavía no se `
-              + 'ha comparado contra una ficha real: confírmelo antes de descartar.',
-          })
-          continue
-        }
+    if (dep !== null) {
+      const adm = admisionPorZona({ departamento: dep, presupuesto: cuantia ?? 0, anio })
+      const leido = `, leído en ${deDonde[zona.origen ?? 'entidad']}`
+      if (adm.zona === 'fuera') {
         renglones.push({
-          ...comun, destino: 'excluido',
-          motivo: `${piso}, leído `
-            + `${zona.origen === 'ficha' ? 'en la ficha' : 'del nombre de la entidad'}`,
+          ...comun, destino: 'excluido', motivo: `${dep}: fuera del territorio${leido}`,
         })
         continue
       }
-      // Zona conocida y por encima de su piso: ya no hay nada que verificar.
-    } else if (fila.cuantia_cop !== null && fila.cuantia_cop < PISO_MINIMO_COP) {
+      if (cuantia !== null && !adm.entra) {
+        renglones.push({
+          ...comun, destino: 'excluido',
+          motivo: `${millones(cuantia)} en ${dep} (${ETIQUETA_ZONA[zonaDe(dep)]}): no supera `
+            + `el umbral MiPyme de ${millones(umbral)}${leido}`,
+        })
+        continue
+      }
+      if (cuantia !== null && adm.motivo === 'bajo_el_piso_de_zona') {
+        renglones.push({
+          ...comun, destino: 'excluido',
+          motivo: `${millones(cuantia)}: por debajo del piso de ${millones(pisoDeZona(dep))} `
+            + `de ${dep} (${ETIQUETA_ZONA[zonaDe(dep)]})${leido}`,
+        })
+        continue
+      }
+      if (cuantia === null && adm.zona === 'resto') {
+        pedir(fila, 0)
+        renglones.push({
+          ...comun, destino: 'por_verificar',
+          motivo: `${dep} (resto del país): hace falta superar ${millones(umbral)} y el `
+            + 'listado no trae la cuantía',
+        })
+        continue
+      }
+    } else if (cuantia !== null && cuantia < PISO_MINIMO_COP) {
       renglones.push({
         ...comun, destino: 'excluido',
-        motivo: 'bajo el piso de presupuesto de cualquier zona: '
-          + `${fila.cuantia_cop.toLocaleString('es-CO')} COP`,
+        motivo: `bajo el piso de presupuesto de cualquier zona: ${millones(cuantia)}`,
       })
       continue
-    } else if (fila.cuantia_cop !== null && fila.cuantia_cop < PISO_MAXIMO_COP) {
-      if (fila.notice_uid !== null) pidenFicha.push([fila.notice_uid, fila.cuantia_cop])
+    } else if (cuantia !== null && cuantia <= umbral) {
+      pedir(fila, 0)
+      const porque = zona.departamento !== null
+        ? `La ficha da una dirección en ${zona.departamento} («${texto(direccion, 120)}»), `
+          + 'que suele ser la sede de la entidad: confirme dónde es el trabajo'
+        : zona.ambiguo
+          ? 'El texto nombra un lugar que está en varios departamentos'
+          : 'No se pudo saber el departamento'
       renglones.push({
         ...comun, destino: 'por_verificar',
-        motivo: `${fila.cuantia_cop.toLocaleString('es-CO')} COP: entra en `
-          + 'Bogotá, Cundinamarca o Boyacá, pero no en Antioquia ni el Caribe. '
-          + (zona.ambiguo
-            ? 'El texto nombra un lugar que está en varios departamentos'
-            : 'No se pudo saber el departamento')
-          + ' — lo resuelve la ficha o quien revisa.',
+        motivo: `${millones(cuantia)}: hasta ${millones(umbral)} la zona decide si entra. ${porque}.`,
       })
       continue
     }
 
+    // La palabra corta no apareció, pero la descripción está cortada.
+    if (!completa) {
+      renglones.push({
+        ...comun, destino: 'por_verificar',
+        motivo: `la trajo «${fila.palabra_origen}» y la palabra completa no está en lo que `
+          + 'muestra el listado: hay que abrir la ficha',
+      })
+      continue
+    }
+
+    pedir(fila, 1)
     renglones.push({
       destino: 'nace', fila, familia: l.familia,
       es_interventoria: l.es_interventoria, motivo: null,
       ya_estaba_en: null, campos_descartados, departamento: zona.departamento,
-      republicacion,
     })
   }
 
@@ -766,15 +871,18 @@ export function planearLote(
     leidos: crudas.length,
     nuevos: cuenta('nace'),
     ya_estaban: cuenta('ya_estaba'),
+    repetidos,
     excluidos: cuenta('excluido'),
     por_verificar: cuenta('por_verificar'),
     malformadas: cuenta('malformada'),
   }
   return {
     turno_id, ...p, renglones,
+    // Primero las dudas de zona; con lo que sobre del cupo, los nuevos, para
+    // saber si ya tienen dueño.
     fichas_sugeridas: pidenFicha
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, MAX_FICHAS_TURNO)
+      .sort((a, b) => a[1] - b[1] || b[2] - a[2])
+      .slice(0, Math.max(0, MAX_FICHAS_TURNO - Object.keys(fichas).length))
       .map(([id]) => id),
     rechazado: false, motivo_rechazo: null,
     resumen: frase(p),
@@ -788,7 +896,7 @@ export function planearLote(
 
 function rechazo(turno_id: string, motivo: string): PlanLote {
   return {
-    turno_id, leidos: 0, nuevos: 0, ya_estaban: 0, excluidos: 0,
+    turno_id, leidos: 0, nuevos: 0, ya_estaban: 0, repetidos: 0, excluidos: 0,
     por_verificar: 0, malformadas: 0, renglones: [], fichas_sugeridas: [],
     rechazado: true, motivo_rechazo: motivo,
     resumen: `No se recibió nada: ${motivo}`,
@@ -825,4 +933,18 @@ export function confirmadosPorElLote(
     salida.set(d.id, { id: d.id, numero_proceso: d.numero_proceso, url_ficha: r.fila.url_ficha })
   }
   return [...salida.values()]
+}
+
+/**
+ * Los documentos cuyo plazo se corre, uno por documento. Solo hacia adelante:
+ * una fecha anterior a la guardada se muestra y la decide una persona.
+ */
+export function fechasPorActualizar(plan: PlanLote): { id: string, ahora: string }[] {
+  const salida = new Map<string, string>()
+  for (const r of plan.renglones) {
+    if (r.ya_estaba_en !== null && r.fecha_nueva && seAdelanta(r.fecha_nueva)) {
+      salida.set(r.ya_estaba_en, r.fecha_nueva.ahora)
+    }
+  }
+  return [...salida].map(([id, ahora]) => ({ id, ahora }))
 }

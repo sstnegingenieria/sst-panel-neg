@@ -6,8 +6,9 @@ import {
 import { repartirRadar, type LicitacionConId } from '../bandejaLicitaciones'
 import { patchRadarSobreExistente } from '../radarCorrida'
 import {
-  planearAviso, planearAvisoManifestacion, construirAviso, construirAvisoRadar,
+  planearAviso, planearAvisoManifestacion, construirAvisoRadar,
 } from '../obligacionCierre'
+import { construirResumenes } from '../resumenDiario'
 import type { ProcesoParaAviso } from '../obligacionCierre'
 import { confirmadosPorElLote, type PlanLote } from '../puertaLote'
 import { diaEnPalabras } from '../republicados'
@@ -196,9 +197,13 @@ describe('los avisos se conservan', () => {
     const cierre = planearAviso(p, null, '2026-12-28')
     expect(cierre.enviar).toBe(true)
     expect(planearAvisoManifestacion(p, null, '2026-12-28').enviar).toBe(true)
-    expect(construirAviso('u', cierre, p, '2026-12-28').mensaje).toContain('Por confirmar en SECOP')
-    expect(construirAviso('u', cierre, { ...p, por_confirmar_en_secop: false }, '2026-12-28').mensaje)
-      .not.toContain('Por confirmar')
+    const nota = (proceso: ProcesoParaAviso) => construirResumenes([{
+      proceso,
+      cierre: planearAviso(proceso, null, '2026-12-28'),
+      manifestacion: planearAvisoManifestacion(proceso, null, '2026-12-28'),
+    }], [{ uid: 'u', rol: 'admin', estado: 'activo' }], '2026-12-28')[0].items[0].nota
+    expect(nota(p)).toContain('Por confirmar en SECOP')
+    expect(nota({ ...p, por_confirmar_en_secop: false })).not.toContain('Por confirmar')
   })
 })
 

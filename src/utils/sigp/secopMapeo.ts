@@ -142,7 +142,10 @@ import type { EntradaSemaforo } from './semaforo'
 // literal: una copia suelta de este string es la misma trampa de deriva que
 // `DEPARTAMENTOS_INGESTA` tenía (dos listas que nada obligaba a coincidir).
 import { huboFaseManifestacion } from './bandejaLicitaciones'
-import { leerObjeto, CLAVES_FAMILIAS_AJENAS } from './filtroObjeto'
+import {
+  leerObjeto, CLAVES_FAMILIAS_AJENAS,
+  esObraSobreEdificacionOTorre, hablaDeEspacioPublico,
+} from './filtroObjeto'
 import {
   coincideVocabulario, TERMINOS_NEG, NEGATIVOS_NEG, VOCABULARIO_NEG_VERSION,
   coincideTelecomAlturas,
@@ -555,12 +558,19 @@ export function esUrlGenerica(url: string): boolean {
 // ── Categoría UNSPC y familias del RUP de NEG ───────────────────────────────
 
 /**
- * Familias UNSPC donde NEG tiene adjudicaciones en su RUP:
+ * Familias UNSPC del RUP de NEG que entran por código:
  *  · 7210 — servicios de apoyo y mantenimiento
+ *  · 7212 — construcción de edificaciones no residenciales
  *  · 7215 — servicios eléctricos, albañilería, pintura y pisos
  *  · 8110 — servicios de ingeniería civil, mecánica y eléctrica
+ *
+ * La 7212 está inscrita en el RUP sin adjudicación en SECOP II que la pruebe:
+ * entra por decisión comercial, porque por su código se estaban perdiendo
+ * adecuaciones de edificios que son trabajo de NEG.
  */
-export const FAMILIAS_RUP_NEG = ['V1.7210', 'V1.7215', 'V1.8110'] as const
+export const FAMILIAS_RUP_NEG = [
+  'V1.7210', 'V1.7212', 'V1.7215', 'V1.8110',
+] as const
 
 /**
  * CLASES —no familias— con ADJUDICACIÓN PROBADA de NEG (B.1c).
@@ -954,6 +964,29 @@ export interface Clasificacion {
 }
 
 /**
+ * Clase `721410`, construcción de carreteras: la entidad mete ahí los andenes y
+ * el espacio público junto con las vías.
+ */
+const CLASE_CARRETERAS = '721410'
+
+/**
+ * Clase `721411`, pavimentación: ahí también aparecen andenes y parques.
+ */
+const CLASE_PAVIMENTACION = '721411'
+
+/**
+ * ¿Un proceso de código ajeno se queda a la vista? En carreteras, solo si habla
+ * de espacio público —vías y pavimento no—; en el resto, si es obra sobre una
+ * edificación o una torre de telecomunicaciones, y en pavimentación también si
+ * habla de espacio público.
+ */
+function obraQueNoSeBota(digitos: string, objeto: string | null | undefined): boolean {
+  if (digitos.startsWith(CLASE_CARRETERAS)) return hablaDeEspacioPublico(objeto)
+  if (digitos.startsWith(CLASE_PAVIMENTACION) && hablaDeEspacioPublico(objeto)) return true
+  return esObraSobreEdificacionOTorre(objeto)
+}
+
+/**
  * Clasifica un proceso con las dos señales.
  *
  * El código UNSPC MANDA cuando existe —es un dato estructurado, declarado por
@@ -961,6 +994,9 @@ export interface Clasificacion {
  * normal de lo recién publicado. El orden no es negociable: si el texto pudiera
  * sobreponerse al código, un "mantenimiento de software" entraría por la
  * palabra MANTENIMIENTO.
+ *
+ * La única excepción no le gana al código, solo evita que bote: con un código
+ * ajeno, un objeto de obra entra como «Por verificar» (`obraQueNoSeBota`).
  *
  * `terminos` y `negativos` se inyectan para que el léxico pueda venir del
  * documento de configuración o del paquete, sin que este módulo sepa de dónde.
@@ -1127,6 +1163,18 @@ export function clasificarProceso(
       ...base,
       veredicto: 'probable',
       senal: 'codigo_en_secundarios',
+      terminos: hallados,
+      descartado_con_texto_coincidente: false,
+    }
+  } else if (familia === 'fuera_de_familia'
+      && obraQueNoSeBota(digitosCategoria(categoria), objeto)) {
+    // ── EL CÓDIGO AJENO NO BASTA PARA BOTAR ──
+    // El objeto dice que es trabajo de edificación, de torre o de espacio
+    // público: entra a «Por verificar» para que una persona lo lea.
+    v = {
+      ...base,
+      veredicto: 'probable',
+      senal: 'obra_con_codigo_ajeno',
       terminos: hallados,
       descartado_con_texto_coincidente: false,
     }
@@ -2258,6 +2306,7 @@ export function ingerirSecop(
     codigo_en_clase_con_texto: 0,
     codigo_en_clase_sin_texto: 0,
     codigo_en_secundarios: 0,
+    obra_con_codigo_ajeno: 0,
     codigo_fuera_de_familia: 0,
     codigo_en_clase_excluida: 0,
     texto_coincide: 0,

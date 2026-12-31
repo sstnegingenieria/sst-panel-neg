@@ -118,13 +118,23 @@ describe('rutas que el radar NO puede escribir', () => {
 // ── 2. La lista blanca no crece sin que se vea ──────────────────────────────
 
 describe('la lista blanca', () => {
-  it('tiene EXACTAMENTE dos entradas', () => {
+  it('tiene EXACTAMENTE tres entradas', () => {
     // Si este test cae, alguien amplió el alcance de escritura del radar. Eso
     // puede estar bien — pero es una decisión, y tiene que verse en el diff.
     expect(RUTAS_ESCRITURA_RADAR).toEqual([
       'licitaciones/{docId}',
       'configuracion/radar_secop',
+      // Solo «cambió el cierre» y «cancelado» a quien tiene el proceso.
+      'notificaciones/fuente__{…}',
     ])
+  })
+
+  it('en `notificaciones` (compartida con SST) solo sus propios avisos', () => {
+    expect(esRutaDeEscrituraPermitida('notificaciones/fuente__lic__cierre_movido__d__u')).toBe(true)
+    for (const r of [
+      'notificaciones/abc123', 'notificaciones/fuente__', 'notificaciones/resumen__d__u',
+      'notificaciones/fuente__a/sub/x',
+    ]) expect(esRutaDeEscrituraPermitida(r), r).toBe(false)
   })
 
   it('la colección del radar es `licitaciones`', () => {

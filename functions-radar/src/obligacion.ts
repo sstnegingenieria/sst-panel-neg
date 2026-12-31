@@ -71,15 +71,22 @@ import {
   ESTADOS_VIGILADOS, ROLES_DESTINATARIOS,
   isoEnBogota, esHoyHabil, planearAviso, planearAvisoManifestacion,
   resolverDestinatarios, proyectarUsuario,
-  construirAviso, idAviso, proyeccionSiguiente, proyeccionVacia,
+  proyeccionSiguiente, proyeccionVacia,
   resumenVacio, resumenLegibleObligacion,
   ROLES_AVISO_RADAR, hayQueAvisarDelRadar, construirAvisoRadar, idAvisoRadar,
-  ROLES_POR_NIVEL, DIAS_PARA_AVISAR_PUBLICADO, construirAvisoPublicado, idAvisoPublicado,
+  DIAS_PARA_AVISAR_PUBLICADO, construirAvisoPublicado, idAvisoPublicado,
 } from '../../src/utils/sigp/obligacionCierre'
 import type {
   ProcesoParaAviso, ProyeccionAviso, UsuarioParaAviso, ResumenObligacion, NivelAviso,
   RadarParaAviso,
 } from '../../src/utils/sigp/obligacionCierre'
+import {
+  construirResumenes, destinatariosDelProceso, idResumen,
+} from '../../src/utils/sigp/resumenDiario'
+import type { AvisoResumen, ProcesoPlaneado } from '../../src/utils/sigp/resumenDiario'
+import { tieneAsignacionFormal, ESTADOS_FUENTE_DETENIDOS } from '../../src/types/sigp/licitacion'
+import type { EstadoFuenteSecop, Licitacion } from '../../src/types/sigp/licitacion'
+import { ROLES_VE_LICITACIONES } from '../../src/types/sigp/permisos'
 import {
   COL_LICITACIONES_OBL, COL_USERS_OBL,
   RUTA_ESTADO_OBLIGACION, RUTA_ESTADO_RADAR_LEIDO, CUENTA_SERVICIO_OBLIGACION,
@@ -187,6 +194,10 @@ function proyectarProceso(
     }),
     publicado_en_secop_el: typeof raw.publicado_en_secop_el === 'string'
       ? raw.publicado_en_secop_el : null,
+    // Sin registro formal no hay asignación, aunque `responsable_uid` venga lleno.
+    asignado_uid: tieneAsignacionFormal(raw as unknown as Licitacion)
+      ? texto(raw.responsable_uid) || null : null,
+    estado_fuente: texto(raw.estado_fuente) || null,
     sin_recibir_ofertas: sinRecibirOfertas({
       fase_actual: raw.fase_actual as string | null | undefined,
       radar: raw.radar as { fase: string | null } | null | undefined,
@@ -196,9 +207,8 @@ function proyectarProceso(
   }
 }
 
-/** Lo que una licitación deja escrito en la corrida: sus avisos y su proyección. */
+/** Lo que una licitación deja escrito en la corrida: su proyección. */
 interface EscrituraDeProceso {
-  avisos: { id: string; doc: Record<string, unknown> }[]
   proyeccion: ProyeccionAviso
   licitacion_id: string
 }
@@ -246,6 +256,7 @@ export async function corridaDeLaObligacion(): Promise<void> {
   const resumen: ResumenObligacion = { ...resumenVacio(hoyIso), vigilados: procesos.length }
   const rolesFaltantes = new Set<string>()
   const porEscribir: EscrituraDeProceso[] = []
+  const planeados: ProcesoPlaneado[] = []
 
   for (const p of procesos) {
     const previa = previas.get(p.id) ?? null
@@ -266,57 +277,51 @@ export async function corridaDeLaObligacion(): Promise<void> {
     // Los DOS ejes del mismo proceso, en un solo acto (27-dic-2026).
     //
     // Un proceso puede estar a un día hábil de manifestar y a tres semanas de
-    // su cierre, así que los dos planes pueden querer salir el mismo día.
-    // Tienen que ir en UNA sola entrada: dos entradas para la misma licitación
-    // calcularían las dos su proyección desde la MISMA `previa`, y la segunda
-    // escribiría encima de la primera — el «ya avisé» del otro nivel se
-    // perdería y el aviso volvería a salir mañana. Por eso la proyección se
-    // encadena: cada plan parte de la que dejó el anterior.
-    const planes = [plan, planearAvisoManifestacion(p, previa, hoyIso)]
-      .filter((x) => x.enviar)
+    // su cierre. Tienen que ir en UNA sola entrada de proyección: dos entradas
+    // calcularían las dos desde la MISMA `previa` y la segunda escribiría
+    // encima de la primera. Por eso la proyección se encadena.
+    const planManif = planearAvisoManifestacion(p, previa, hoyIso)
+    // El proceso de la cola que la entidad canceló o suspendió ya no es
+    // trabajable: no entra al resumen de nadie.
+    const detenido = p.estado === 'detectada' && p.estado_fuente != null
+      && ESTADOS_FUENTE_DETENIDOS.includes(p.estado_fuente as EstadoFuenteSecop)
+    if (detenido) continue
+    planeados.push({ proceso: p, cierre: plan, manifestacion: planManif })
+
+    const planes = [plan, planManif].filter((x) => x.enviar)
     if (planes.length === 0) continue
 
     let proyeccion = previa
-    const avisos: EscrituraDeProceso['avisos'] = []
     for (const pl of planes) {
-      const dest = resolverDestinatarios(usuarios, pl.roles)
+      const nivel = pl.nivel as NivelAviso
+      const dest = destinatariosDelProceso(usuarios, p, nivel)
       for (const r of dest.faltantes) rolesFaltantes.add(r)
       if (dest.canal_roto) resumen.canal_roto++
-
-      const nivel = pl.nivel as NivelAviso
-      const delNivel = dest.uids.map((uid) => ({
-        id: idAviso(p.id, nivel, hoyIso, uid),
-        doc: {
-          ...construirAviso(uid, pl, p, hoyIso),
-          fecha: ahora,
-        } as Record<string, unknown>,
-      }))
-      avisos.push(...delNivel)
       proyeccion = proyeccionSiguiente(
-        proyeccion, pl, dest, delNivel.map((a) => a.id), hoyIso)
-
+        proyeccion, pl, dest, dest.uids.map((uid) => idResumen(hoyIso, uid)), hoyIso)
       resumen.por_nivel[nivel]++
-      resumen.notificaciones += delNivel.length
       if (nivel === 'T0') resumen.cerrados_sin_movimiento++
     }
 
     porEscribir.push({
       licitacion_id: p.id,
-      avisos,
       proyeccion: proyeccion as ProyeccionAviso,
     })
     // Un proceso avisado es UNO, aunque hoy le hayan salido los dos ejes.
     resumen.avisados++
   }
 
+  const resumenes = construirResumenes(planeados, usuarios, hoyIso)
+  resumen.notificaciones = resumenes.length
+
   resumen.roles_faltantes = [...rolesFaltantes].sort()
 
   // ── 5. Escritura ──
   //
-  // Los avisos de un proceso y su proyección van en el MISMO lote: así nunca
-  // queda registrado «ya avisé» sin que los avisos existan. Si el lote falla,
-  // no se escribe nada de ese proceso y la corrida siguiente lo reintenta —
-  // los ids son determinísticos, así que el reintento reescribe y no duplica.
+  // PRIMERO los resúmenes y DESPUÉS las proyecciones: así nunca queda
+  // registrado «ya avisé» sin que el aviso exista. Si algo falla en medio, la
+  // corrida siguiente lo reintenta y el resumen ya escrito no se duplica.
+  await escribirResumenes(db, resumenes, hoyIso, ahora)
   await escribirPorLotes(db, porEscribir, ahora)
 
   // ── 5-bis. LA CAMPANA CUANDO EL RADAR SE QUEDÓ A MITAD ──
@@ -405,9 +410,8 @@ async function avisarLosRecienPublicados(
   const nuevos = procesos.filter((p) =>
     recienPublicado(p.publicado_en_secop_el, hoyIso, DIAS_PARA_AVISAR_PUBLICADO))
   if (nuevos.length === 0) return
-  const dest = resolverDestinatarios(usuarios, ROLES_POR_NIVEL.T3)
   for (const p of nuevos) {
-    for (const uid of dest.uids) {
+    for (const uid of destinatariosDelProceso(usuarios, p, 'T3').uids) {
       try {
         await refEscritura(db, rutaNotificacion(idAvisoPublicado(p.id, uid)))
           .create({ ...construirAvisoPublicado(uid, p, hoyIso), fecha: ahora })
@@ -435,9 +439,18 @@ async function leerVigiladas(
 ): Promise<ProcesoParaAviso[]> {
   const snap = await consultaLectura(db, COL_LICITACIONES_OBL)
     .where('estado', 'in', ESTADOS_VIGILADOS).get()
-  return snap.docs.map((d) =>
-    proyectarProceso(d.id, d.data() as Record<string, unknown>, hoyIso))
+  // Lo anterior al panel y lo marcado como prueba no sale en ninguna pestaña:
+  // tampoco avisa.
+  return snap.docs
+    .filter((d) => d.get('migrado') !== true && d.get('de_prueba') !== true)
+    .map((d) => proyectarProceso(d.id, d.data() as Record<string, unknown>, hoyIso))
 }
+
+/**
+ * Los roles que se consultan: los destinatarios de los plazos y los que ven el
+ * módulo, porque a cualquiera de esos se le puede asignar un proceso.
+ */
+const ROLES_LEIDOS = [...new Set([...ROLES_DESTINATARIOS, ...ROLES_VE_LICITACIONES])]
 
 /**
  * Las personas que tienen alguno de los roles destinatarios.
@@ -450,40 +463,44 @@ async function leerVigiladas(
  */
 async function leerDestinatarios(db: Firestore): Promise<UsuarioParaAviso[]> {
   const snap = await consultaLectura(db, COL_USERS_OBL)
-    .where('rol', 'in', ROLES_DESTINATARIOS).get()
+    .where('rol', 'in', ROLES_LEIDOS).get()
   return snap.docs.map((d) => proyectarUsuario(d.id, d.data() as Record<string, unknown>))
 }
 
-/** Escribe los avisos y las proyecciones, sin partir un proceso entre dos lotes. */
+/**
+ * UN aviso por persona y día. `create` y no `set`: una segunda corrida del mismo
+ * día no lo reescribe, que lo volvería a marcar sin leer y le quitaría el
+ * renglón de lo que venció.
+ */
+async function escribirResumenes(
+  db: Firestore, resumenes: readonly AvisoResumen[], hoyIso: string, ahora: Timestamp,
+): Promise<void> {
+  for (const r of resumenes) {
+    try {
+      await refEscritura(db, rutaNotificacion(idResumen(hoyIso, r.user_id)))
+        .create({ ...r, fecha: ahora })
+    } catch (e) {
+      // 6 = ALREADY_EXISTS: hoy ya se le escribió.
+      if ((e as { code?: number }).code !== 6) throw e
+    }
+  }
+}
+
+/** Escribe las proyecciones por lotes. */
 async function escribirPorLotes(
   db: Firestore, grupos: readonly EscrituraDeProceso[], ahora: Timestamp,
 ): Promise<void> {
-  let lote = db.batch()
-  let cuantos = 0
-
-  const vaciar = async () => {
-    if (cuantos > 0) await lote.commit()
-    lote = db.batch()
-    cuantos = 0
-  }
-
-  for (const g of grupos) {
-    const necesita = g.avisos.length + 1
-    if (cuantos > 0 && cuantos + necesita > LOTE_ESCRITURA) await vaciar()
-
-    for (const a of g.avisos) {
-      // `set` y no `create`: con id determinístico, un reintento de la misma
-      // corrida tiene que reescribir el MISMO aviso, no fallar por existir.
-      lote.set(refEscritura(db, rutaNotificacion(a.id)), a.doc, { merge: false })
+  for (const parte of trozos(grupos, LOTE_ESCRITURA)) {
+    const lote = db.batch()
+    for (const g of parte) {
+      lote.set(
+        refEscritura(db, rutaAvisoLicitacion(g.licitacion_id)),
+        { ...g.proyeccion, actualizado_en: ahora },
+        { merge: false },
+      )
     }
-    lote.set(
-      refEscritura(db, rutaAvisoLicitacion(g.licitacion_id)),
-      { ...g.proyeccion, actualizado_en: ahora },
-      { merge: false },
-    )
-    cuantos += necesita
+    await lote.commit()
   }
-  await vaciar()
 }
 
 /**

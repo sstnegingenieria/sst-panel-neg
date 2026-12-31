@@ -31,6 +31,7 @@ function renglonQueNace(extra: Record<string, unknown> = {}): Renglon {
       publicacion_iso: '2026-12-23T15:21:00-05:00',
       cuantia_cop: 85_000_000,
       palabra_origen: 'mantenimiento',
+      ofertas_desde_iso: '2099-01-15T12:00:00-05:00',
       ...extra,
     }],
   }, indicePorNoticeUid([]))
@@ -109,8 +110,12 @@ describe('puerta · lo que el botón no puede saber nace en su centinela', () =>
 
   it('las fechas que el buscador no da quedan en null, no en hoy', () => {
     expect(doc.cronograma.manifestacion).toBeNull()
-    expect(doc.cronograma.cierre).toBeNull()
     expect(doc.cronograma.sorteo).toBeNull()
+  })
+
+  it('el plazo de ofertas del listado queda como cierre', () => {
+    expect(doc.cronograma.cierre?.toDate().toISOString())
+      .toBe('2099-01-15T17:00:00.000Z')
   })
 
   it('sin fecha de publicación no se inventa ninguna', () => {
@@ -174,6 +179,7 @@ describe('puerta · el rastro del turno', () => {
         // de la sede» SALE: la sede solo dice dónde está el equipo).
         descripcion: 'OBRAS PARA LA ADECUACION ASCENSOR EN TORRE DE CONTROL',
         palabra_origen: 'mantenimiento',
+        ofertas_desde_iso: '2099-01-15T12:00:00-05:00',
       }],
     }, indicePorNoticeUid([])).renglones[0]
     expect(dudoso.destino).toBe('por_verificar')

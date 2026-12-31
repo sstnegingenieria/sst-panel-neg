@@ -43,7 +43,7 @@ import ModalAdmitir from '../../components/sigp/licitaciones/ModalAdmitir'
 import type { FechasFormulario } from '../../components/sigp/licitaciones/ModalAdmitir'
 import {
   SECCIONES_BANDEJA, SECCION_LABEL, SEMAFORO_CHIP,
-  seccionDe, ordenarPorCierre, repartirRadar,
+  seccionDe, ordenarPorCierre, repartirRadar, superaCapacidadNeg, TEXTO_SOBRE_CAPACIDAD,
   avisoAlFilo, huboFaseManifestacion, avisoDeCobertura,
   clasificarManifestacion, TEXTO_MANIFESTACION,
   CITA_FUENTE_RADAR,
@@ -203,7 +203,8 @@ export default function Licitaciones() {
     () => repartirRadar(esColaDeEntrada ? filtradas : [], hoy, horasUtilesDia),
     [filtradas, esColaDeEntrada, hoy, horasUtilesDia],
   )
-  const hayEnRadar = radar.sinFecha.length + radar.vigentes.length + radar.noAlcanza.length
+  const hayEnRadar = radar.sinFecha.length + radar.vigentes.length
+    + radar.porVerificar.length + radar.sobreCapacidad.length + radar.noAlcanza.length
   // La sección de «llegaron tarde» también se muestra sin documentos en la
   // cola, cuando la última corrida dejó de crear alguno: la cifra de los que
   // llegan tarde no puede desaparecer porque ya no se creen.
@@ -451,7 +452,7 @@ export default function Licitaciones() {
 
   return (
     <div className="space-y-5">
-      <header className="flex flex-wrap items-end justify-between gap-3">
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
         <div>
           <h1 className="text-2xl font-display font-semibold text-gray-900">Licitaciones</h1>
           <p className="text-sm text-gray-500 mt-0.5">
@@ -470,7 +471,7 @@ export default function Licitaciones() {
           </p>
         </div>
         {puedeGestionar && (
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
           <Link
             to="/licitaciones/puerta"
             className="px-4 py-2 rounded-lg border border-brand-600 text-brand-700 hover:bg-brand-50 text-sm font-semibold"
@@ -810,6 +811,57 @@ export default function Licitaciones() {
               ocupado={guardando}
             />
           ))}
+
+          {/* ── Por verificar: código ajeno, objeto de obra ── */}
+          {radar.porVerificar.length > 0 && (
+            <section className="space-y-2 pt-4">
+              <h2 className="text-sm font-semibold text-gray-700">
+                Por verificar
+                <span className="ml-2 font-normal text-gray-400">{radar.porVerificar.length}</span>
+              </h2>
+              <p className="text-xs text-gray-500">
+                La entidad los publicó con un código que no es de NEG, pero el objeto habla de
+                obra en una edificación, una torre de comunicaciones o espacio público. Lee el
+                alcance y admite o descarta.
+              </p>
+              {radar.porVerificar.map(l => (
+                <Fila
+                  key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia}
+                  puedeGestionar={puedeGestionar} uidQueMira={user?.uid} enRadar
+                  onConfirmarSecop={puedeGestionar ? r => responderSecop(l, r) : undefined}
+                  onAdmitir={puedeGestionar ? () => setAdmitiendo(l) : undefined}
+                  onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
+                  onManifestacion={puedeGestionar ? iso => registrarManifestacion(l, iso) : undefined}
+                  ocupado={guardando}
+                />
+              ))}
+            </section>
+          )}
+
+          {/* ── Por encima de la capacidad de NEG ── */}
+          {radar.sobreCapacidad.length > 0 && (
+            <section className="space-y-2 pt-4">
+              <h2 className="text-sm font-semibold text-gray-500">
+                Requieren consorcio
+                <span className="ml-2 font-normal text-gray-400">{radar.sobreCapacidad.length}</span>
+              </h2>
+              <p className="text-xs text-gray-500">
+                El presupuesto supera el capital de trabajo de NEG ($1.088 millones). Van
+                aparte para no tapar lo que NEG puede sola.
+              </p>
+              {radar.sobreCapacidad.map(l => (
+                <Fila
+                  key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia}
+                  puedeGestionar={puedeGestionar} uidQueMira={user?.uid} enRadar
+                  onConfirmarSecop={puedeGestionar ? r => responderSecop(l, r) : undefined}
+                  onAdmitir={puedeGestionar ? () => setAdmitiendo(l) : undefined}
+                  onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
+                  onManifestacion={puedeGestionar ? iso => registrarManifestacion(l, iso) : undefined}
+                  ocupado={guardando}
+                />
+              ))}
+            </section>
+          )}
 
           {/* ── Plazo apretado ── */}
           {radar.noAlcanza.length > 0 && (
@@ -1299,6 +1351,15 @@ function Fila({
         <p className="mt-1 px-2 py-0.5 rounded text-[11px] bg-amber-50 text-amber-800
                       border border-amber-200">
           ⚠ {avisoPorObjeto(l.objeto)}
+        </p>
+      )}
+
+      {/* Supera lo que NEG puede sola. Derivado al leer, como el aviso de
+          arriba: no se guarda ni saca el proceso de ninguna parte. */}
+      {enRadar && superaCapacidadNeg(l) && (
+        <p className="mt-1 px-2 py-0.5 rounded text-[11px] bg-amber-50 text-amber-800
+                      border border-amber-200">
+          ⚠ {TEXTO_SOBRE_CAPACIDAD}
         </p>
       )}
 

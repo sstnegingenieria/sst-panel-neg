@@ -4,7 +4,10 @@ import { describe, it, expect } from 'vitest'
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { RESUMEN_V1_1, ANTES_DE_DESCARTAR_V1_1, LIMITACIONES_V1_1 } from '../semaforoVersiones'
+import {
+  RESUMEN_V1_1, ANTES_DE_DESCARTAR_V1_1, LIMITACIONES_V1_1, VERSION_VIGENTE,
+  construirSemillaSemaforoVersiones,
+} from '../semaforoVersiones'
 
 const req = createRequire(import.meta.url)
 const { planAdopcion, CAMPOS_ESPERADOS } = req('../../../../functions/scripts/adoptar-semaforo-v1.1.js')
@@ -32,6 +35,16 @@ describe('el JSON que el script escribe viene de la fuente única', () => {
 
   it('trae los seis campos que el script exige', () => {
     for (const c of CAMPOS_ESPERADOS) expect(String(NUEVA[c] ?? '').trim(), c).not.toBe('')
+  })
+})
+
+describe('el JSON de la versión vigente', () => {
+  it('existe y coincide con el TS en los seis campos', () => {
+    const json = req(`../../../../functions/scripts/semaforo-${VERSION_VIGENTE}.json`)
+    const ts = construirSemillaSemaforoVersiones('u', AHORA)
+      .versiones[VERSION_VIGENTE] as unknown as Record<string, string>
+    expect(json.version).toBe(VERSION_VIGENTE)
+    for (const c of CAMPOS_ESPERADOS as string[]) expect(json[c], c).toBe(ts[c])
   })
 })
 

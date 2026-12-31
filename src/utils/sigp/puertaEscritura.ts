@@ -17,8 +17,8 @@
  *
  * El buscador público muestra diez columnas; el radar lee ochenta campos del
  * conjunto abierto. Así que un proceso nacido por la puerta llega sin
- * categoría UNSPSC, sin NIT, sin departamento, sin lotes y casi siempre sin
- * las fechas del cronograma. Todo eso nace en su centinela de «no se sabe» —
+ * categoría UNSPSC, sin NIT, sin departamento, sin lotes y con solo dos fechas
+ * del cronograma: la publicación y el plazo de ofertas. Todo eso nace en su centinela de «no se sabe» —
  * `null` o `''`, el MISMO que usa el radar, nunca uno nuevo: dos centinelas
  * para el mismo vacío es el defecto que este módulo tiene prohibido repetir.
  *
@@ -116,10 +116,6 @@ export function construirLicitacionDePuerta(
     },
     revisado_por: null,
     revisado_en: null,
-    // El cartel de re-publicación, cuando este aviso repite un número que ya
-    // está en la bandeja. Lo decidió `planearLote` con la misma regla del
-    // radar; acá solo viaja al documento. Sin cartel, la clave no se escribe.
-    ...(n.renglon.republicacion ? { republicacion: n.renglon.republicacion } : {}),
     url_proceso: f.url_ficha ?? '',
     entidad: {
       nombre: f.entidad,
@@ -139,7 +135,10 @@ export function construirLicitacionDePuerta(
         : Timestamp.fromDate(new Date(f.publicacion_iso)),
       manifestacion: null,
       sorteo: null,
-      cierre: null,
+      // El plazo de ofertas del listado: sin uno abierto la fila no llega acá.
+      cierre: f.ofertas_iso === null
+        ? null
+        : Timestamp.fromDate(new Date(f.ofertas_iso)),
       adjudicacion: null,
     },
     semaforo: s.semaforo,

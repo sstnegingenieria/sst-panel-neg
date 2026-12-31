@@ -90,6 +90,17 @@ export interface FamiliaAjena {
   readonly clave: string
   readonly nombre: string
   readonly terminos: readonly string[]
+  /**
+   * La familia dice QUÉ SE CONTRATA, no solo de qué se habla: nombrar un ancla
+   * en el objeto no la vuelve duda ni la rescata. Solo un conector
+   * («…de la sede, incluye poda») la deja pasar.
+   */
+  readonly sin_rescate?: boolean
+  /**
+   * Solo cuenta cuando ABRE el objeto: antes de ella no puede haber un verbo de
+   * trabajo ni más de `PALABRAS_DE_CABECERA` palabras.
+   */
+  readonly solo_al_abrir?: boolean
 }
 
 export const FAMILIAS_AJENAS: readonly FamiliaAjena[] = [
@@ -234,6 +245,101 @@ export const FAMILIAS_AJENAS: readonly FamiliaAjena[] = [
     ],
   },
 ] as const
+
+/**
+ * ── LO QUE SOLO DESCARTA LA PUERTA DEL BUSCADOR ──────────────────────────
+ *
+ * El radar lee el dato abierto con el código de la entidad, y hay clases con
+ * adjudicación probada que se llaman «adquisición de elementos…». La puerta
+ * no tiene código: solo el texto del listado. Estas reglas salieron de una
+ * lectura real y no cambian lo que el radar clasifica.
+ */
+export const FAMILIAS_DEL_BUSCADOR: readonly FamiliaAjena[] = [
+  {
+    clave: 'vias',
+    nombre: 'vías',
+    terminos: [
+      'ADECUACION VIAL', 'MEJORAMIENTO VIAL', 'MANTENIMIENTO VIAL',
+      'CONSTRUCCION VIAL', 'REHABILITACION VIAL', 'CORREDOR VIAL',
+      'CORREDORES VIALES', 'VIA QUE CONDUCE',
+    ],
+  },
+  {
+    clave: 'acueducto',
+    nombre: 'acueducto',
+    terminos: [
+      'LINEA DE CONDUCCION', 'LINEAS DE CONDUCCION', 'TUBERIA IMPULSION',
+      'TUBERIA DE IMPULSION', 'AGUAS LLUVIAS',
+    ],
+  },
+  {
+    clave: 'alcantarillado',
+    nombre: 'saneamiento',
+    terminos: [
+      'OBRAS DE SANEAMIENTO', 'SANEAMIENTO BASICO', 'ALIVIADEROS', 'INTERCEPTORES',
+    ],
+  },
+  {
+    clave: 'servicios_personales',
+    nombre: 'servicios de una persona',
+    sin_rescate: true,
+    solo_al_abrir: true,
+    terminos: [
+      'PRESTAR SERVICIOS PROFESIONALES', 'PRESTAR LOS SERVICIOS PROFESIONALES',
+      'PRESTAR SUS SERVICIOS PROFESIONALES', 'PRESTACION DE SERVICIOS PROFESIONALES',
+      'PRESTACION DE SERVICIOS DE APOYO', 'PRESTAR SERVICIOS DE APOYO',
+      'PRESTAR LOS SERVICIOS DE APOYO',
+    ],
+  },
+  {
+    clave: 'interadministrativo',
+    nombre: 'contrato interadministrativo',
+    sin_rescate: true,
+    solo_al_abrir: true,
+    terminos: ['CONTRATO INTERADMINISTRATIVO', 'CONVENIO INTERADMINISTRATIVO'],
+  },
+  {
+    clave: 'compras',
+    nombre: 'compra de materiales o equipos',
+    // Para el mantenimiento de lo que sea: quien compra no contrata la obra.
+    sin_rescate: true,
+    solo_al_abrir: true,
+    terminos: [
+      'SUMINISTRO DE MATERIALES', 'SUMINISTRO DE ELEMENTOS', 'SUMINISTRO DE INSUMOS',
+      'SUMINISTRO DE FERRETERIA', 'SUMINISTRO DE REPUESTOS', 'SUMINISTRO DE EQUIPOS',
+      'ADQUISICION DE MATERIALES', 'ADQUISICION DE ELEMENTOS',
+      'ADQUISICION DE EQUIPOS', 'ADQUISICION EN EQUIPOS',
+      'COMPRA DE MATERIALES', 'COMPRA DE EQUIPOS',
+      'COMPRAVENTA DE MATERIALES', 'COMPRAVENTA DE EQUIPOS', 'COMPRAVENTA EQUIPOS',
+    ],
+  },
+  {
+    clave: 'sonido',
+    nombre: 'equipos de sonido',
+    sin_rescate: true,
+    terminos: ['SISTEMA DE SONIDO', 'SISTEMAS DE SONIDO', 'EQUIPOS DE SONIDO'],
+  },
+  {
+    clave: 'radios',
+    nombre: 'radios de comunicación',
+    terminos: [
+      'EQUIPOS DE RADIO COMUNICACION', 'EQUIPOS DE RADIOCOMUNICACION',
+      'RADIOS DE COMUNICACION', 'RADIOS PORTATILES',
+    ],
+  },
+  {
+    clave: 'jardines',
+    nombre: 'jardinería y poda',
+    sin_rescate: true,
+    terminos: ['PODA', 'JARDINERIA', 'CORTE DE CESPED'],
+  },
+  {
+    clave: 'equipos_menores',
+    nombre: 'guadañas y motosierras',
+    sin_rescate: true,
+    terminos: ['GUADANA', 'GUADANAS', 'MOTOSIERRA', 'MOTOSIERRAS'],
+  },
+]
 
 /**
  * ANCLAS DEL OFICIO DE NEG — EN DOS CLASES
@@ -613,11 +719,44 @@ const LIMPIO: LecturaObjeto = {
   es_interventoria: false, ilegible: false,
 }
 
+/** Hasta qué palabra se considera que una frase todavía «abre» el objeto. */
+const PALABRAS_DE_CABECERA = 20
+
+/** Con esto, la compra incluye ponerla a funcionar: ya es un trabajo que se lee. */
+const COMPRA_CON_OBRA: readonly string[] = [
+  'E INSTALACION', 'E INSTALAR', 'Y MONTAJE', 'MANO DE OBRA', 'Y OBRAS',
+] as const
+
+/** Verbos de trabajo que, antes de la frase, le quitan el papel de apertura. */
+const TRABAJO_ANTES: readonly string[] = VERBOS_DE_TRABAJO.filter(
+  v => v !== 'OBRA' && v !== 'OBRAS')
+
+/** El índice de la familia en el objeto, o -1 si no cuenta. */
+function indiceDeFamilia(norm: string, f: FamiliaAjena): number {
+  const i = primerIndice(norm, f.terminos)
+  if (i < 0 || f.solo_al_abrir !== true) return i
+  if (numeroDePalabra(norm, i) > PALABRAS_DE_CABECERA) return -1
+  const trabajo = primerIndice(norm, TRABAJO_ANTES)
+  return trabajo >= 0 && trabajo < i ? -1 : i
+}
+
+/**
+ * Vivienda: está preguntado si NEG la persigue. Mientras no haya respuesta, la
+ * mira una persona.
+ */
+const VIVIENDA: readonly string[] = ['VIVIENDA', 'VIVIENDAS'] as const
+
 /**
  * Lee el objeto y dice qué hacer con él. Función PURA: mismo texto, misma
  * respuesta, sin fecha, sin configuración y sin red.
  */
-export function leerObjeto(objeto: string | null | undefined): LecturaObjeto {
+export function leerObjeto(
+  objeto: string | null | undefined,
+  /** `delBuscador`: suma las reglas que solo aplica la puerta del buscador. */
+  { delBuscador = false }: { delBuscador?: boolean } = {},
+): LecturaObjeto {
+  const familias = delBuscador
+    ? [...FAMILIAS_AJENAS, ...FAMILIAS_DEL_BUSCADOR] : FAMILIAS_AJENAS
   const norm = normalizarObjeto(objeto)
   const es_interventoria = indiceDePalabra(norm, 'INTERVENTORIA') >= 0
     || indiceDePalabra(norm, 'INTERVENTORIAS') >= 0
@@ -637,19 +776,45 @@ export function leerObjeto(objeto: string | null | undefined): LecturaObjeto {
   // Una interventoría de vías es interventoría, no obra de vías. Evaluar las
   // familias primero la descartaría por la obra que vigila, que es justo lo
   // contrario de lo que se decidió.
-  if (es_interventoria) return { ...LIMPIO, es_interventoria: true }
+  if (es_interventoria) {
+    // La de vías no es como las demás: vías no se persiguen, pero la
+    // interventoría sí. La decide una persona.
+    const esVial = delBuscador && familias.some(
+      f => f.clave === 'vias' && primerIndice(norm, f.terminos) >= 0)
+    if (esVial) {
+      return {
+        veredicto: 'por_verificar',
+        familia: 'vias',
+        motivo: 'interventoría de obra vial: NEG no persigue vías, revise si interesa',
+        es_interventoria: true,
+        ilegible: false,
+      }
+    }
+    return { ...LIMPIO, es_interventoria: true }
+  }
 
   // ¿Alguna familia ajena, y cuál primero?
   let familia: FamiliaAjena | null = null
   let idxFamilia = -1
-  for (const f of FAMILIAS_AJENAS) {
-    const i = primerIndice(norm, f.terminos)
+  for (const f of familias) {
+    const i = indiceDeFamilia(norm, f)
     if (i >= 0 && (idxFamilia < 0 || i < idxFamilia)) {
       familia = f
       idxFamilia = i
     }
   }
-  if (familia === null) return LIMPIO
+  if (familia === null) {
+    if (delBuscador && primerIndice(norm, VIVIENDA) >= 0) {
+      return {
+        veredicto: 'por_verificar',
+        familia: null,
+        motivo: 'es vivienda: está por definir si NEG la persigue',
+        es_interventoria: false,
+        ilegible: false,
+      }
+    }
+    return LIMPIO
+  }
 
   const idxConector = primerIndice(norm, CONECTORES_SUBORDINANTES)
   const idxAncla = primerIndice(norm, ANCLAS_NEG)
@@ -667,6 +832,21 @@ export function leerObjeto(objeto: string | null | undefined): LecturaObjeto {
   if (idxConector >= 0 && idxFamilia > idxConector
       && idxAncla >= 0 && idxAncla < idxConector) {
     return { ...LIMPIO, familia: familia.clave }
+  }
+
+  // 1.b La familia dice qué se contrata: el resto del objeto no la cambia.
+  if (familia.sin_rescate === true) {
+    const conObra = familia.clave === 'compras'
+      && primerIndice(norm, COMPRA_CON_OBRA) >= 0
+    return {
+      veredicto: conObra ? 'por_verificar' : 'fuera_por_objeto',
+      familia: familia.clave,
+      motivo: conObra
+        ? `es ${familia.nombre} con instalación u obra: hay que leer el alcance`
+        : `fuera del alcance de NEG por objeto: ${familia.nombre}`,
+      es_interventoria: false,
+      ilegible: false,
+    }
   }
 
   // 2. Un ancla del oficio ANTES de la familia: el trabajo es nuestro.
@@ -781,6 +961,184 @@ export function avisoPorObjeto(objeto: string | null | undefined): string | null
     return `Revisa el alcance: menciona ${nombre}`
   }
   return null
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// OBRA QUE NO SE BOTA POR EL CÓDIGO
+// ───────────────────────────────────────────────────────────────────────────
+//
+// El código UNSPSC lo escoge la entidad, y escoge mal con frecuencia: una torre
+// de comunicaciones de la Policía salió como `22101500` (maquinaria) y una sala
+// educativa como `86141700`. Un código ajeno no basta para botar un proceso
+// cuyo objeto dice que es obra sobre una edificación o sobre una torre o
+// estación de telecomunicaciones: esos van a «Por verificar».
+//
+// Esto NO saca a nadie: solo se consulta cuando el proceso iba a caerse por
+// código, y el filtro por objeto de arriba sigue mandando.
+
+const VERBOS_DE_OBRA: readonly string[] = [
+  'CONSTRUIR', 'CONSTRUCCION', 'CONSTRUCCIONES', 'ADECUAR', 'ADECUACION',
+  'ADECUACIONES', 'MEJORAR', 'MEJORAMIENTO', 'MEJORAMIENTOS', 'MANTENER',
+  'MANTENIMIENTO', 'MANTENIMIENTOS', 'REPARAR', 'REPARACION', 'REPARACIONES',
+] as const
+
+/** Fórmulas de pago: van antes del verbo y no cuentan para «empieza por». */
+const FORMULAS_DE_PAGO: readonly string[] = [
+  'A PRECIOS UNITARIOS FIJOS SIN FORMULA DE REAJUSTE',
+  'A PRECIOS UNITARIOS SIN FORMULA DE REAJUSTE',
+  'A PRECIO GLOBAL FIJO SIN FORMULA DE REAJUSTE',
+  'POR EL SISTEMA DE PRECIOS UNITARIOS FIJOS',
+  'POR EL SISTEMA DE PRECIOS UNITARIOS',
+  'A PRECIOS UNITARIOS FIJOS', 'A PRECIOS UNITARIOS', 'A PRECIO GLOBAL FIJO',
+  'A TODO COSTO',
+] as const
+
+/** Lo que se contrata son personas, no una obra. */
+const APOYO_DE_PERSONAS: readonly string[] = [
+  'SERVICIOS PROFESIONALES', 'APOYO A LA GESTION', 'APOYO ASISTENCIAL',
+  'APOYO TECNICO', 'INTERVENTORIA',
+] as const
+
+/** Lo que hace que un objeto sea una edificación (o una parte de ella). */
+const NOMBRES_DE_EDIFICACION: readonly string[] = [
+  'SEDE', 'SEDES', 'EDIFICIO', 'EDIFICIOS', 'EDIFICACION', 'EDIFICACIONES',
+  'INMUEBLE', 'INMUEBLES', 'INSTALACIONES', 'DEPENDENCIAS', 'PLANTA FISICA',
+  'PISO', 'PISOS', 'TECHO', 'TECHOS', 'MUROS', 'GRADAS', 'MADERAMEN',
+  'PLANTAS FISICAS', 'INFRAESTRUCTURA FISICA', 'INFRAESTRUCTURAS FISICAS',
+  'INFRAESTRUCTURA EDUCATIVA', 'INFRAESTRUCTURA HOSPITALARIA',
+  'INFRAESTRUCTURA CULTURAL', 'AULA', 'AULAS', 'SALA', 'SALAS', 'SALON',
+  'SALONES', 'OFICINA', 'OFICINAS', 'AUDITORIO', 'COMEDOR', 'COMEDORES',
+  'RESTAURANTE ESCOLAR', 'RESTAURANTES ESCOLARES', 'COLEGIO', 'COLEGIOS',
+  'ESCUELA', 'ESCUELAS', 'INSTITUCION EDUCATIVA', 'INSTITUCIONES EDUCATIVAS',
+  'IE', 'IED', 'I E', 'I E D', 'JARDIN INFANTIL', 'BIBLIOTECA', 'HOSPITAL',
+  'PUESTO DE SALUD', 'CENTRO DE SALUD', 'CENTRO DE VIDA', 'CENTRO VIDA',
+  'CENTRO DIA', 'CASA DE', 'CASA DEL', 'PALACIO', 'COLISEO', 'POLIDEPORTIVO',
+  'CASETA COMUNAL', 'ESTACION DE POLICIA', 'ESTACION DE BOMBEROS', 'CUBIERTA',
+  'CUBIERTAS', 'FACHADA', 'FACHADAS', 'BATERIA SANITARIA',
+  'BATERIAS SANITARIAS', 'UNIDAD SANITARIA', 'UNIDADES SANITARIAS', 'BANOS',
+  'LOCATIVA', 'LOCATIVAS', 'LOCATIVO', 'LOCATIVOS',
+] as const
+
+/**
+ * Lo ÚNICO que puede ir entre el verbo y la edificación: conectores y palabras
+ * que siguen hablando de la obra. Cualquier otra cosa en el medio dice que el
+ * trabajo es sobre eso («mantenimiento de las sillas de la sede», «de los
+ * equipos del hospital») o que la edificación es parte del nombre de un lugar.
+ *
+ * Es una lista cerrada a propósito: enumerar lo ajeno no termina nunca.
+ */
+const PALABRAS_DE_LA_OBRA: ReadonlySet<string> = new Set([
+  ...VERBOS_DE_OBRA,
+  'A', 'AL', 'DE', 'DEL', 'EL', 'LA', 'LAS', 'LOS', 'EN', 'Y', 'E', 'O', 'UN',
+  'UNA', 'CON', 'PARA', 'TODO', 'COSTO', 'PREVENTIVO', 'CORRECTIVO',
+  'INTEGRAL', 'GENERAL', 'MENOR', 'LOCATIVO', 'LOCATIVOS', 'LOCATIVA',
+  'LOCATIVAS', 'ESPECIALIZADO', 'OBRA', 'OBRAS', 'CIVIL', 'CIVILES',
+  'COMPLEMENTARIAS', 'INFRAESTRUCTURA', 'FISICA', 'AMPLIACION',
+  'REFORZAMIENTO', 'ESTRUCTURAL', 'REHABILITACION', 'REMODELACION',
+  'TERMINACION', 'ADECUACIONES', 'MEJORAS', 'NUEVA', 'NUEVO', 'NUEVAS',
+  'ALGUNAS', 'ALGUNOS', 'DIFERENTES', 'DISTINTAS', 'ESPACIOS', 'AREA', 'AREAS',
+  'ZONA', 'ZONAS', 'APOYO', 'OPERATIVO',
+])
+
+/** Aunque todo lo demás concuerde, con estas palabras no es obra. */
+const NO_ES_OBRA: readonly string[] = [
+  'SEDE ELECTRONICA', 'PODA', 'ARBOLES',
+] as const
+
+/** Cuántas palabras después del verbo se busca la edificación. */
+const PALABRAS_HASTA_LA_EDIFICACION = 14
+
+const TORRES_Y_ESTACIONES: readonly string[] = [
+  'TORRE DE COMUNICACION', 'TORRE DE COMUNICACIONES',
+  'TORRES DE COMUNICACION', 'TORRES DE COMUNICACIONES',
+  'TORRE DE TELECOMUNICACION', 'TORRE DE TELECOMUNICACIONES',
+  'TORRES DE TELECOMUNICACION', 'TORRES DE TELECOMUNICACIONES',
+  'TORRE DE RADIOCOMUNICACIONES', 'TORRES DE RADIOCOMUNICACIONES',
+  'ESTACION DE COMUNICACIONES', 'ESTACIONES DE COMUNICACIONES',
+  'ESTACION DE TELECOMUNICACIONES', 'ESTACIONES DE TELECOMUNICACIONES',
+  'ESTACION DE RADIOCOMUNICACIONES', 'ESTACIONES DE RADIOCOMUNICACIONES',
+  'ESTACION REPETIDORA', 'ESTACIONES REPETIDORAS',
+  'ESTACION BASE', 'ESTACIONES BASE',
+] as const
+
+/**
+ * ¿El objeto EMPIEZA por construir, adecuar, mejorar, mantener o reparar una
+ * edificación, o trata de una torre o estación de telecomunicaciones? Una
+ * compra de muebles, equipos o materiales no cuenta.
+ */
+export function esObraSobreEdificacionOTorre(objeto: string | null | undefined): boolean {
+  let norm = normalizarObjeto(objeto)
+  if (norm === '' || esSoloUnaCompra(norm)) return false
+  if (primerIndice(norm, APOYO_DE_PERSONAS) >= 0) return false
+  if (primerIndice(norm, NO_ES_OBRA) >= 0) return false
+  // «Suministro de radios …» es comprar equipos aunque hable de estaciones;
+  // «adquisición, montaje y mantenimiento a torres» sí es trabajo sobre ellas.
+  if (primerIndice(norm, TORRES_Y_ESTACIONES) >= 0) {
+    return !VERBOS_DE_COMPRA.some(v => norm.startsWith(`${v} DE `))
+  }
+
+  let conEspacios = ` ${norm} `
+  for (const f of FORMULAS_DE_PAGO) conEspacios = conEspacios.split(` ${f} `).join(' ')
+  norm = conEspacios.trim()
+
+  const idxVerbo = primerIndice(norm, VERBOS_DE_OBRA)
+  if (idxVerbo < 0 || numeroDePalabra(norm, idxVerbo) > PALABRAS_DE_APERTURA) return false
+  // «Suministro de … para el mantenimiento de la sede» empieza comprando.
+  const idxCompra = primerIndice(norm, VERBOS_DE_COMPRA)
+  if (idxCompra >= 0 && idxCompra < idxVerbo) return false
+
+  const idxEdificacion = primerIndiceDespues(norm, NOMBRES_DE_EDIFICACION, idxVerbo)
+  if (idxEdificacion < 0) return false
+  // Las palabras que van entre el verbo y la edificación, sin contarlos.
+  const enMedio = norm.split(' ').slice(
+    numeroDePalabra(norm, idxVerbo), numeroDePalabra(norm, idxEdificacion) - 1)
+  return enMedio.length <= PALABRAS_HASTA_LA_EDIFICACION
+    && enMedio.every(p => PALABRAS_DE_LA_OBRA.has(p))
+}
+
+const ESPACIO_PUBLICO: readonly string[] = [
+  'ANDEN', 'ANDENES', 'PLAZOLETA', 'PLAZOLETAS', 'PARQUE', 'PARQUES',
+  'ESPACIO PUBLICO', 'ESPACIOS PUBLICOS',
+] as const
+
+const VIAS_Y_PAVIMENTO: readonly string[] = [
+  'VIA', 'VIAS', 'VIAL', 'VIALES', 'CARRETERA', 'CARRETERAS',
+  'PAVIMENTO', 'PAVIMENTOS', 'PAVIMENTACION',
+] as const
+
+/**
+ * ¿El objeto habla de andenes, plazoletas, parques o espacio público? Si nombra
+ * antes una vía o el pavimento, es una obra vial que los menciona: no cuenta.
+ */
+export function hablaDeEspacioPublico(objeto: string | null | undefined): boolean {
+  const norm = normalizarObjeto(objeto)
+  if (esSoloUnaCompra(norm)) return false
+  const espacio = primerIndice(norm, ESPACIO_PUBLICO)
+  if (espacio < 0) return false
+  const via = primerIndice(norm, VIAS_Y_PAVIMENTO)
+  return via < 0 || espacio < via
+}
+
+/**
+ * Las rotativas cortas también son pedazos de otras palabras y apellidos:
+ * «torre» trae personas de apellido Torres o Torrente. Se exige la palabra.
+ * «TORRES» solo cuenta cuando lo que la rodea la hace sustantivo.
+ */
+const ROTATIVAS_CORTAS: Readonly<Record<string, RegExp>> = {
+  torre: / (TORRE|(LAS|DE|A|EN) TORRES|TORRES (DE|METALICAS|AUTOSOPORTADAS)) /,
+  andenes: / (ANDEN|ANDENES) /,
+  cubierta: / (CUBIERTA|CUBIERTAS) /,
+}
+
+/**
+ * `false` cuando la fila llegó por una rotativa corta y el objeto no la trae
+ * como palabra. Para cualquier otra palabra de búsqueda, `true`.
+ */
+export function traeLaPalabraCompleta(
+  objeto: string | null | undefined, palabraDeBusqueda: string,
+): boolean {
+  const forma = ROTATIVAS_CORTAS[palabraDeBusqueda.trim().toLowerCase()]
+  return forma === undefined || forma.test(` ${normalizarObjeto(objeto)} `)
 }
 
 /** Todas las claves de familia, para inicializar conteos sin olvidar ninguna. */

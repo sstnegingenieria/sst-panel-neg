@@ -31,8 +31,8 @@ describe('endpoint y vocabularios', () => {
     expect(ENDPOINT_SECOP).toBe('https://www.datos.gov.co/resource/p6dx-8zbt.json')
   })
 
-  it('las familias son las tres del RUP de NEG', () => {
-    expect(FAMILIAS_RUP_NEG).toEqual(['V1.7210', 'V1.7215', 'V1.8110'])
+  it('las familias son las cuatro del RUP de NEG que entran por código', () => {
+    expect(FAMILIAS_RUP_NEG).toEqual(['V1.7210', 'V1.7212', 'V1.7215', 'V1.8110'])
   })
 
   it('los departamentos llevan el texto EXACTO de SECOP, con tilde', () => {
@@ -133,6 +133,7 @@ describe('cláusulas del filtro', () => {
   it('familias: un starts_with por familia, en OR', () => {
     expect(clausulaFamilias()).toBe(
       "(starts_with(codigo_principal_de_categoria,'V1.7210')"
+      + " OR starts_with(codigo_principal_de_categoria,'V1.7212')"
       + " OR starts_with(codigo_principal_de_categoria,'V1.7215')"
       + " OR starts_with(codigo_principal_de_categoria,'V1.8110'))",
     )

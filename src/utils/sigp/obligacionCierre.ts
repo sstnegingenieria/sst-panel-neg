@@ -44,7 +44,6 @@ import type { Rol } from '../../types/sigp/roles'
 import {
   diaSemanaDe, fechaIsoAUtc, sumarDias, festivosDe, nacioVencidaEntreDias, diaEnBogota,
 } from './calendarioColombia'
-import { TEXTO_PUBLICACION } from './publicacionSecop'
 
 // ── 1 · Qué se vigila ───────────────────────────────────────────────────────
 
@@ -217,11 +216,8 @@ export const UMBRAL_T1 = 1
  * La guarda que lo prohíbe estaba escrita en los tests desde antes y se
  * respeta: `plan.roles` de T0 sigue sin `operacion_comercial`.
  *
- * ⚠ LÍMITE CONOCIDO, Y NO ES MENOR: el aviso le llega por TODOS los procesos
- * vigilados, no solo por los suyos. Hoy no se puede acotar porque una
- * licitación NO TIENE CAMPO DE ASIGNACIÓN —no existe `asignado_a`—, así que
- * «sus procesos» no es expresable todavía. Cuando la asignación exista, este
- * es el primer sitio que hay que acotar.
+ * `operacion_comercial` es el frente comercial ENTERO: cuando un proceso está
+ * asignado, `resumenDiario.ts` lo reemplaza por esa persona.
  */
 export const ROLES_POR_NIVEL: Record<NivelAviso, Rol[]> = {
   T3: ['gerencia_general', 'admin', 'operacion_comercial'],
@@ -404,14 +400,6 @@ export const DECLARACION_HORA =
   + 'Este aviso asume lo más temprano posible del día de cierre. '
   + 'Confirmar la hora en el portal antes de confiar en el plazo.'
 
-/** Etiqueta legible de cada estado vigilado, para el cuerpo del aviso. */
-const ESTADO_LEGIBLE: Partial<Record<EstadoLicitacion, string>> = {
-  detectada: 'detectada',
-  en_evaluacion: 'en evaluación',
-  en_preparacion: 'en preparación',
-  manifestada: 'manifestada',
-}
-
 /** Lo que el aviso necesita saber del proceso. Nada económico. */
 export interface ProcesoParaAviso {
   id: string
@@ -446,6 +434,10 @@ export interface ProcesoParaAviso {
    *  igual, con esa nota. */
   por_confirmar_en_secop?: boolean
   publicado_en_secop_el?: string | null
+  /** El estado que reporta SECOP (cancelado, suspendido…), o `null`. */
+  estado_fuente?: string | null
+  /** La persona con asignación formal, o `null`: nadie lo tiene asignado. */
+  asignado_uid?: string | null
 }
 
 /** Nombre corto del proceso: el consecutivo si ya se quemó, si no el número. */
@@ -456,48 +448,6 @@ export const rotuloProceso = (p: ProcesoParaAviso): string =>
 export const objetoCorto = (objeto: string, tope = 120): string => {
   const limpio = (objeto ?? '').replace(/\s+/g, ' ').trim()
   return limpio.length <= tope ? limpio : limpio.slice(0, tope - 1).trimEnd() + '…'
-}
-
-export function tituloAviso(nivel: NivelAviso, utiles: number | null, p: ProcesoParaAviso): string {
-  const r = rotuloProceso(p)
-  if (nivel === 'T0') return `⛔ Cerró sin movimiento · ${r}`
-  const n = utiles ?? 0
-  if (nivel === 'M3' || nivel === 'M1') {
-    return n <= 0
-      ? `✋ HOY es el último día para manifestar interés · ${r}`
-      : `✋ Manifestar interés: ${n} día${n === 1 ? '' : 's'} hábil${n === 1 ? '' : 'es'} · ${r}`
-  }
-  if (n <= 0) return `⏳ Cierra HOY · ${r}`
-  return `⏳ Cierra en ${n} día${n === 1 ? '' : 's'} hábil${n === 1 ? '' : 'es'} · ${r}`
-}
-
-export function mensajeAviso(nivel: NivelAviso, utiles: number | null, p: ProcesoParaAviso): string {
-  const estado = ESTADO_LEGIBLE[p.estado] ?? p.estado
-  const partes = [
-    p.entidad_nombre || 'entidad sin nombre',
-    objetoCorto(p.objeto),
-  ].filter(Boolean)
-  const cabeza = partes.join(' · ')
-
-  if (nivel === 'T0') {
-    return `${cabeza} · el plazo cerró el ${p.cierre_iso ?? 'sin fecha'} y el proceso `
-      + `sigue en «${estado}»: no se presentó ni se descartó con motivo. `
-      + `Queda registrado como cierre sin movimiento. ${DECLARACION_HORA}`
-  }
-  const n = utiles ?? 0
-  if (nivel === 'M3' || nivel === 'M1') {
-    const plazoM = n <= 0
-      ? `el plazo para manifestar interés vence HOY (${p.manifestacion_iso})`
-      : `queda${n === 1 ? '' : 'n'} ${n} día${n === 1 ? '' : 's'} hábil${n === 1 ? '' : 'es'} `
-        + `para manifestar interés (hasta el ${p.manifestacion_iso})`
-    return `${cabeza} · ${plazoM}. Sin manifestar a tiempo no hay a qué `
-      + `presentarse, aunque el cierre sea el ${p.cierre_iso ?? 'sin fecha'}. `
-      + `Estado actual: ${estado}. ${DECLARACION_HORA}`
-  }
-  const plazo = n <= 0
-    ? `cierra HOY (${p.cierre_iso})`
-    : `cierra el ${p.cierre_iso} · ${n} día${n === 1 ? '' : 's'} hábil${n === 1 ? '' : 'es'} útil${n === 1 ? '' : 'es'}`
-  return `${cabeza} · ${plazo}. Estado actual: ${estado}. ${DECLARACION_HORA}`
 }
 
 /** La ruta del panel a la que lleva el clic en el aviso. */
@@ -709,71 +659,12 @@ export function planearAvisoManifestacion(
 }
 
 // ── 7 · El documento del aviso ──────────────────────────────────────────────
+//
+// El aviso de plazos es el RESUMEN diario (`resumenDiario.ts`): uno por persona.
+// Los documentos `licitacion_cierre` que ya existen son los avisos por proceso
+// anteriores, y la campana los sigue leyendo con este tipo.
 
-/**
- * El aviso que se escribe en `notificaciones` — UNO POR DESTINATARIO (la
- * colección está modelada así: `user_id` + `leido`).
- *
- * REUSA LOS CAMPOS QUE YA EXISTEN (`user_id`, `tipo`, `titulo`, `mensaje`,
- * `leido`, `fecha`) y agrega los propios de forma ADITIVA. Verificado contra
- * `neg_sst_app`: el provider filtra `user_id == uid` y los destinatarios son
- * roles de panel (nunca `tecnico`), y `NotificacionModel.fromFirestore` es
- * null-safe campo por campo e ignora los campos extra — un `tipo` desconocido
- * deja `esAprobado`/`esRechazado` en `false`, sin ruta de crash. La app no se
- * toca y no se arriesga.
- */
 export const TIPO_AVISO_CIERRE = 'licitacion_cierre'
-
-export interface AvisoCierre {
-  user_id: string
-  tipo: typeof TIPO_AVISO_CIERRE
-  titulo: string
-  mensaje: string
-  leido: false
-  /** Campo nuevo: sin el CUÁNDO no hay métrica de latencia de lectura. */
-  leido_en: null
-  licitacion_id: string
-  nivel: NivelAviso
-  dias_habiles_utiles: number | null
-  ruta: string
-  /** El día hábil de la corrida que lo generó: ancla de la idempotencia. */
-  dia_corrida: string
-}
-
-const notaSecop = (p: ProcesoParaAviso): string =>
-  p.por_confirmar_en_secop ? TEXTO_PUBLICACION.nota_aviso : ''
-
-export function construirAviso(
-  uid: string, plan: PlanAviso, p: ProcesoParaAviso, hoyIso: string,
-): AvisoCierre {
-  const nivel = plan.nivel as NivelAviso
-  return {
-    user_id: uid,
-    tipo: TIPO_AVISO_CIERRE,
-    titulo: tituloAviso(nivel, plan.utiles, p),
-    mensaje: mensajeAviso(nivel, plan.utiles, p) + notaSecop(p),
-    leido: false,
-    leido_en: null,
-    licitacion_id: p.id,
-    nivel,
-    dias_habiles_utiles: plan.vencido ? null : plan.utiles,
-    ruta: rutaDeLicitacion(p.id),
-    dia_corrida: hoyIso,
-  }
-}
-
-/**
- * Id DETERMINÍSTICO del documento del aviso: `<licitacion>__<nivel>__<dia>__<uid>`.
- *
- * Es lo que hace la escritura idempotente de verdad. Si la corrida se
- * reintenta —o si el scheduler dispara dos veces— el `create` del mismo id
- * vuelve a escribir el MISMO documento en vez de un segundo aviso idéntico. Un
- * aviso duplicado en la campana enseña a ignorar la campana.
- */
-export function idAviso(licitacionId: string, nivel: NivelAviso, diaIso: string, uid: string): string {
-  const limpio = (s: string) => s.replace(/[^A-Za-z0-9_.-]/g, '_')
-  return [limpio(licitacionId), nivel, limpio(diaIso), limpio(uid)].join('__')
-}
 
 // ── 8 · La proyección, después de la corrida ────────────────────────────────
 
@@ -879,7 +770,7 @@ export function resumenLegibleObligacion(r: ResumenObligacion): string {
     `obligación ${r.dia}: ${r.vigilados} vigilado(s)`,
     `${r.avisados} avisado(s) (T3 ${r.por_nivel.T3} · T1 ${r.por_nivel.T1} · T0 ${r.por_nivel.T0}`
       + ` · manifestación M3 ${r.por_nivel.M3} · M1 ${r.por_nivel.M1})`,
-    `${r.notificaciones} aviso(s) escrito(s)`,
+    `${r.notificaciones} resumen(es) escrito(s)`,
   ]
   if (r.sin_fecha_cierre > 0) {
     partes.push(

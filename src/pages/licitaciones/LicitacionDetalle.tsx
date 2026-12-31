@@ -34,7 +34,7 @@ import {
   patchAtenderAvisoFuente,
   patchOverrideSemaforo, patchPresentarLicitacion, patchCerrarConResultado,
   exigeConsecutivo, pctNeg, pctGanador,
-  patchRegistrarManifestacion, patchJustificarRevisionGerencia,
+  patchRegistrarManifestacion, patchCorregirManifestacion, patchJustificarRevisionGerencia,
   patchMarcarRevisadaGerencia,
   patchAsignarResponsable, tieneAsignacionFormal, esLicitacionTerminal,
   esLicitacionActiva,
@@ -124,6 +124,8 @@ export default function LicitacionDetalle() {
   const [destinoResultado, setDestinoResultado] = useState<'adjudicada' | 'perdida'>('adjudicada')
   // v1.2 · El dato que solo está en el portal, y la justificación de la cola.
   const [fechaManif, setFechaManif] = useState('')
+  // `null` = cerrado; texto = la fecha nueva que se está escribiendo.
+  const [corrigiendo, setCorrigiendo] = useState<string | null>(null)
   const [justificacion, setJustificacion] = useState('')
   // Cambio A · el reparto del trabajo.
   const [personas, setPersonas] = useState<PersonaAsignable[]>([])
@@ -185,6 +187,10 @@ export default function LicitacionDetalle() {
   // v1.2 · Las cuatro situaciones de la manifestación. La misma función que
   // reparte la bandeja decide acá: una sola definición para las dos pantallas.
   const situacionManif = clasificarManifestacion(lic, hoy)
+  // La sección que pide la fecha sale también cuando la compuerta frena un
+  // proceso ya admitido: un botón gris sin dónde anotarla sería una trampa.
+  const pideFechaManif = situacionManif === 'sin_confirmar'
+    || salidas.some(d => !compuertaManifestacion(lic, d).permite)
   const puedeCerrarRevision = cierraRevisionGerenciaUI(user?.rol)
 
   const respuesta = respuestaVigente(lic)
@@ -237,6 +243,24 @@ export default function LicitacionDetalle() {
     const limite = Timestamp.fromDate(new Date(`${fechaManif}T12:00:00`))
     const patch = patchRegistrarManifestacion(lic, { uid: user.uid }, Timestamp.now(), limite)
     if (await persistir(patch, 'Fecha de manifestación registrada')) setFechaManif('')
+  }
+
+  /** Gerencia corrige la fecha mal escrita; `''` la quita. */
+  const corregirManifestacion = async (iso: string) => {
+    if (!user?.uid || !user.rol) return
+    const cierre = cierreIsoDe(lic)
+    if (iso && cierre !== null && iso > cierre && sinOfertas === null) {
+      toast('La manifestación no puede ser posterior al cierre', 'error')
+      return
+    }
+    if (iso === '' && !window.confirm('¿Quitar la fecha de manifestación?')) return
+    if (iso !== '' && iso < hoy && !window.confirm(
+      'Esa fecha ya pasó: el proceso saldrá del Radar. ¿Guardar?')) return
+    const patch = patchCorregirManifestacion(
+      lic, { uid: user.uid, rol: user.rol, nombre: user.nombre ?? '' }, Timestamp.now(),
+      iso === '' ? null : Timestamp.fromDate(new Date(`${iso}T12:00:00`)))
+    if (!patch) { toast('La fecha es la misma que ya está', 'error'); return }
+    if (await persistir(patch, 'Fecha corregida')) setCorrigiendo(null)
   }
 
   const guardarJustificacion = async () => {
@@ -479,7 +503,7 @@ export default function LicitacionDetalle() {
               hay. Por eso ofrece las DOS salidas en el mismo lugar — registrar
               o descartar con motivo. Una pantalla que exige un dato y no deja
               salir es una trampa. */}
-          {situacionManif === 'sin_confirmar' && (
+          {pideFechaManif && (
             <section className="bg-amber-50 border border-amber-300 rounded-lg p-4 space-y-3">
               <h2 className="text-sm font-semibold text-amber-900">
                 Falta la fecha límite de manifestación de interés
@@ -705,13 +729,13 @@ export default function LicitacionDetalle() {
 
             {puedeAsignar && !esLicitacionTerminal(lic.estado) && (
               <div className="mt-3 flex flex-wrap items-end gap-2">
-                <label className="text-xs text-gray-600">
+                <label className="text-xs text-gray-600 min-w-0 max-w-full">
                   <span className="block mb-1">Dar prioridad a</span>
                   <select
                     value={asignadoUid}
                     onChange={e => setAsignadoUid(e.target.value)}
                     disabled={aplicando || personas.length === 0}
-                    className="px-3 py-1.5 border border-gray-300 rounded-lg text-sm
+                    className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm
                                focus:outline-none focus:ring-2 focus:ring-brand-600/30
                                focus:border-brand-600 disabled:bg-gray-100"
                   >
@@ -786,6 +810,48 @@ export default function LicitacionDetalle() {
                 v={fFecha(lic.cronograma.cierre)} />
               <Dato k="Adjudicación" v={fFecha(lic.cronograma.adjudicacion)} />
             </dl>
+            {(lic.correcciones_manifestacion?.length ?? 0) > 0 && (
+              <ul className="mt-3 space-y-0.5 text-xs text-gray-500">
+                {lic.correcciones_manifestacion?.map((c, i) => (
+                  <li key={i}>
+                    Manifestación corregida el {fFecha(c.en)} por {c.por_nombre || 'gerencia'}
+                    {' · '}antes: {fFecha(c.anterior)}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {puedeCerrarRevision && lic.cronograma.manifestacion !== null && (
+              corrigiendo === null ? (
+                <button type="button" onClick={() => setCorrigiendo('')}
+                  className="mt-3 text-xs text-brand-700 hover:underline">
+                  Corregir la fecha de manifestación
+                </button>
+              ) : (
+                <div className="mt-3 flex flex-wrap items-end gap-2">
+                  <label className="text-xs text-gray-700">
+                    <span className="block mb-1 font-medium">Fecha correcta (del portal)</span>
+                    <input type="date" value={corrigiendo}
+                      onChange={e => setCorrigiendo(e.target.value)}
+                      className="border border-gray-300 rounded px-2 py-1.5 text-sm" />
+                  </label>
+                  <button type="button" disabled={aplicando || corrigiendo === ''}
+                    onClick={() => void corregirManifestacion(corrigiendo)}
+                    className="px-3 py-1.5 rounded bg-brand-600 hover:bg-brand-700 text-white
+                      text-sm font-medium disabled:opacity-50">
+                    Guardar corrección
+                  </button>
+                  <button type="button" disabled={aplicando}
+                    onClick={() => void corregirManifestacion('')}
+                    className="text-xs text-gray-600 underline">
+                    Quitar la fecha
+                  </button>
+                  <button type="button" onClick={() => setCorrigiendo(null)}
+                    className="text-xs text-gray-600 underline">
+                    Cancelar
+                  </button>
+                </div>
+              )
+            )}
           </section>
 
           {/* ── Resultado ── */}
@@ -845,7 +911,7 @@ export default function LicitacionDetalle() {
                   // v1.2 · La compuerta se aplica acá, sobre CADA destino, en
                   // vez de esconder los botones: el usuario ve a qué no puede
                   // llegar y por qué, y descartar nunca se bloquea.
-                  const cm = compuertaManifestacion(lic, destino, hoy)
+                  const cm = compuertaManifestacion(lic, destino)
                   // ── REABRIR: su propio patch, no el de avanzar (27-dic-2026) ──
                   // `patchAvanzarLicitacion` RECHAZA por diseño cualquier
                   // movimiento desde `descartada` —la marcha atrás tiene su

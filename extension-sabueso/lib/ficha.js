@@ -78,7 +78,32 @@ function leerLimitacion(doc, lista) {
   return null;
 }
 
-export function leerFicha(doc, idSecop) {
+/** La fecha única de las filas con esa etiqueta; null si no hay o se contradicen. */
+function fechaDe(lista, patron) {
+  const fechas = new Set(
+    lista.filter((p) => patron.test(plano(p.etiqueta))).map((p) => fechaAIso(p.valor)).filter(Boolean),
+  );
+  return fechas.size === 1 ? [...fechas][0] : null;
+}
+
+/**
+ * ¿Ya tiene dueño? Solo sí o no: el nombre del adjudicado no sale de la ficha.
+ * Sin haber reconocido la ficha (sin «Tipo de proceso» ni nada parecido), «no
+ * se sabe».
+ */
+function leerDueno(lista, reconocida, ahora) {
+  const hayProveedor = lista.some(
+    (p) => /^proveedor(es)? adjudicados?\b/.test(plano(p.etiqueta)) && limpiar(p.valor).replace(/^-$/, ''),
+  );
+  const firma = fechaDe(lista, /^fecha de firma del contrato\s*:?$/);
+  const firmado = firma !== null && Date.parse(firma) <= ahora.getTime();
+  return {
+    adjudicado: hayProveedor ? true : reconocida ? false : null,
+    contrato_firmado: firmado ? true : reconocida ? false : null,
+  };
+}
+
+export function leerFicha(doc, idSecop, ahora = new Date()) {
   if (detectarCaptcha(doc)) return { captcha: true };
   const lista = pares(doc);
   const precioCrudo = valorDe(lista, /^precio (base )?estimado( total)?\s*:?$|^precio base\s*:?$/);
@@ -94,6 +119,7 @@ export function leerFicha(doc, idSecop) {
       .map(textoVisible)
       .filter((t) => ARCHIVO.test(t)),
   );
+  const tipoProceso = valorDe(lista, /^tipo de proceso\s*:?$/);
   return {
     captcha: false,
     ficha: {
@@ -104,6 +130,9 @@ export function leerFicha(doc, idSecop) {
       codigos_unspsc: [...unspsc],
       limitado_mipyme: leerLimitacion(doc, lista),
       direccion_ejecucion: valorDe(lista, /(direccion|lugar) de ejecucion/),
+      tipo_proceso: tipoProceso,
+      ...leerDueno(lista, tipoProceso !== null, ahora),
+      cierre_iso: fechaDe(lista, /^(fecha (de )?)?presentacion de ofertas\s*:?$/),
       garantias: lista
         .filter((p) => /garantia/.test(plano(p.etiqueta)) && p.valor)
         .map((p) => ({ etiqueta: p.etiqueta, valor: p.valor })),

@@ -1101,13 +1101,20 @@ export function enRevisionDeGerencia(
  *    de una trampa.
  */
 export function compuertaManifestacion(
-  l: Pick<Licitacion, 'estado' | 'radar' | 'cronograma'>,
-  destino: EstadoLicitacion, hoy: string,
+  l: Pick<Licitacion, 'estado' | 'radar' | 'cronograma' | 'modalidad'>,
+  destino: EstadoLicitacion,
 ): { permite: boolean; razon: string } {
-  if (!ESTADOS_TRAS_PORTERO.includes(destino)) return { permite: true, razon: '' }
-  if (clasificarManifestacion(l, hoy) !== 'sin_confirmar') {
-    return { permite: true, razon: '' }
-  }
+  const libre = { permite: true, razon: '' }
+  if (!ESTADOS_TRAS_PORTERO.includes(destino)) return libre
+  if (l.cronograma.manifestacion != null) return libre
+  // Quien ya manifestó pasó la puerta: pedirle el plazo sería encerrarlo.
+  if (l.estado === 'manifestada') return libre
+  // NO se usa `clasificarManifestacion`: esa reparte la bandeja y contesta «no
+  // aplica» apenas una persona decide, así que con admitir el proceso la
+  // compuerta se abría sola.
+  const conPuerta = l.modalidad === 'menor_cuantia'
+    || (!!l.radar && huboFaseManifestacion(l.radar.fase, l.radar.fases_previas))
+  if (!conPuerta) return libre
   return { permite: false, razon: TEXTO_MANIFESTACION.compuerta_titulo }
 }
 export const TEXTO_MANIFESTACION = {
@@ -1151,6 +1158,16 @@ export interface RepartoRadar {
   sinFecha: LicitacionConId[]
   /** Lo que todavía se puede trabajar, por fecha de cierre. */
   vigentes: LicitacionConId[]
+  /**
+   * Entraron por lo que dice el objeto, con un código de otra cosa. Van en su
+   * propio grupo: hay que leerlos antes de saber si son de NEG.
+   */
+  porVerificar: LicitacionConId[]
+  /**
+   * Se podrían trabajar, pero superan lo que NEG puede sola. Van aparte y más
+   * abajo: ordenan, no excluyen.
+   */
+  sobreCapacidad: LicitacionConId[]
   /** Ya no alcanza. NO se esconden: se muestran al final, con el porqué. */
   noAlcanza: FilaSinSalida[]
   /**
@@ -1163,6 +1180,16 @@ export interface RepartoRadar {
   proximos: LicitacionConId[]
   /** Más de 60 días así: sale de «Próximos», con ese motivo. Sin escribir nada. */
   proximosSalieron: LicitacionConId[]
+}
+
+/** Capital de trabajo de NEG según el RUP. Por encima, NEG no llega sola. */
+export const CAPITAL_DE_TRABAJO_NEG_COP = 1_087_612_740
+
+/** La marca de lo que supera ese capital. Un presupuesto en 0 no se sabe. */
+export const TEXTO_SOBRE_CAPACIDAD = 'Supera la capacidad de NEG sola: requiere consorcio'
+
+export function superaCapacidadNeg(l: Pick<Licitacion, 'presupuesto_oficial'>): boolean {
+  return l.presupuesto_oficial > CAPITAL_DE_TRABAJO_NEG_COP
 }
 
 /**
@@ -1195,6 +1222,8 @@ export function repartirRadar(
 ): RepartoRadar {
   const sinFecha: LicitacionConId[] = []
   const vigentes: LicitacionConId[] = []
+  const porVerificar: LicitacionConId[] = []
+  const sobreCapacidad: LicitacionConId[] = []
   const noAlcanza: FilaSinSalida[] = []
   const revisionGerencia: LicitacionConId[] = []
   const proximos: LicitacionConId[] = []
@@ -1206,7 +1235,12 @@ export function repartirRadar(
       (demasiadoSinPublicar(l.creado_en, hoy) ? proximosSalieron : proximos).push(l)
       continue
     }
-    if (sinFechaEnElOrigen(l)) { sinFecha.push(l); continue }
+    const dudoso = l.radar?.senal === 'obra_con_codigo_ajeno'
+    const grande = superaCapacidadNeg(l)
+    if (sinFechaEnElOrigen(l)) {
+      (grande ? sobreCapacidad : dudoso ? porVerificar : sinFecha).push(l)
+      continue
+    }
     // v1.2 · los dos grupos de la manifestación se evalúan ANTES de
     // `porQueNoAlcanza`, porque los dos caían en «ya no alcanza» y ahí la
     // distinción que importa se perdía: uno es «no se pudo» y el otro es
@@ -1219,7 +1253,7 @@ export function repartirRadar(
     // tiempo le da, exactamente como cualquier otro proceso.
     const porque = porQueNoAlcanza(l, hoy, horasUtilesDia)
     if (porque) noAlcanza.push({ l, porque })
-    else vigentes.push(l)
+    else (grande ? sobreCapacidad : dudoso ? porVerificar : vigentes).push(l)
   }
   return {
     proximos: proximos.sort(ordenarZonaPrincipalPrimero),
@@ -1228,6 +1262,8 @@ export function repartirRadar(
     // Cundinamarca arriba, y dentro de cada mitad el orden de siempre.
     sinFecha: sinFecha.sort(ordenarZonaPrincipalPrimero),
     vigentes: vigentes.sort(ordenarZonaPrincipalPrimero),
+    porVerificar: porVerificar.sort(ordenarZonaPrincipalPrimero),
+    sobreCapacidad: sobreCapacidad.sort(ordenarZonaPrincipalPrimero),
     // La más reciente primero: la que acaba de quedar fuera es la que todavía
     // puede importarle a alguien. La zona sigue mandando por encima, pero el
     // desempate va al revés —`b` contra `a`— como antes.
@@ -1604,6 +1640,7 @@ export const SENAL_CHIP: Record<SenalClasificacion, string> = {
   // Ámbar: es el cajón de menor confianza, y se tiene que ver distinto del
   // verde de los que entraron por código principal.
   codigo_en_secundarios: 'bg-amber-100 text-amber-800',
+  obra_con_codigo_ajeno: 'bg-amber-100 text-amber-800',
   codigo_fuera_de_familia: 'bg-gray-100 text-gray-600',
   // Gris como los demás descartes: no es una alerta, es una decisión tomada.
   codigo_en_clase_excluida: 'bg-gray-100 text-gray-600',

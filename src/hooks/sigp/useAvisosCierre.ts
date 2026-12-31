@@ -49,7 +49,18 @@ import {
   NIVELES_AVISO, ROLES_DESTINATARIOS, TIPO_AVISO_CIERRE,
 } from '../../utils/sigp/obligacionCierre'
 import type { NivelAviso } from '../../utils/sigp/obligacionCierre'
+import { TIPO_AVISO_RESUMEN } from '../../utils/sigp/resumenDiario'
+import type { ItemResumen } from '../../utils/sigp/resumenDiario'
+import { ROLES_VE_LICITACIONES } from '../../types/sigp/permisos'
 import type { Rol } from '../../types/sigp/roles'
+
+/** Cuántos días se sigue mostrando un aviso ya leído. */
+export const DIAS_LEIDOS_VISIBLES = 7
+
+/** ¿Se muestra? Lo sin leer siempre; lo leído, mientras sea reciente. */
+const vigenteEnCampana = (a: AvisoEnCampana, ahora: number): boolean =>
+  !a.leido || a.fecha_iso === null
+    || ahora - Date.parse(a.fecha_iso) <= DIAS_LEIDOS_VISIBLES * 86_400_000
 
 /** Un aviso, tal como la campana lo necesita. */
 export interface AvisoEnCampana {
@@ -69,6 +80,8 @@ export interface AvisoEnCampana {
   dias_habiles_utiles: number | null
   /** `true` si es un aviso de la obligación de cierre. */
   es_cierre: boolean
+  /** La lista del resumen diario; vacía en los demás avisos. */
+  items: ItemResumen[]
 }
 
 const aIso = (v: unknown): string | null => {
@@ -100,12 +113,20 @@ function normalizarAviso(id: string, raw: Record<string, unknown>): AvisoEnCampa
     dias_habiles_utiles: typeof raw.dias_habiles_utiles === 'number'
       ? raw.dias_habiles_utiles : null,
     es_cierre: tipo === TIPO_AVISO_CIERRE,
+    items: tipo === TIPO_AVISO_RESUMEN && Array.isArray(raw.items)
+      ? (raw.items as ItemResumen[]).filter((i) =>
+        typeof i?.ruta === 'string' && i.ruta.startsWith('/'))
+      : [],
   }
 }
 
-/** ¿Este rol puede RECIBIR avisos de la obligación? Derivado, no una segunda lista. */
+/**
+ * ¿Este rol puede RECIBIR avisos? Los destinatarios de los plazos, y cualquiera
+ * que vea licitaciones: a todos ellos se les puede asignar un proceso.
+ */
 export const veCampanaAvisos = (rol: string | undefined): boolean =>
   ROLES_DESTINATARIOS.includes((rol ?? '') as Rol)
+    || ROLES_VE_LICITACIONES.includes((rol ?? '') as Rol)
 
 export interface UsoAvisosCierre {
   avisos: AvisoEnCampana[]
@@ -146,6 +167,7 @@ export function useAvisosCierre(): UsoAvisosCierre {
       (snap) => {
         const docs = snap.docs
           .map((d) => normalizarAviso(d.id, d.data() as Record<string, unknown>))
+          .filter((a) => vigenteEnCampana(a, Date.now()))
           // Más reciente primero; los sin fecha al final (no se inventa un orden).
           .sort((a, b) => (b.fecha_iso ?? '').localeCompare(a.fecha_iso ?? ''))
         setAvisos(docs)
