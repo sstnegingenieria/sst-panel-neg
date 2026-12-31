@@ -23,6 +23,11 @@
  *   AUTOR_UID=<uid> node functions-radar/acto.mjs 1c-semaforo --apply
  *
  * Con `MOTIVO="…"` se cambia el motivo que queda escrito en cada documento.
+ *
+ * Antes de escribir deja `_respaldos/1c-semaforo-<fecha>.json`. Para devolver:
+ *   node functions-radar/acto.mjs 1c-semaforo --revertir <archivo>
+ *   AUTOR_UID=<uid> node functions-radar/acto.mjs 1c-semaforo --revertir <archivo> --apply
+ * Solo devuelve los que siguen como el acto los dejó.
  */
 import {
   planRecalcularSemaforo, VERSION_A_ESCRIBIR, type DocParaSemaforo,
@@ -37,6 +42,7 @@ import {
   APLICAR, arranque, abortar, cierreDryRun, cierreApply,
   escribirLotes, verificarReleyendo, traerTodos, esDelRadarDoc, textoCrudo,
 } from './_comun'
+import { REVERTIR, respaldar, revertir } from './_respaldo'
 
 const ACTO = '1c-semaforo'
 const RUTA_CRITERIOS = 'configuracion/semaforo_versiones'
@@ -45,6 +51,15 @@ const MOTIVO_DEFECTO = 'adopción del criterio v1.2: la menor cuantía sin fecha
 
 export async function main(): Promise<void> {
   const { db, ahora } = arranque('ACTO 1c · RECALCULAR EL SEMÁFORO')
+  if (REVERTIR !== null) {
+    if (REVERTIR === '') abortar('--revertir sin archivo.')
+    const r = await revertir(db, ACTO, REVERTIR, APLICAR)
+    console.log(`  ${APLICAR ? 'devueltos' : 'se devolverían'}                 ${r.devueltos}`)
+    console.log(`  cambiados después (no se tocan)   ${r.cambiados.length}`)
+    for (const id of r.cambiados.slice(0, 20)) console.log(`      ${id}`)
+    console.log(APLICAR ? '' : '\n  DRY-RUN: no se escribió nada. Agrega --apply para devolver.\n')
+    return
+  }
   const motivo = process.env.MOTIVO?.trim() || MOTIVO_DEFECTO
   console.log(`  versión a escribir  ${VERSION_A_ESCRIBIR}`)
   console.log(`  motivo              ${motivo}`)
@@ -165,6 +180,10 @@ export async function main(): Promise<void> {
     console.log('  Nada que escribir.\n')
     return
   }
+
+  const crudos = new Map(delRadar.map(d => [d.id, d as Record<string, unknown>]))
+  console.log(`  respaldo: ${respaldar(ACTO, crudos, plan.patches)}`)
+  console.log('')
 
   const escritos = await escribirLotes(db, plan.patches)
   const esperado = new Map(plan.patches.map(p => [p.id, p.despues]))

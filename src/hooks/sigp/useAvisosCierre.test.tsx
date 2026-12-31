@@ -268,3 +268,20 @@ describe('useAvisosCierre — marcar leído', () => {
     expect(where).toHaveBeenLastCalledWith('user_id', '==', 'u-admin')
   })
 })
+
+describe('avisos leídos viejos', () => {
+  const haceDias = (n: number) => ts(new Date(Date.now() - n * 86_400_000).toISOString())
+
+  it('los leídos de más de 7 días se ocultan; lo sin leer se ve siempre', () => {
+    const { result } = renderHook(() => useAvisosCierre())
+    emitir([
+      docAviso('viejo-leido', { ...AVISO_T3, leido: true, fecha: haceDias(8) }),
+      docAviso('viejo-sin-leer', { ...AVISO_T3, leido: false, fecha: haceDias(30) }),
+      docAviso('reciente-leido', { ...AVISO_T3, leido: true, fecha: haceDias(6) }),
+      docAviso('sin-fecha', { ...AVISO_T3, leido: true, fecha: undefined }),
+    ])
+    expect(result.current.avisos.map(a => a.id).sort())
+      .toEqual(['reciente-leido', 'sin-fecha', 'viejo-sin-leer'])
+    expect(result.current.sinLeer).toBe(1)
+  })
+})
