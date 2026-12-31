@@ -1,5 +1,5 @@
 // Operaciones sobre el DOM del buscador. Se ejecutan dentro de la pestaña.
-import { CAMPOS, ESTADO_PUBLICADO } from './constantes.js';
+import { CAMPOS, CAMPOS_RESERVADOS, ESTADO_PUBLICADO } from './constantes.js';
 import { filasDeResultados, leerResultados } from './parser.js';
 import { detectarCaptcha } from './captcha.js';
 import { fechaParaBuscador, plano, visible } from './texto.js';
@@ -35,6 +35,20 @@ export function enlaceVerMas(doc) {
       (el) => /^ver mas[ .…>»]*$/.test(plano(el.value || el.textContent)) && visible(el),
     ) ?? null
   );
+}
+
+/**
+ * Vacía los filtros que el turno no llena. Sirve para seguir en el mismo
+ * formulario sin recargar: recargar puede provocar otro captcha.
+ */
+export function limpiarFiltros(doc) {
+  const sobrantes = [CAMPOS.publicacionHasta, CAMPOS.region, ...Object.values(CAMPOS_RESERVADOS)];
+  for (const id of sobrantes) {
+    const el = doc.getElementById(id);
+    if (el?.value) escribirCampo(el, '');
+  }
+  const tipo = doc.getElementById(CAMPOS.tipoProceso);
+  if (tipo?.selectedIndex > 0) escribirCampo(tipo, tipo.options[0].value);
 }
 
 /** Llena el formulario y marca lo que ya estaba en pantalla. El clic lo hace el llamador. */
