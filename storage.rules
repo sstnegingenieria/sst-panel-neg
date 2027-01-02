@@ -63,6 +63,21 @@ service firebase.storage {
       allow read:  if request.auth != null && request.auth.uid == userId;
     }
 
+    // ── App SST (Flutter): documentos personales del técnico ─────────────────
+    // Ruta: documentos/{userId}/{cedula|seguridad_social|curso_alturas}.{pdf|jpg}
+    // (los adjunta al registrarse, todavía sin claims). Datos personales: solo el
+    // dueño escribe, sin borrar; leen el dueño y quienes administran SST
+    // (espejo de puedeAdministrarSST() de Firestore). El dueño va primero: sin
+    // claims, esInterno() no se puede evaluar.
+    match /documentos/{userId}/{fileName} {
+      allow read: if request.auth != null
+                  && (request.auth.uid == userId
+                      || (esInterno()
+                          && request.auth.token.rol in ['sst', 'admin', 'gestion_integral']));
+      allow create, update: if request.auth != null && request.auth.uid == userId
+                  && fileName.matches('(cedula|seguridad_social|curso_alturas)[.](pdf|jpg)');
+    }
+
     // ── SIGP (F1): Excel original de cada LPU ────────────────────────────────
     // Ruta: lpus/{clienteId}/{lpuId}/{archivo}
     // La autorización real (quién puede crear/versionar una LPU) la impone

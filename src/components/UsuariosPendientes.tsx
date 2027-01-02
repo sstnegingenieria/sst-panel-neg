@@ -1,3 +1,4 @@
+import type { DocumentosDeLaApp } from '../utils/documentosUsuario'
 export interface Tecnico {
   id: string
   nombre: string
@@ -44,7 +45,9 @@ export interface Tecnico {
   // puede escribírselo cada quien). Aditivos, opcionales.
   cargo?: string
   celular?: string
-  // Documentos adjuntos subidos desde la app móvil
+  // Documentos adjuntos subidos desde la app móvil: los guarda en
+  // `documentos.*` (se leen con urlDocumento).
+  documentos?: DocumentosDeLaApp
   cedula_url?: string
   seguridad_social_url?: string
   curso_alturas_url?: string

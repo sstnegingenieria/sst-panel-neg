@@ -35,6 +35,8 @@ const REGLA_TURNOS = `
     }
 `
 const MARCA = 'match /licitaciones/{licitacionId} {'
+// Con o sin la regla ya escrita en el archivo, cada caso monta la suya.
+const SIN_REGISTRO = REGLAS.replace(/match \/turnos_buscador\/\{turnoId\} \{[\s\S]*?\n {4}\}/, '')
 
 let env: RulesTestEnvironment
 
@@ -42,7 +44,7 @@ async function montar(conRegistro: boolean) {
   env = await initializeTestEnvironment({
     projectId: 'demo-neg',
     firestore: {
-      rules: conRegistro ? REGLAS.replace(MARCA, REGLA_TURNOS + '    ' + MARCA) : REGLAS,
+      rules: conRegistro ? SIN_REGISTRO.replace(MARCA, REGLA_TURNOS + '    ' + MARCA) : SIN_REGISTRO,
       host: '127.0.0.1',
       port: 8080,
     },

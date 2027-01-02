@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { urlDocumento } from '../utils/documentosUsuario'
 import { Tecnico } from './UsuariosPendientes'
 import { Obra } from './ObrasTable'
 import { getDocEstado, getSaludDocumental, estadoLabel, estadoClasses, formatFechaVenc } from '../utils/vencimiento'
@@ -167,9 +168,9 @@ export default function TecnicoPerfilModal({ isOpen, onClose, tecnico, obras }: 
             </h3>
             <div className="bg-gray-50 rounded-xl px-4 py-3 space-y-2">
               {[
-                { label: 'Cédula de ciudadanía', url: tecnico.cedula_url, icon: '🪪' },
-                { label: 'Seguridad social (EPS / ARL)', url: tecnico.seguridad_social_url, icon: '📋' },
-                { label: 'Certificado trabajo en alturas', url: tecnico.curso_alturas_url, icon: '🪜' },
+                { label: 'Cédula de ciudadanía', url: urlDocumento(tecnico, 'cedula_url'), icon: '🪪' },
+                { label: 'Seguridad social (EPS / ARL)', url: urlDocumento(tecnico, 'seguridad_social_url'), icon: '📋' },
+                { label: 'Certificado trabajo en alturas', url: urlDocumento(tecnico, 'curso_alturas_url'), icon: '🪜' },
               ].map(({ label, url, icon }) => (
                 <div key={label} className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2 min-w-0">

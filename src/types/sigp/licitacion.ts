@@ -699,6 +699,8 @@ export interface Licitacion {
    * Opcional porque los documentos que ya están en producción no lo tienen.
    */
   manifestacion_registro?: RegistroManifestacion | null
+  /** Cada vez que gerencia corrigió esa fecha, con el valor que había antes. */
+  correcciones_manifestacion?: CorreccionManifestacion[]
   /**
    * Lo que el dato abierto dice del cronograma, aparte de lo que gobierna.
    * Ver `CronogramaAbiertoLicitacion` para por qué va separado.
@@ -1749,6 +1751,49 @@ export function patchRegistrarManifestacion(
   return {
     cronograma: { ...l.cronograma, manifestacion: limite },
     manifestacion_registro: registro,
+    ...sello(actor, ahora),
+  }
+}
+
+export interface CorreccionManifestacion {
+  /** La fecha que había antes de corregir. */
+  anterior: Timestamp
+  /** Quién había registrado esa fecha; `null` si no quedó escrito. */
+  registrada_por: string | null
+  por: string
+  por_nombre: string
+  en: Timestamp
+}
+
+/**
+ * CORRIGE una fecha de manifestación mal escrita, o la quita (`null`).
+ *
+ * Solo gerencia: una fecha pasada saca el proceso del Radar, así que cambiarla
+ * lo devuelve. El valor anterior queda en `correcciones_manifestacion`.
+ * Sin fecha registrada no hay nada que corregir: eso es registrarla.
+ */
+export function patchCorregirManifestacion(
+  l: Pick<Licitacion, 'cronograma' | 'manifestacion_registro' | 'correcciones_manifestacion'>,
+  actor: ActorLicitacion & { rol: string, nombre: string },
+  ahora: Timestamp, limite: Timestamp | null,
+) {
+  if (!actor.uid.trim() || !ROLES_CIERRA_REVISION_GERENCIA.includes(actor.rol as Rol)) return null
+  const anterior = l.cronograma.manifestacion
+  if (anterior == null) return null
+  if (diaLocal(anterior) === diaLocal(limite)) return null
+  const registro: RegistroManifestacion | null = limite === null
+    ? null
+    : { por: actor.uid, en: ahora, fuente: 'portal' }
+  return {
+    cronograma: { ...l.cronograma, manifestacion: limite },
+    manifestacion_registro: registro,
+    correcciones_manifestacion: [...(l.correcciones_manifestacion ?? []), {
+      anterior,
+      registrada_por: l.manifestacion_registro?.por ?? null,
+      por: actor.uid,
+      por_nombre: actor.nombre,
+      en: ahora,
+    }],
     ...sello(actor, ahora),
   }
 }
