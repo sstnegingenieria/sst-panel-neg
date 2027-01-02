@@ -8,6 +8,7 @@
     'NEG_SABUESO_ACUSE_V1',
     'NEG_SABUESO_CONFIG_V1',
     'NEG_SABUESO_PEDIR_FICHAS_V1',
+    'NEG_SABUESO_GUARDADO_V1',
   ];
 
   window.addEventListener('message', (e) => {

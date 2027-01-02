@@ -148,7 +148,6 @@ export default function LicitacionNueva() {
         manifestacion_registro: f.manifestacion === ''
           ? null
           : { por: user.uid, en: ahora, fuente: 'portal' as const },
-        revision_gerencia: null,
         estado: 'detectada',
         motivo_descarte: null,
         oferta_neg: null,

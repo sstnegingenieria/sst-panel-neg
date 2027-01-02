@@ -43,11 +43,13 @@ globalThis.chrome = {
   runtime: { id: 'ext', getURL: (p) => p, onMessage: { addListener: (f) => { recibir = f; } } },
   storage: { local, session },
   action: { onClicked: { addListener: (f) => { oprimir = f; } } },
+  alarms: { onAlarm: { addListener: () => {} }, create: async () => {}, clear: async () => {} },
   scripting: {
     executeScript: async ({ args }) => [{ result: args.length === 3 ? respuestas[args[1]](args[2]) : undefined }],
   },
   tabs: {
     onUpdated: { addListener: (f) => { alActualizar = f; }, removeListener: () => {} },
+    onRemoved: { addListener: () => {} },
     update: async (id, { url }) => {
       if (url) {
         cargas.push(url);
@@ -178,34 +180,7 @@ describe('background', () => {
     return respuesta;
   }
 
-  it('captcha antes de la primera búsqueda: no cuenta el turno y queda en pausa 2 horas', async () => {
-    vi.setSystemTime(new Date('2026-12-30T08:00:00-05:00'));
-    const { turnos = 0, dia, rotacion } = local.datos;
-    const hoy = dia === '2026-12-30' ? turnos : 0;
-    const previa = respuestas.detectarCaptcha;
-    respuestas.detectarCaptcha = () => true;
-    cargas.length = 0;
-    const entregados = alPanel.length;
-    let r;
-    try {
-      r = await turno();
-    } finally {
-      respuestas.detectarCaptcha = previa;
-    }
-    expect(r).toMatchObject({ ok: false, motivo: 'pausa_captcha' });
-    expect(r.texto).toContain('hasta las 10:00');
-    expect(local.datos.turnos).toBe(hoy);
-    expect(local.datos.rotacion).toBe(rotacion);
-    expect(alPanel).toHaveLength(entregados);
-    // En pausa no se abre nada, ni aunque el captcha ya esté resuelto.
-    cargas.length = 0;
-    vi.setSystemTime(new Date('2026-12-30T09:59:00-05:00'));
-    expect(await turno()).toMatchObject({ motivo: 'pausa_captcha' });
-    expect(cargas).toEqual([]);
-    expect((await alBuscador('estado')).pausa).toContain('10:00');
-  });
-
-  it('en pausa, «Enviar lo que veo» sí entrega, sin contar turno ni mover fechas', async () => {
+  it('«Enviar lo que veo» entrega sin contar turno ni mover fechas', async () => {
     await delPanel({ type: 'NEG_SABUESO_ACUSE_V1', turno_id: alPanel.at(-1).turno_id });
     const antes = structuredClone(local.datos);
     respuestas.leerEnPantalla = () => ({
@@ -246,6 +221,77 @@ describe('background', () => {
     expect(r).toMatchObject({ ok: false, motivo: 'sin_filas' });
     expect(r.texto).toContain('busca primero');
     expect(alPanel).toHaveLength(entregados);
+  });
+
+  describe('cuando el panel dice que guarda solo', () => {
+    const enSecop = [];
+    let envioOriginal;
+    let pestanas;
+
+    beforeAll(async () => {
+      vi.setSystemTime(new Date('2027-01-05T08:00:00-05:00'));
+      envioOriginal = chrome.tabs.sendMessage;
+      chrome.tabs.sendMessage = async (id, m) => {
+        if (m.tipo === 'al_panel') alPanel.push(m.mensaje); else enSecop.push(m);
+      };
+      await delPanel({ type: 'NEG_SABUESO_PANEL_LISTO_V1', automatico: true });
+    });
+    afterAll(() => { chrome.tabs.sendMessage = envioOriginal; });
+
+    const lineas = () => enSecop.filter((m) => m.tipo === 'linea').map((m) => m.texto);
+
+    it('la persona se queda en SECOP y no ve cifras', async () => {
+      pestanas = [];
+      const activar = chrome.tabs.update;
+      chrome.tabs.update = async (id, cambios) => {
+        if (cambios.active && !cambios.url) pestanas.push(id);
+        return activar(id, cambios);
+      };
+      const r = await turno();
+      chrome.tabs.update = activar;
+      expect(r.linea).toMatchObject({ texto: 'Buscando…', ocupado: true });
+      expect(r.linea.si_no_llega).toContain('Abre el panel');
+      expect(pestanas).toEqual([]);
+      expect(enSecop.filter((m) => m.tipo === 'progreso').at(-1).automatico).toBe(true);
+    });
+
+    it('el lote espera aunque se cierre el navegador, y «Listo» sale con el acuse', async () => {
+      const lote = alPanel.at(-1);
+      expect(local.datos.lote_pendiente.turno_id).toBe(lote.turno_id);
+      expect(session.datos.lote_pendiente).toBeUndefined();
+      await delPanel({ type: 'NEG_SABUESO_GUARDADO_V1', turno_id: lote.turno_id, estado: 'guardando' });
+      expect(lineas().at(-1)).toBe('Buscando…');
+      await delPanel({ type: 'NEG_SABUESO_ACUSE_V1', turno_id: lote.turno_id, leidos: lote.procesos.length });
+      expect(lineas().at(-1)).toBe('Listo.');
+      expect(local.datos.lote_pendiente).toBeUndefined();
+      expect(local.datos.ultimo_turno_iso).toBe(lote.iniciado_en_iso);
+    });
+
+    it('si no se pudo guardar, el lote sigue pendiente y dice qué hacer', async () => {
+      vi.setSystemTime(new Date('2027-01-06T08:00:00-05:00'));
+      await turno();
+      const lote = alPanel.at(-1);
+      await delPanel({ type: 'NEG_SABUESO_GUARDADO_V1', turno_id: lote.turno_id, estado: 'sin_guardar' });
+      expect(lineas().at(-1)).toContain('Recarga la pestaña del panel');
+      expect(local.datos.lote_pendiente.turno_id).toBe(lote.turno_id);
+      // Un acuse de cuando el lote tenía menos filas no lo borra.
+      await delPanel({ type: 'NEG_SABUESO_ACUSE_V1', turno_id: lote.turno_id, leidos: 1 });
+      expect(local.datos.lote_pendiente.turno_id).toBe(lote.turno_id);
+    });
+
+    it('las fichas ya leídas se vuelven a contestar sin abrirlas otra vez', async () => {
+      const turno_id = alPanel.at(-1).turno_id;
+      const pedir = () => delPanel({ type: 'NEG_SABUESO_PEDIR_FICHAS_V1', turno_id, ids: ids.slice(0, 2) });
+      expect((await pedir()).fichas).toHaveLength(2);
+      cargas.length = 0;
+      expect((await pedir()).fichas).toHaveLength(2);
+      expect(cargas).toEqual([]);
+    });
+
+    it('si el panel vuelve al modo de revisión, la extensión también', async () => {
+      await delPanel({ type: 'NEG_SABUESO_PANEL_LISTO_V1', automatico: false });
+      expect(local.datos.modo_automatico).toBe(false);
+    });
   });
 
   it('el primer turno busca 2 días atrás', async () => {

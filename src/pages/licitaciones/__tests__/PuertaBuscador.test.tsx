@@ -1,20 +1,15 @@
 // @vitest-environment jsdom
-// Modo prueba: nada se guarda. Desbloqueado: se confirma y se puede cerrar.
+// Modo prueba: nada se guarda ni se acusa. Quien guarda es la entrega automática.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import PuertaBuscador from '../PuertaBuscador'
 
 const estado = vi.hoisted(() => ({
-  desbloqueado: false,
   licitaciones: [] as Record<string, unknown>[],
   escrito: [] as Record<string, unknown>[],
 }))
 
-vi.mock('../../../utils/sigp/puertaLote', async original => ({
-  ...await original<typeof import('../../../utils/sigp/puertaLote')>(),
-  get EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO() { return estado.desbloqueado },
-}))
 vi.mock('../../../firebase/config', () => ({ db: {}, auth: {} }))
 vi.mock('../../../contexts/AuthContext', () => ({
   useAuth: () => ({ user: { uid: 'u1', nombre: 'Persona', rol: 'operacion_comercial' } }),
@@ -78,8 +73,6 @@ beforeEach(() => {
 afterEach(() => { cleanup(); window.removeEventListener('message', oir) })
 
 describe('modo prueba (Confirmar bloqueado)', () => {
-  beforeEach(() => { estado.desbloqueado = false })
-
   it('no escribe nada, ni manda el acuse; dice qué se marcaría', async () => {
     await recibir(lote())
     expect(screen.getByText('Modo prueba: nada se guarda')).toBeTruthy()
@@ -92,35 +85,7 @@ describe('modo prueba (Confirmar bloqueado)', () => {
   })
 })
 
-describe('desbloqueado', () => {
-  beforeEach(() => { estado.desbloqueado = true })
-
-  it('marca lo que encontró, guardando cómo deshacerlo', async () => {
-    await recibir(lote())
-    await waitFor(() => expect(estado.escrito).toHaveLength(1))
-    expect(estado.escrito[0]).toMatchObject({
-      confirmacion_secop: { via: 'buscador', enlace_anterior: enDuda.url_proceso },
-    })
-    expect(screen.queryByText('Modo prueba: nada se guarda')).toBeNull()
-  })
-
-  it('lo que una persona desmintió no se vuelve a marcar', async () => {
-    estado.licitaciones = [{
-      ...enDuda, buscador_desmentido: NTC,
-      confirmacion_secop: { respuesta: 'no_aparece', id_secop: NTC },
-    }]
-    await recibir(lote())
-    expect(estado.escrito).toEqual([])
-  })
-
-  it('sin nada que crear, el acuse sale cuando la persona cierra', async () => {
-    await recibir(lote())
-    expect(acuses()).toEqual([])
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar el turno' }))
-    await waitFor(() => expect(acuses()).toEqual([{ type: 'NEG_SABUESO_ACUSE_V1', turno_id: 't1' }]))
-    expect(screen.getByText('Turno cerrado.')).toBeTruthy()
-  })
-
+describe('lo que se dice del turno', () => {
   it('el captcha y el hueco se dicen', async () => {
     await recibir(lote({
       ok: false, motivo: 'captcha',

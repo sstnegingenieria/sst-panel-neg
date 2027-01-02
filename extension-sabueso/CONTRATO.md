@@ -20,10 +20,21 @@ El filtro de ofertas deja por fuera lo que el listado muestra con «-»: ahí sa
 abierto va a «Excluidos», también en el envío manual. Lo que se pierde a sabiendas son las
 invitaciones de entidades de régimen especial que no publican fecha.
 
+### Captcha: esperar a la persona
+
 Si SECOP pide un captcha (redirección a `/Public/Common/GoogleReCaptcha/` o un desafío visible;
-que la página cargue el script no cuenta), se detiene y **no reanuda sola**. Si salió antes de la
-primera búsqueda, el turno no se descuenta, no se genera lote y la búsqueda automática queda en
-pausa 2 horas.
+que la página cargue el script no cuenta), se detiene y muestra «SECOP pide un captcha. Resuélvelo
+y sigo solo.». La extensión **nunca lo resuelve, lo oprime ni lo evita**, y no toca ni recarga la
+pestaña mientras se pide.
+
+- Cuando la persona lo resuelve y la pestaña vuelve a cargar, espera 10 s y sigue con la palabra (o
+  ficha) pendiente. Sin recargar si el formulario ya está. Hay además un botón «Ya lo resolví,
+  continuar», y el ícono hace lo mismo.
+- Es **el mismo turno**: no gasta otro, ni da palabras, «Ver más» o fichas de más.
+- Termina sin seguir sola al **tercer captcha** del turno, a los **15 minutos** sin resolver o si se
+  cierra la pestaña: entrega lo leído con `motivo: "captcha"`. Si no alcanzó a buscar y no fue por
+  el tercer captcha, el turno no se descuenta y no hay lote.
+- El estado vive en `chrome.storage.session`: el service worker puede dormirse mientras tanto.
 
 ### Camino manual: «Enviar lo que veo al panel»
 
@@ -51,6 +62,7 @@ acusar, lo visto **se le suma** (mismo `turno_id`, con `agregadas_a_mano`) en ve
 | `NEG_SABUESO_CONFIG_V1` | panel → extensión | lista de palabras (opcional) |
 | `NEG_SABUESO_PEDIR_FICHAS_V1` | panel → extensión | pedir fichas (opcional) |
 | `NEG_SABUESO_FICHAS_V1` | extensión → panel | fichas leídas |
+| `NEG_SABUESO_GUARDADO_V1` | panel → extensión | cómo va el guardado (solo modo automático) |
 
 ## 2. Secuencia obligatoria
 
@@ -64,7 +76,31 @@ acusar, lo visto **se le suma** (mismo `turno_id`, con `agregadas_a_mano`) en ve
   misma fecha. Acusar solo después de haber escrito, o cuando la persona cierra un turno que no
   trajo nada para escribir. Con `ok: false` acusar después de mostrar
   el aviso (un lote con `ok: false` nunca avanza la ventana).
-- El lote pendiente se pierde al cerrar el navegador (no avanza la ventana, se vuelve a buscar).
+- En modo de revisión el lote pendiente se pierde al cerrar el navegador (no avanza la ventana,
+  se vuelve a buscar). En modo automático se conserva.
+
+### Modo automático
+
+El panel lo declara en su aviso: `{ "type": "NEG_SABUESO_PANEL_LISTO_V1", "automatico": true }`.
+`false` devuelve la extensión al modo de revisión; un aviso sin el campo (el del propio puente)
+no cambia nada. La extensión recuerda el último valor. Con `true`:
+
+- No trae el panel al frente: lo abre o le entrega por detrás. La pestaña de una ficha también
+  va por detrás, y solo sale al frente si hay captcha.
+- El lote sin acusar y las fichas ya leídas **sobreviven al cierre del navegador**. Si el panel
+  vuelve a pedir una ficha leída, se le contesta sin abrirla otra vez.
+- En la pestaña de SECOP solo se ve «Buscando…», «Listo.» o qué hacer. Sin cifras.
+
+El panel guarda desde cualquier pantalla, sin revisión, y responde:
+
+```jsonc
+{ "type": "NEG_SABUESO_GUARDADO_V1", "turno_id": "…", "estado": "guardando" }
+// "guardando" | "sin_guardar" | "rechazado"
+{ "type": "NEG_SABUESO_ACUSE_V1", "turno_id": "…", "leidos": 40, "aviso": null }
+```
+
+`leidos` es el número de filas del lote que se guardó: si el pendiente ya tiene otro (se le
+sumaron filas a mano), sigue pendiente. `aviso: "captcha"` dice que una ficha pidió captcha.
 
 ## 3. `NEG_SABUESO_LOTE_V1`
 
@@ -133,7 +169,7 @@ Lo que sí es falla es no reconocer la estructura, y eso sigue viajando en
 | `false` | `"sin_respuesta"` | lo leído antes | avisar; importar lo leído |
 | `false` | `"error_pagina"` | lo leído antes | avisar; importar lo leído |
 
-El límite diario de turnos y la pausa por captcha se avisan en la página de SECOP y no generan lote.
+El límite diario de turnos y la espera del captcha se avisan en la página de SECOP; mientras espera no hay lote.
 
 ### Proceso (siempre las 16 claves)
 

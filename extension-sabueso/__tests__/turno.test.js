@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { LIMITES } from '../limites.js';
 import { PALABRAS_FIJAS, PALABRAS_ROTATIVAS } from '../lib/constantes.js';
 import { palabrasDelTurno } from '../lib/palabras.js';
-import { ejecutarTurno } from '../lib/turno.js';
+import { cerrarTurno, ejecutarTurno } from '../lib/turno.js';
 
 const desde = new Date('2026-01-01T00:00:00-05:00');
 const fila = (iso = '2026-01-10T10:00:00-05:00') => ({ publicacion_iso: iso, sin_identificador: false });
@@ -18,7 +18,7 @@ async function correr({
     registro.enVuelo--;
     return r;
   };
-  const lote = await ejecutarTurno({
+  const r = await ejecutarTurno({
     pagina: {
       preparar: preparar ?? (async () => ({ captcha: false, faltantes: [] })),
       buscar: (p, d) => {
@@ -36,7 +36,9 @@ async function correr({
     dormir: async (ms) => registro.pausas.push(ms),
     turnoId: 't1',
   });
-  return { lote, registro };
+  // Un turno pausado por captcha se cierra como si nadie lo resolviera.
+  const lote = r.pausado ? cerrarTurno(r.estado, 'captcha', new Date()) : r;
+  return { lote, registro, pausado: !!r.pausado, estado: r.estado };
 }
 const aviso = (lote, codigo) => lote.avisos.filter((a) => a.codigo === codigo);
 
@@ -75,6 +77,63 @@ describe('límites', () => {
     });
     expect(registro.verMas).toBe(1);
     expect(aviso(lote, 'hueco')).toEqual([]);
+  });
+});
+
+describe('captcha: esperar y seguir', () => {
+  const pagina = (buscar, verMas = async () => conFilas(false), reanudar = async () => ({ captcha: false, faltantes: [] })) => ({
+    preparar: async () => ({ captcha: false, faltantes: [] }), reanudar, buscar, verMas,
+  });
+  const base = { palabras: ['a', 'b', 'c'], desde, dormir: async () => {}, turnoId: 't1' };
+  const una = (p, n) => ({ ...fila(), id_secop: `${p}-${n}` });
+
+  it('sigue con la palabra pendiente, sin repetir ni saltar, y el estado es serializable', async () => {
+    const buscadas = [];
+    let captcha = true;
+    const buscar = async (p) => {
+      buscadas.push(p);
+      if (p === 'b' && captcha) return { estado: 'captcha' };
+      return conFilas(false, [una(p, 1)]);
+    };
+    const uno = await ejecutarTurno({ ...base, pagina: pagina(buscar) });
+    expect(uno).toMatchObject({ pausado: true, estado: { indice: 1, captchas: 1 } });
+    captcha = false;
+    const lote = await ejecutarTurno({ ...base, pagina: pagina(buscar), reanudar: structuredClone(uno.estado) });
+    expect(buscadas).toEqual(['a', 'b', 'b', 'c']);
+    expect(lote).toMatchObject({ ok: true, motivo: null, turno_id: 't1', captchas: 1 });
+    expect(lote.palabras_usadas).toEqual(['a', 'b', 'c']);
+    expect(lote.cobertura.every((c) => c.completa)).toBe(true);
+    expect(lote.procesos.map((p) => p.id_secop)).toEqual(['a-1', 'b-1', 'c-1']);
+    expect(lote.avisos).toEqual([]);
+  });
+
+  it('captcha en «Ver más»: no da páginas de más, no repite filas y conserva la fecha', async () => {
+    let paginas = 1;
+    let clics = 0;
+    const filas = () => Array.from({ length: paginas }, (_, i) => una('a', i + 1));
+    const buscar = async () => { paginas = 1; return conFilas(true, filas()); };
+    const verMas = async () => {
+      if (++clics === 3) return { estado: 'captcha' };
+      paginas++;
+      return conFilas(true, filas());
+    };
+    const p = { ...base, palabras: ['a'], pagina: pagina(buscar, verMas) };
+    const uno = await ejecutarTurno(p);
+    const lote = await ejecutarTurno({ ...p, reanudar: uno.estado });
+    expect(clics).toBe(LIMITES.MAX_VER_MAS_POR_PALABRA);
+    expect(lote.procesos.map((f) => f.id_secop)).toEqual(['a-1', 'a-2', 'a-3']);
+    expect(lote.cobertura[0].completa).toBe(false);
+    expect(aviso(lote, 'hueco')).toHaveLength(1);
+  });
+
+  it('al tercer captcha del turno ya no espera', async () => {
+    const p = { ...base, pagina: pagina(async () => ({ estado: 'captcha' })) };
+    const uno = await ejecutarTurno(p);
+    const dos = await ejecutarTurno({ ...p, reanudar: uno.estado });
+    expect(dos.pausado).toBe(true);
+    const tres = await ejecutarTurno({ ...p, reanudar: dos.estado });
+    expect(tres).toMatchObject({ ok: false, motivo: 'captcha', captchas: 3, palabras_usadas: ['a'] });
+    expect(tres.cobertura[0].completa).toBe(false);
   });
 });
 

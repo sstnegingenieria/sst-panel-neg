@@ -569,6 +569,17 @@ export function esDelRadar(
 }
 
 /**
+ * ¿Llegó sin que nadie lo tecleara? Lo del radar y lo del buscador público son
+ * la misma cola: esperan que alguien los admita o los descarte. `esDelRadar`
+ * sigue siendo solo el dato abierto, que es lo que mide su frescura.
+ */
+export function llegoSolo(
+  l: { radar?: Partial<ProcedenciaRadar> | null, puerta?: object | null },
+): boolean {
+  return esDelRadar(l) || l.puerta != null
+}
+
+/**
  * Por qué la PUERTA trajo un proceso: el rastro de quién, cuándo y de qué
  * turno salió.
  *
@@ -597,6 +608,12 @@ export interface ProcedenciaPuerta {
   admitido_con_duda: boolean
   /** El motivo de la duda, cuando la hubo. */
   motivo_duda: string | null
+  /** Entró solo, sin que nadie revisara el turno. */
+  automatico?: boolean
+  /** El filtro no supo decidirlo y nadie lo ha mirado: va a «Por verificar». */
+  por_verificar?: boolean
+  /** Gerencia deshizo el turno que lo trajo. */
+  deshecho?: { por: string, en: Timestamp } | null
 }
 
 // ── Documento de la colección `licitaciones` ─────────────────────────────────
@@ -1282,7 +1299,7 @@ function selloTriage<TS>(
 
 ): Partial<{ revisado_por: string; revisado_en: TS }> {
 
-  if (l.estado !== 'detectada' || !esDelRadar(l)) return {}
+  if (l.estado !== 'detectada' || !llegoSolo(l)) return {}
 
   return { revisado_por: actor.uid, revisado_en: ahora }
 
@@ -1450,6 +1467,8 @@ export function patchAvanzarLicitacion(
 export type DocParaDescartar = Pick<Licitacion, 'estado'> & {
   /** Solo se mira si es nulo o no (`esDelRadar`), nunca su contenido. */
   radar?: Partial<ProcedenciaRadar> | null
+  /** Ídem (`llegoSolo`). */
+  puerta?: object | null
 }
 
 /**
