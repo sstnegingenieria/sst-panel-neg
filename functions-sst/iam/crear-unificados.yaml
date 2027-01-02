@@ -1,0 +1,4 @@
+title: solo-crear-unificados
+description: Crear objetos solo en permisos_unificados/.
+expression: >-
+  resource.name.startsWith("projects/_/buckets/neg-sst-app.firebasestorage.app/objects/permisos_unificados/")

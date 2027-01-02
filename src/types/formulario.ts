@@ -32,11 +32,30 @@ export interface Formulario {
   pdf_cierre_url?: string
   /** true si hay `fecha_cierre_servidor`: la app la escribe tras subir el PDF del cierre. */
   cierre_subido?: boolean
+  /** Permiso completo en un solo PDF (lo escribe la función `unificarPdfPermiso`). */
+  pdf_unificado_url?: string
+  pdf_unificado_sha256?: string
+  unificacion?: Unificacion
   estado_sync?: string
   revision_sst?: RevisionSST
   descargado_sst?: boolean
   fecha_descarga?: string
   ubicacion?: { latitud: number; longitud: number }
+}
+
+/** Resumen de `formularios/{id}.unificacion`. */
+export interface Unificacion {
+  estado: 'ok' | 'revisar'
+  motivo?: string
+  /** Apertura que entró en el unificado: la original, que puede no ser la vigente. */
+  aperturaUrl?: string
+  /** `pdf_apertura_url` y `pdf_cierre_url` cuando se evaluó. */
+  aperturaVigenteUrl?: string
+  cierreUrl?: string
+  /** Se dejó fuera un documento refirmado o que no consta anterior al cierre. */
+  aperturaDescartada: boolean
+  /** Por qué el unificado que se conserva puede no estar al día (`aviso.motivo`). */
+  aviso?: string
 }
 
 // ── Normalizador ─────────────────────────────────────────────────────────────
@@ -74,6 +93,9 @@ export function normalizarDoc(id: string, raw: Record<string, unknown>): Formula
     pdf_apertura_url:   textoNoVacio(raw.pdf_apertura_url),
     pdf_cierre_url:     textoNoVacio(raw.pdf_cierre_url),
     cierre_subido:      raw.fecha_cierre_servidor != null,
+    pdf_unificado_url:  textoNoVacio(raw.pdf_unificado_url),
+    pdf_unificado_sha256: textoNoVacio(raw.pdf_unificado_sha256),
+    unificacion:        unificacionDe(raw.unificacion),
     estado_sync:        '',
     revision_sst:       raw.revision_sst       as RevisionSST | undefined,
     descargado_sst:     (raw.descargado_sst    as boolean)  ?? false,
@@ -184,6 +206,22 @@ function textoNoVacio(v: unknown): string | undefined {
   return t === '' ? undefined : t
 }
 
+function unificacionDe(v: unknown): Unificacion | undefined {
+  if (!v || typeof v !== 'object') return undefined
+  const u = v as Record<string, unknown>
+  if (u.estado !== 'ok' && u.estado !== 'revisar') return undefined
+  const url = (lado: unknown) => textoNoVacio((lado as Record<string, unknown> | null | undefined)?.url)
+  return {
+    estado: u.estado,
+    motivo: textoNoVacio(u.motivo),
+    aperturaUrl: url(u.apertura),
+    aperturaVigenteUrl: textoNoVacio(u.apertura_vigente_url),
+    cierreUrl: url(u.cierre),
+    aperturaDescartada: Array.isArray(u.aperturas_descartadas) && u.aperturas_descartadas.length > 0,
+    aviso: textoNoVacio((u.aviso as Record<string, unknown> | null | undefined)?.motivo),
+  }
+}
+
 /**
  * Estado de cierre de un permiso, o null si el formulario no es un permiso
  * con cierre (o no hay evidencia de su fase).
@@ -219,19 +257,71 @@ export function cierrePermisoDe(
 export interface DocumentoPdf {
   titulo: string
   url: string
+  /** El documento a mostrar primero; los demás son soportes. */
+  principal?: boolean
 }
 
 type ConPdf = Pick<Formulario, 'pdf_url' | 'pdf_apertura_url' | 'pdf_cierre_url'>
+  & Pick<Formulario, 'pdf_unificado_url' | 'unificacion'>
+
+/** Motivos con los que la función deja un permiso sin unificar. */
+export const MOTIVOS_UNIFICACION: Record<string, string> = {
+  falta_apertura: 'no se encontró el PDF de apertura.',
+  sin_apertura_original: 'no consta una apertura anterior al cierre que no esté refirmada.',
+  cierre_app_anterior: 'lo cerró una versión anterior de la app, sin PDF de cierre separado.',
+  cierre_completo_ambiguo: 'el PDF de cierre trae otras cosas y no se pudo separar la sección de cierre.',
+  pdf_url_ajeno: 'hay otro documento que no es ni la apertura ni el cierre.',
+  ruta_invalida: 'la ruta de un PDF no corresponde a este permiso.',
+  origen_no_encontrado: 'falta en el almacenamiento uno de los PDF de origen.',
+  pdf_ilegible: 'uno de los PDF no se pudo leer.',
+}
+
+export type EstadoUnificacion = 'vigente' | 'revisar' | 'en_proceso'
+
+/** Hay permiso completo y el documento dejó de traer el PDF de cierre: se conserva. */
+export function sinPdfCierreEnRegistro(f: ConPdf): boolean {
+  return f.unificacion?.aviso === 'falta_cierre' && !f.pdf_cierre_url
+}
 
 /**
- * PDF a mostrar de un formulario. Un permiso nuevo trae dos (apertura y
- * cierre); uno anterior solo `pdf_url`, que se muestra como siempre.
+ * null = nada que decir (no hay registro de unificación). `en_proceso` = el
+ * registro es de una apertura o un cierre que ya cambiaron.
+ */
+export function estadoUnificacion(f: ConPdf): EstadoUnificacion | null {
+  const u = f.unificacion
+  if (!u) return null
+  const cambioElCierre = u.cierreUrl !== f.pdf_cierre_url && !sinPdfCierreEnRegistro(f)
+  if (u.aperturaVigenteUrl !== f.pdf_apertura_url || cambioElCierre) {
+    return 'en_proceso'
+  }
+  if (u.estado === 'revisar') return 'revisar'
+  return f.pdf_unificado_url ? 'vigente' : 'en_proceso'
+}
+
+/**
+ * PDF a mostrar de un formulario. Un permiso unificado trae primero el
+ * completo y después sus soportes. Si no, uno nuevo trae dos (apertura y
+ * cierre) y uno anterior solo `pdf_url`, que se muestra como siempre.
  * `pdf_url` se muestra siempre que sea otro documento: una app sin actualizar
  * solo escribe ese campo al corregir o cerrar.
  */
 export function documentosPdfDe(f: ConPdf): DocumentoPdf[] {
   const { pdf_url, pdf_apertura_url, pdf_cierre_url } = f
   const docs: DocumentoPdf[] = []
+  if (estadoUnificacion(f) === 'vigente') {
+    const usada = f.unificacion?.aperturaUrl
+    const cierre = sinPdfCierreEnRegistro(f) ? f.unificacion?.cierreUrl : pdf_cierre_url
+    docs.push({ titulo: 'Permiso completo', url: f.pdf_unificado_url!, principal: true })
+    if (usada) docs.push({ titulo: 'Soporte: apertura', url: usada })
+    if (pdf_apertura_url && pdf_apertura_url !== usada) {
+      docs.push({ titulo: 'Soporte: apertura no incluida', url: pdf_apertura_url })
+    }
+    if (pdf_url && pdf_url !== usada && pdf_url !== pdf_apertura_url && pdf_url !== cierre) {
+      docs.push({ titulo: 'Soporte: otra versión', url: pdf_url })
+    }
+    if (cierre) docs.push({ titulo: 'Soporte: cierre', url: cierre })
+    return docs
+  }
   if (pdf_apertura_url) docs.push({ titulo: 'PDF de apertura', url: pdf_apertura_url })
   if (pdf_url && pdf_url !== pdf_apertura_url && pdf_url !== pdf_cierre_url) {
     docs.push({
@@ -252,6 +342,8 @@ export function avisoPdfCierre(
   f: Pick<Formulario, 'tipo' | 'campos_dinamicos' | 'cierre_subido'> & ConPdf,
 ): 'pendiente' | 'en_documento' | null {
   if (cierrePermisoDe(f)?.estado !== 'cerrado' || f.pdf_cierre_url) return null
+  // El permiso completo ya lo contiene; la nota de unificación lo explica.
+  if (estadoUnificacion(f) === 'vigente' && sinPdfCierreEnRegistro(f)) return null
   const otroDocumento = !!f.pdf_url && f.pdf_url !== f.pdf_apertura_url
   return f.cierre_subido && otroDocumento ? 'en_documento' : 'pendiente'
 }

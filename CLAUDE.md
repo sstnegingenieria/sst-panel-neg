@@ -458,15 +458,16 @@ Mecánica:
 - `.claude/worktrees/**` está excluido de la suite de Vitest (no pertenece
   al repo lógico).
 
-### Codebases de Cloud Functions (dos, desde 09-nov-2026)
+### Codebases de Cloud Functions (tres)
 
-`firebase.json` declara **dos codebases** de Functions. Es un archivo compartido
+`firebase.json` declara **tres codebases** de Functions. Es un archivo compartido
 por los tres frentes, así que esto es lo que hay que saber:
 
 | codebase | carpeta | build | funciones |
 |---|---|---|---|
 | `default` | `functions/` | **ninguno** | las existentes (16 exports declarados al 09-nov-2026) |
 | `radar` | `functions-radar/` | esbuild (`npm run build`) | `ingerirRadarSecopManana` (06:30 L–V) y `ingerirRadarSecopTarde` (14:00 L–V), Bogotá |
+| `sst` | `functions-sst/` | **ninguno** | `unificarPdfPermiso` (PDF único de los permisos de trabajo; cuenta propia `permisos-pdf@`). Ver `docs/pdf-unificado-permisos.md`. |
 
 - **El codebase `default` NO cambió y no necesita build.** `firebase deploy
   --only functions:default` lo despliega exactamente como antes.

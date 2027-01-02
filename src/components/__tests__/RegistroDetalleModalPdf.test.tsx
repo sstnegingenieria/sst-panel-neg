@@ -122,3 +122,88 @@ describe('RegistroDetalleModal — PDF del permiso', () => {
     expect(aviso()).toBeNull()
   })
 })
+
+describe('RegistroDetalleModal — permiso completo en un PDF', () => {
+  const U = 'https://ejemplo.test/completo.pdf'
+  const N = 'https://ejemplo.test/refirmada.pdf'
+  const unificacion = {
+    estado: 'ok', motivo: null, apertura: { url: A }, cierre: { url: C },
+    apertura_vigente_url: A, aperturas_descartadas: [],
+  }
+  const permiso = {
+    pdf_url: A, pdf_apertura_url: A, pdf_cierre_url: C, pdf_unificado_url: U,
+    data: cerrado, unificacion,
+  }
+  const enlacesDe = (nombre: RegExp) =>
+    screen.queryAllByRole('link', { name: nombre }).map(a => a.getAttribute('href'))
+
+  it('el completo lleva el visor; apertura y cierre son enlaces de soporte', () => {
+    const marcar = abrir(permiso)
+    expect(screen.getByRole('heading', { name: 'Permiso completo' })).toBeInTheDocument()
+    expect(enlaces()).toEqual([U])
+    expect(screen.getAllByRole('button', { name: 'Ver en panel' })).toHaveLength(1)
+    expect(enlacesDe(/^Soporte: apertura$/)).toEqual([A])
+    expect(enlacesDe(/^Soporte: cierre$/)).toEqual([C])
+    expect(screen.queryByRole('status')).toBeNull()
+    fireEvent.click(screen.getByRole('link', { name: 'Soporte: cierre' }))
+    expect(marcar).toHaveBeenCalledWith('f1')
+  })
+
+  it('apertura refirmada: avisa y la muestra como no incluida', () => {
+    abrir({
+      ...permiso,
+      pdf_url: N,
+      pdf_apertura_url: N,
+      unificacion: { ...unificacion, apertura_vigente_url: N, aperturas_descartadas: [{ refirmada: true }] },
+    })
+    expect(screen.getByRole('status').textContent).toContain('usa la apertura original')
+    expect(enlacesDe(/^Soporte: apertura$/)).toEqual([A])
+    expect(enlacesDe(/^Soporte: apertura no incluida$/)).toEqual([N])
+  })
+
+  it('la nota de lo no incluido no afirma que sea posterior al cierre', () => {
+    abrir({ ...permiso, unificacion: { ...unificacion, aperturas_descartadas: [{ refirmada: true }] } })
+    const nota = screen.getByRole('status').textContent
+    expect(nota).toContain('no consta que sea anterior al cierre')
+    expect(nota).not.toContain('generada después')
+  })
+
+  it('el documento ya no trae el cierre: sigue el permiso completo, sin "en proceso"', () => {
+    abrir({
+      ...permiso,
+      pdf_cierre_url: null,
+      unificacion: { ...unificacion, aviso: { motivo: 'falta_cierre', detalle: null } },
+    })
+    expect(screen.getByRole('heading', { name: 'Permiso completo' })).toBeInTheDocument()
+    expect(screen.getAllByRole('status')).toHaveLength(1)
+    expect(screen.getByRole('status').textContent).toContain('ya no trae el PDF de cierre')
+    expect(aviso()).toBeNull()
+    expect(enlacesDe(/^Soporte: cierre$/)).toEqual([C])
+  })
+
+  it('cambió la apertura o el cierre: originales y "en proceso"', () => {
+    abrir({ ...permiso, pdf_cierre_url: V })
+    expect(screen.getByRole('status').textContent).toContain('Unificación en proceso')
+    expect(enlaces()).toEqual([A, V])
+    expect(screen.queryByText('Permiso completo')).toBeNull()
+  })
+
+  it('en revisión: muestra el motivo y los originales', () => {
+    abrir({
+      ...permiso,
+      pdf_unificado_url: null,
+      unificacion: { ...unificacion, estado: 'revisar', motivo: 'cierre_completo_ambiguo' },
+    })
+    expect(screen.getByRole('status').textContent).toContain('no se pudo separar')
+    expect(enlaces()).toEqual([A, C])
+  })
+
+  it('cierre de la app anterior: un solo aviso, sin contradecirse', () => {
+    abrir({
+      pdf_url: V, data: cerrado,
+      unificacion: { estado: 'revisar', motivo: 'cierre_app_anterior', apertura: null, cierre: null },
+    })
+    expect(screen.getAllByRole('status')).toHaveLength(1)
+    expect(aviso()).not.toBeNull()
+  })
+})

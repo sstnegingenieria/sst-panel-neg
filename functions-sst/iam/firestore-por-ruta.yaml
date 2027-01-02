@@ -1,0 +1,13 @@
+# Rol propio de permisos-pdf@ en Firestore (reemplaza a roles/datastore.user).
+# Se crea y se asigna con los comandos de docs/pdf-unificado-permisos.md.
+#   datastore.entities.get     leer formularios/{id}, fuera y dentro de la transacción
+#   datastore.entities.update  confirmar la transacción: es un update() (exige que el
+#                              documento exista); un set() pediría además entities.create
+#   datastore.databases.get    abrir y deshacer la transacción
+title: Permisos PDF - Firestore por ruta
+description: Leer y actualizar documentos por ruta. Sin listar, consultar, crear ni borrar.
+stage: GA
+includedPermissions:
+- datastore.databases.get
+- datastore.entities.get
+- datastore.entities.update
