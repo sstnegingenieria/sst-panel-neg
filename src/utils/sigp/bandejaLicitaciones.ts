@@ -20,7 +20,7 @@ import {
 } from '../../types/sigp/licitacion'
 import { avisosSinAtender } from '../../types/sigp/licitacion'
 import type { AvisoFuente } from '../../types/sigp/licitacion'
-import { evaluarVentana, isoLocal } from './ventanaLicitacion'
+import { diasHabilesEntre, evaluarVentana, isoLocal } from './ventanaLicitacion'
 // La misma frase de fecha que usa el cartel de re-publicación: una sola forma
 // de escribir un día en palabras en todo el módulo.
 import { diaEnPalabras } from './republicados'
@@ -750,6 +750,39 @@ export function sinFechaEnElOrigen(l: Pick<Licitacion, 'radar'>): boolean {
   return l.radar?.origen_fecha === 'ninguna'
 }
 
+/** Días hábiles sin fecha de cierre antes de preguntar si sigue abierto. */
+export const DIAS_SIN_FECHA = 10
+
+/** Lo que SECOP muestra cuando la entidad ya cerró la recepción. */
+const FUENTE_YA_CERRO: Partial<Record<EstadoFuenteSecop, string>> = {
+  evaluacion: 'SECOP ya lo muestra en evaluación',
+  seleccionado: 'SECOP ya lo muestra adjudicado',
+}
+
+/**
+ * ¿Hay que preguntar si este proceso sin fecha sigue abierto? Devuelve por qué,
+ * o `null`. No esconde nada: lo mueve a una lista donde una persona decide.
+ *
+ * Quien tiene fecha que lo gobierne (cierre o manifestación) no entra. Después
+ * de «dejar 10 días más» solo manda ese plazo: si no, lo que SECOP muestra en
+ * evaluación volvería a la lista el mismo día.
+ */
+export function motivoSigueAbierto(
+  l: Parameters<typeof fechaQueGobierna>[0]
+    & Partial<Pick<Licitacion, 'creado_en' | 'sin_fecha_revisado'>>,
+  hoy: string,
+): string | null {
+  if (fechaQueGobierna(l).fecha !== null) return null
+  const revisado = l.sin_fecha_revisado?.el?.toDate?.()
+  const yaCerro = l.estado_fuente ? FUENTE_YA_CERRO[l.estado_fuente] : undefined
+  if (!revisado && yaCerro) return yaCerro
+  const desde = revisado ?? l.creado_en?.toDate?.()
+  if (!desde) return null
+  const dias = diasHabilesEntre(isoLocal(desde), hoy)
+  if (dias === null || dias < DIAS_SIN_FECHA) return null
+  return `Lleva ${dias} días hábiles sin fecha de cierre`
+}
+
 /** La fase en la que un proceso YA pasó la puerta de la manifestación. */
 export const FASE_PRESENTACION_OFERTA = 'Presentación de oferta'
 /** La fase de la puerta misma. Si está en `fases_previas`, la puerta existió. */
@@ -1156,6 +1189,8 @@ export interface FilaSinSalida {
 export interface RepartoRadar {
   /** El origen no les dio fecha. Van ARRIBA: nadie puede priorizarlas solo. */
   sinFecha: LicitacionConId[]
+  /** Sin fecha de cierre y con motivo para preguntar: alguien decide. */
+  sigueAbierto: LicitacionConId[]
   /** Lo que todavía se puede trabajar, por fecha de cierre. */
   vigentes: LicitacionConId[]
   /**
@@ -1228,6 +1263,7 @@ export function repartirRadar(
   const revisionGerencia: LicitacionConId[] = []
   const proximos: LicitacionConId[] = []
   const proximosSalieron: LicitacionConId[] = []
+  const sigueAbierto: LicitacionConId[] = []
   for (const l of ls) {
     // Solo baja lo que una PERSONA dijo que no aparece. Lo que está apenas por
     // confirmar se queda en su sitio: la duda no lo esconde.
@@ -1235,6 +1271,7 @@ export function repartirRadar(
       (demasiadoSinPublicar(l.creado_en, hoy) ? proximosSalieron : proximos).push(l)
       continue
     }
+    if (motivoSigueAbierto(l, hoy)) { sigueAbierto.push(l); continue }
     const dudoso = l.radar?.senal === 'obra_con_codigo_ajeno'
       || l.radar?.senal === 'objeto_por_verificar'
     const grande = superaCapacidadNeg(l)
@@ -1257,6 +1294,7 @@ export function repartirRadar(
     else (grande ? sobreCapacidad : dudoso ? porVerificar : vigentes).push(l)
   }
   return {
+    sigueAbierto: sigueAbierto.sort(ordenarZonaPrincipalPrimero),
     proximos: proximos.sort(ordenarZonaPrincipalPrimero),
     proximosSalieron: proximosSalieron.sort(ordenarZonaPrincipalPrimero),
     // Zona principal primero en los tres grupos (4-dic-2026): Bogotá y

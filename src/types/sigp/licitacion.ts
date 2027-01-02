@@ -708,6 +708,12 @@ export interface Licitacion {
   republicacion?: AvisoRepublicacion | null
 
   /**
+   * La última vez que alguien dijo «dejar 10 días más» a un proceso sin fecha
+   * de cierre. Desde ahí se vuelve a contar. Ver `motivoSigueAbierto`.
+   */
+  sin_fecha_revisado?: { por: string; el: Timestamp } | null
+
+  /**
    * Lo que la FUENTE cambió y alguien tiene que ver, en orden: el más reciente
    * primero. Lo escribe la corrida del radar; se guardan los últimos
    * `MAX_AVISOS_FUENTE` y los viejos se caen por el final.
@@ -1483,6 +1489,18 @@ export function patchDescartarLicitacion<TS>(
 
     ...selloTriage(l, actor, ahora),
 
+    ...sello(actor, ahora),
+  }
+}
+
+/** «Dejar 10 días más»: el proceso sin fecha se queda, y desde hoy se recuenta. */
+export function patchDejarSinFecha<TS>(
+  l: DocParaDescartar, actor: ActorLicitacion, ahora: TS,
+) {
+  if (!esLicitacionActiva(l.estado)) return null
+  return {
+    sin_fecha_revisado: { por: actor.uid, el: ahora },
+    ...selloTriage(l, actor, ahora),
     ...sello(actor, ahora),
   }
 }
