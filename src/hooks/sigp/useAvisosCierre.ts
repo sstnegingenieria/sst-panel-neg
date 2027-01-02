@@ -54,6 +54,14 @@ import type { ItemResumen } from '../../utils/sigp/resumenDiario'
 import { ROLES_VE_LICITACIONES } from '../../types/sigp/permisos'
 import type { Rol } from '../../types/sigp/roles'
 
+/** Cuántos días se sigue mostrando un aviso ya leído. */
+export const DIAS_LEIDOS_VISIBLES = 7
+
+/** ¿Se muestra? Lo sin leer siempre; lo leído, mientras sea reciente. */
+const vigenteEnCampana = (a: AvisoEnCampana, ahora: number): boolean =>
+  !a.leido || a.fecha_iso === null
+    || ahora - Date.parse(a.fecha_iso) <= DIAS_LEIDOS_VISIBLES * 86_400_000
+
 /** Un aviso, tal como la campana lo necesita. */
 export interface AvisoEnCampana {
   id: string
@@ -159,6 +167,7 @@ export function useAvisosCierre(): UsoAvisosCierre {
       (snap) => {
         const docs = snap.docs
           .map((d) => normalizarAviso(d.id, d.data() as Record<string, unknown>))
+          .filter((a) => vigenteEnCampana(a, Date.now()))
           // Más reciente primero; los sin fecha al final (no se inventa un orden).
           .sort((a, b) => (b.fecha_iso ?? '').localeCompare(a.fecha_iso ?? ''))
         setAvisos(docs)
