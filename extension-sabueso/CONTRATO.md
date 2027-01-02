@@ -148,6 +148,22 @@ filas sin cerrar nunca el hueco. Lo que faltó viaja en el aviso `hueco`.
 
 Una palabra `vacio` queda COMPLETA: la página respondió y dijo que no hay nada.
 
+### El hueco y el segundo turno
+
+Cada palabra de `cobertura` trae además `cubierta` (se vio hasta su fecha) y
+`queda_hasta_iso` (si no, la publicación más vieja que se alcanzó a ver). Con el
+acuse, la extensión guarda por palabra el tramo que faltó, con sus dos fechas.
+
+El segundo turno del día, si hay huecos, busca **solo esos tramos** usando
+«publicación hasta», y el lote sale con `solo_hueco: true`: no mueve las fechas
+por palabra ni la rotación. Un hueco se borra únicamente cuando quedó cubierto;
+si no alcanzó, se recorta hasta lo más viejo visto. Si una pasada no avanza
+(más de 25 filas que el filtro no puede separar), se conserva marcado y, cuando
+solo quedan de esos, el segundo turno vuelve a ser uno normal.
+
+Los límites no cambian: cuenta como turno, con el mismo tope de palabras y de
+«Ver más».
+
 ### `sin_novedades` — un turno tranquilo no es una falla
 
 `true` cuando la página respondió bien y TODAS las palabras dijeron «no hay

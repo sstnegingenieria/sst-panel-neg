@@ -144,24 +144,28 @@ export const MAX_FILAS_LOTE = 500
  */
 export const MAX_FICHAS_TURNO = 8
 
+/** Referencia de una selección abreviada de menor cuantía. */
+const MENOR_CUANTIA = /SAMC|(^|[^A-Z])SA[- ]?MC([^A-Z]|$)/
+
+/** El motivo, y a la vez la marca con la que la pantalla las reconoce. */
+export const PIDE_COTIZACION = 'La entidad pide cotización: aún no es proceso'
+
 /**
- * ── EL INTERRUPTOR DE LA FICHA ─────────────────────────────────────────────
- *
- * El lector de fichas de la extensión NUNCA se ha comparado contra una ficha
- * real: su propio contrato lo dice. Mientras eso siga así, la dirección de
- * ejecución sirve para SABER, no para DESCARTAR — un campo leído mal en la
- * página equivocada excluiría un proceso real sin que nadie se entere.
- *
- * Además, la dirección de la ficha suele ser la SEDE de la entidad y no el
- * sitio del trabajo. Con el interruptor en `false`, una zona que sale SOLO de
- * la ficha no decide: entre el piso más bajo y el umbral va a «Por verificar»
- * con lo leído a la vista.
- *
- * Se pone en `true` cuando Giovanny y el relevo hayan comparado al menos 5
- * fichas reales contra la página en la prueba en pantalla. Un solo sitio para
- * cambiarlo, y nada más que cambiar.
+ * La entidad está averiguando precios, no contratando todavía. Desde el
+ * listado: no publica cuantía y la referencia o el objeto lo dicen («SIP»,
+ * «cotización»). «SIP» con cuantía es una dependencia, no una solicitud. Con la
+ * ficha leída, manda su «Tipo de proceso».
  */
-export const LA_FICHA_DECIDE_EL_PISO = false
+export function pideCotizacion(
+  fila: Pick<FilaValida, 'referencia' | 'objeto' | 'cuantia_cop'>,
+  ficha?: Pick<FichaLeida, 'tipo_proceso'>,
+): boolean {
+  const plano = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
+  if (plano(ficha?.tipo_proceso ?? '').includes('SOLICITUD DE INFORMACION')) return true
+  if (fila.cuantia_cop !== null) return false
+  return /(^|[^A-Z])SIP([^A-Z]|$)|COTIZA/.test(plano(fila.referencia))
+    || /SOLICITUD DE (COTIZACION|INFORMACION A (LOS )?PROVEEDORES)/.test(plano(fila.objeto))
+}
 
 /**
  * ── EL OTRO INTERRUPTOR: ¿YA ESTÁ DESPLEGADO EL RADAR QUE ADOPTA? ──────────
@@ -332,6 +336,8 @@ export interface PlanLote {
  * rotativas eso no es cierto.
  */
 export function desdeDelLote(lote: LoteCrudo): string | null {
+  // El turno del hueco mira un tramo viejo, no «desde entonces hasta hoy».
+  if ((lote as { solo_hueco?: unknown }).solo_hueco === true) return null
   if (!Array.isArray(lote.cobertura)) return null
   const fechas = lote.cobertura
     .map(c => (c !== null && typeof c === 'object'
@@ -669,11 +675,21 @@ export function planearLote(
   const renglones: Renglon[] = []
   const vistosEnElLote = new Set<string>()
   let repetidos = 0
-  /** `[notice_uid, prioridad, cuantía]` de los que vale la pena abrir. */
-  const pidenFicha: [string, number, number][] = []
-  const pedir = (fila: FilaValida, prioridad: number) => {
+  /**
+   * Los que vale la pena abrir. Con ocho fichas por turno van primero las
+   * dudas de zona, después los que piden manifestar interés (tres días
+   * hábiles) y al final el resto; dentro de cada grupo, el que cierra antes.
+   * La cuantía no prioriza: los procesos gigantes se comían el cupo.
+   */
+  const pidenFicha: { id: string, grupo: number, cierra: number, cuantia: number }[] = []
+  const pedir = (fila: FilaValida, dudaDeZona: boolean) => {
     if (fila.notice_uid !== null && fichas[fila.notice_uid] === undefined) {
-      pidenFicha.push([fila.notice_uid, prioridad, fila.cuantia_cop ?? 0])
+      pidenFicha.push({
+        id: fila.notice_uid,
+        grupo: dudaDeZona ? 0 : MENOR_CUANTIA.test(fila.referencia.toUpperCase()) ? 1 : 2,
+        cierra: fila.ofertas_iso === null ? Number.MAX_SAFE_INTEGER : Date.parse(fila.ofertas_iso),
+        cuantia: fila.cuantia_cop ?? 0,
+      })
     }
   }
 
@@ -769,7 +785,8 @@ export function planearLote(
     const destinoObjeto: Record<VeredictoObjeto, DestinoFila> = {
       adentro: 'nace', fuera_por_objeto: 'excluido', por_verificar: 'por_verificar',
     }
-    if (l.veredicto !== 'adentro') {
+    const cotiza = pideCotizacion(fila, ficha)
+    if (l.veredicto === 'fuera_por_objeto' || (l.veredicto !== 'adentro' && !cotiza)) {
       renglones.push({
         destino: destinoObjeto[l.veredicto], fila, familia: l.familia,
         es_interventoria: l.es_interventoria, motivo: l.motivo,
@@ -789,9 +806,19 @@ export function planearLote(
     }
     const deDonde = { objeto: 'el objeto', entidad: 'el nombre de la entidad', ficha: 'la ficha' }
     const cuantia = fila.cuantia_cop
-    const dep = zona.departamento !== null
-      && (zona.origen !== 'ficha' || LA_FICHA_DECIDE_EL_PISO)
-      ? zona.departamento : null
+    // La dirección de la ficha suele ser la sede de la entidad: sugiere el
+    // departamento en la fila, pero no decide ni excluye sola.
+    const dep = zona.origen !== 'ficha' ? zona.departamento : null
+
+    if (cotiza) {
+      const fuera = dep !== null
+        && admisionPorZona({ departamento: dep, presupuesto: 0, anio }).zona === 'fuera'
+      renglones.push({
+        ...comun, destino: fuera ? 'excluido' : 'por_verificar',
+        motivo: fuera ? `${dep}: fuera del territorio` : PIDE_COTIZACION,
+      })
+      continue
+    }
 
     if (dep !== null) {
       const adm = admisionPorZona({ departamento: dep, presupuesto: cuantia ?? 0, anio })
@@ -819,7 +846,7 @@ export function planearLote(
         continue
       }
       if (cuantia === null && adm.zona === 'resto') {
-        pedir(fila, 0)
+        pedir(fila, true)
         renglones.push({
           ...comun, destino: 'por_verificar',
           motivo: `${dep} (resto del país): hace falta superar ${millones(umbral)} y el `
@@ -834,7 +861,7 @@ export function planearLote(
       })
       continue
     } else if (cuantia !== null && cuantia <= umbral) {
-      pedir(fila, 0)
+      pedir(fila, true)
       const porque = zona.departamento !== null
         ? `La ficha da una dirección en ${zona.departamento} («${texto(direccion, 120)}»), `
           + 'que suele ser la sede de la entidad: confirme dónde es el trabajo'
@@ -858,7 +885,7 @@ export function planearLote(
       continue
     }
 
-    pedir(fila, 1)
+    pedir(fila, false)
     renglones.push({
       destino: 'nace', fila, familia: l.familia,
       es_interventoria: l.es_interventoria, motivo: null,
@@ -881,9 +908,9 @@ export function planearLote(
     // Primero las dudas de zona; con lo que sobre del cupo, los nuevos, para
     // saber si ya tienen dueño.
     fichas_sugeridas: pidenFicha
-      .sort((a, b) => a[1] - b[1] || b[2] - a[2])
+      .sort((a, b) => a.grupo - b.grupo || a.cierra - b.cierra || a.cuantia - b.cuantia)
       .slice(0, Math.max(0, MAX_FICHAS_TURNO - Object.keys(fichas).length))
-      .map(([id]) => id),
+      .map(p => p.id),
     rechazado: false, motivo_rechazo: null,
     resumen: frase(p),
     // Solo es «sin novedades» si además no llegó NINGUNA fila: un lote con

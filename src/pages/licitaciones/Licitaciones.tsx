@@ -39,7 +39,8 @@ import { avisarLimitacionMipyme, probabilidadSorteo } from '../../utils/sigp/sem
 import { avisoPorObjeto } from '../../utils/sigp/filtroObjeto'
 import { anioDeHoy } from '../../utils/sigp/secopMapeo'
 import type { MotivoDescarte, ProcedenciaRadar } from '../../types/sigp/licitacion'
-import { EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO } from '../../utils/sigp/puertaLote'
+import { EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO, PIDE_COTIZACION } from '../../utils/sigp/puertaLote'
+import { LEIDA_POR_EL_BUSCADOR } from '../../utils/sigp/puertaEscritura'
 import ModalDescartar from '../../components/sigp/licitaciones/ModalDescartar'
 import ModalAdmitir from '../../components/sigp/licitaciones/ModalAdmitir'
 import type { FechasFormulario } from '../../components/sigp/licitaciones/ModalAdmitir'
@@ -1221,6 +1222,8 @@ function Fila({
   onSubir, onLiberar, onAdmitir, onDescartar, onManifestacion, onConfirmarSecop, ocupado,
 }: FilaProps) {
   const [fechaManif, setFechaManif] = useState('')
+  // Una solicitud de cotización aún no es proceso: sin semáforo.
+  const esCotizacion = l.puerta?.motivo_duda === PIDE_COTIZACION
   const sinOfertas = sinOfertasAun(l, hoy)
   // En pliego confirmado la manifestación todavía no abre: no hay qué verificar.
   const situacionSecop = situacionEnSecop(l, hoy)
@@ -1264,9 +1267,11 @@ function Fila({
         {l.consecutivo && (
           <span className="font-mono text-xs text-gray-500">{l.numero_proceso}</span>
         )}
-        <span className={`px-2 py-0.5 rounded text-[11px] font-semibold ${SEMAFORO_CHIP[l.semaforo]}`}>
-          {l.semaforo}
-        </span>
+        {!esCotizacion && (
+          <span className={`px-2 py-0.5 rounded text-[11px] font-semibold ${SEMAFORO_CHIP[l.semaforo]}`}>
+            {l.semaforo}
+          </span>
+        )}
         <span className="px-2 py-0.5 rounded text-[11px] bg-gray-100 text-gray-700">
           {ESTADO_LICITACION_LABEL[l.estado]}
         </span>
@@ -1531,6 +1536,11 @@ function Fila({
       {difieren && (
         <p className="mt-1 text-[11px] text-gray-500">
           {`Manda la registrada: ${fManifestacion(manif, manifAbierta)} · Dato abierto: ${fFechaHora(manifAbierta)} (no coincide con la registrada)`}
+        </p>
+      )}
+      {manif && l.manifestacion_registro?.fuente === 'ficha_buscador' && (
+        <p className="mt-1 text-[11px] text-amber-800">
+          {`Fecha de manifestación ${LEIDA_POR_EL_BUSCADOR}`}
         </p>
       )}
       {leidoEn && (

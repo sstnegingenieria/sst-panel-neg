@@ -129,10 +129,11 @@ export function leerFicha(doc, idSecop, ahora = new Date()) {
       objeto: valorDe(lista, /^(descripcion|objeto( del (contrato|proceso))?)\s*:?$/),
       codigos_unspsc: [...unspsc],
       limitado_mipyme: leerLimitacion(doc, lista),
-      direccion_ejecucion: valorDe(lista, /(direccion|lugar) de ejecucion/),
+      // Desde el principio: «¿Permitir visitas al lugar de ejecución?» no es la dirección.
+      direccion_ejecucion: valorDe(lista, /^(direccion|lugar) de ejecucion/),
       tipo_proceso: tipoProceso,
       ...leerDueno(lista, tipoProceso !== null, ahora),
-      cierre_iso: fechaDe(lista, /^(fecha (de )?)?presentacion de ofertas\s*:?$/),
+      cierre_iso: fechaDe(lista, /^(fecha (limite )?(de )?)?presentacion de (las )?ofertas\s*:?$/),
       garantias: lista
         .filter((p) => /garantia/.test(plano(p.etiqueta)) && p.valor)
         .map((p) => ({ etiqueta: p.etiqueta, valor: p.valor })),

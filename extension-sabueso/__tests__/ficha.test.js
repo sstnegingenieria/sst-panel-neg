@@ -76,3 +76,19 @@ describe('leerFicha', () => {
     expect(leerFicha(aDocumento('<div class="g-recaptcha"></div>'), 'x')).toEqual({ captcha: true });
   });
 });
+
+describe('ficha · dirección y cierre', () => {
+  const VISITAS = par('¿Permitir visitas al lugar de ejecución?', 'No');
+
+  it('la pregunta de las visitas no tapa la dirección', () => {
+    const dir = 'Transversal 33 Nro. 47 A – 35 Sur Barrio Fátima Bogotá Distrito Capital de Bogotá COLOMBIA';
+    const f = ficha(par('Dirección de ejecución del contrato', dir) + VISITAS);
+    expect(f.direccion_ejecucion).toBe(dir);
+  });
+
+  it.each(['Fecha límite de presentación de ofertas', 'Fecha de presentación de las ofertas'])(
+    'el cierre también sale de «%s»', (etiqueta) => {
+      const f = ficha(par(etiqueta, '14/01/2027 5:00 p. m.'));
+      expect(f.cierre_iso).toBe('2027-01-14T17:00:00-05:00');
+    });
+});

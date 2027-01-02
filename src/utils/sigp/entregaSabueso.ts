@@ -15,10 +15,12 @@ import {
   patchDescartarLicitacion, type Licitacion,
 } from '../../types/sigp/licitacion'
 import {
-  planearLote, indicePorNoticeUid, confirmadosPorElLote, fechasPorActualizar,
+  planearLote, indicePorNoticeUid, confirmadosPorElLote, fechasPorActualizar, PIDE_COTIZACION,
   type DocExistente, type FichasLeidas, type LoteCrudo, type PlanLote, type Renglon,
 } from './puertaLote'
-import { construirLicitacionDePuerta, docIdPuerta } from './puertaEscritura'
+import {
+  construirLicitacionDePuerta, docIdPuerta, LA_FECHA_DE_LA_FICHA_SE_ESCRIBE,
+} from './puertaEscritura'
 import { sinConfirmarEnSecop } from './publicacionSecop'
 import { desmintieronAlBuscador, patchConfirmacionDelBuscador } from './confirmacionBuscador'
 import { isoEnBogota } from './calendarioColombia'
@@ -139,14 +141,16 @@ export async function guardarEntrega(
     const ntc = renglon.fila!.notice_uid!
     const id = docIdPuerta(ntc)
     try {
-      // La fecha de manifestación de la ficha NO se escribe: ese campo del
-      // lector no se ha comparado con una ficha real, y una fecha errada saca
-      // el proceso del Radar.
       const nuevo = construirLicitacionDePuerta({
         renglon,
         admitido_con_duda: false,
         automatico: true,
         precio_ficha: fichas[ntc]?.precio_estimado_cop ?? null,
+        // Una solicitud de cotización no tiene plazo para manifestar.
+        manifestacion_ficha:
+          LA_FECHA_DE_LA_FICHA_SE_ESCRIBE && renglon.motivo !== PIDE_COTIZACION
+            ? fichas[ntc]?.manifestacion_iso ?? null
+            : null,
       }, plan, actor.uid, sello)
       // Con `set` a secas se pisaría lo que ya hubiera: primero se lee.
       const creado = await runTransaction(db, async tx => {

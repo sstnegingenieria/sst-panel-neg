@@ -126,6 +126,25 @@ describe('captcha: esperar y seguir', () => {
     expect(aviso(lote, 'hueco')).toHaveLength(1);
   });
 
+  it('el turno del hueco, reanudado, sigue buscando solo el tramo', async () => {
+    const pedidos = [];
+    let captcha = true;
+    const buscar = async (p, d, hasta) => {
+      pedidos.push([p, !!hasta]);
+      if (captcha) return { estado: 'captcha' };
+      return conFilas(false);
+    };
+    const huecos = { a: { desde_iso: '2026-01-05T08:00:00-05:00', hasta_iso: '2026-01-06T08:00:00-05:00' } };
+    const uno = await ejecutarTurno({ ...base, palabras: ['a'], huecos, pagina: pagina(buscar) });
+    captcha = false;
+    const lote = await ejecutarTurno({
+      ...base, palabras: ['a'], pagina: pagina(buscar), reanudar: structuredClone(uno.estado),
+    });
+    expect(pedidos).toEqual([['a', true], ['a', true]]);
+    expect(lote).toMatchObject({ solo_hueco: true, ok: true });
+    expect(lote.cobertura[0].cubierta).toBe(true);
+  });
+
   it('al tercer captcha del turno ya no espera', async () => {
     const p = { ...base, pagina: pagina(async () => ({ estado: 'captcha' })) };
     const uno = await ejecutarTurno(p);
