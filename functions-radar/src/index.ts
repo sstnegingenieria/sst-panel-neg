@@ -110,7 +110,7 @@ import { avisosAlAsignado } from '../../src/utils/sigp/avisoFuenteAsignado'
 import {
   evaluarVentana, evaluarVolumen, cuantosCrearia, planearEscritura, construirRegistroCorrida,
   indiceAdopcion,
-  marcaSiguiente, sellarParaEscritura, fechasATimestamp, avanzarEstadoRadar,
+  marcaSiguiente, ultimaPublicacion, sellarParaEscritura, fechasATimestamp, avanzarEstadoRadar,
   portafoliosParaRefrescar,
   resolverPorPortafolio, fusionarManifestacionEnPatch, campoEnConflicto,
   resumenLegible, ACTOR_RADAR, ESTADO_RADAR_INICIAL,
@@ -948,7 +948,7 @@ async function corridaDelRadar(): Promise<void> {
     // queda donde está y la próxima corrida vuelve por esta misma ventana —
     // los nacimientos ya escritos no se duplican porque el doc id es
     // determinístico y el refresco es compare-before-write.
-    marcaSiguiente(ventana, true, estado.marca, tramosFallidos),
+    marcaSiguiente(ventana, true, estado.marca, tramosFallidos, ultimaPublicacion(filas)),
     plan.excluidos_por_piso,
     plan.refresco_fuera_de_filtro, plan.nacieron_vencidas, incidentes)
   // Este `set` BORRA `en_curso`: la corrida llegó al final.

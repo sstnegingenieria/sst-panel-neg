@@ -29,7 +29,7 @@ import { resolve } from 'node:path'
 import {
   fusionarManifestacionEnPatch, campoEnConflicto,
   TRAMOS_CORRIDA, corridaIncompleta, fraseCorridaIncompleta,
-  marcaSiguiente, construirRegistroCorrida, avanzarEstadoRadar,
+  marcaSiguiente, ultimaPublicacion, construirRegistroCorrida, avanzarEstadoRadar,
   ESTADO_RADAR_INICIAL,
   type EstadoRadar, type RegistroCorridaRadar,
 } from '../radarCorrida'
@@ -359,5 +359,30 @@ describe('aviso a gerencia de que la corrida no terminó', () => {
 
   it('va a gerencia general y admin', () => {
     expect(ROLES_AVISO_RADAR).toEqual(['gerencia_general', 'admin'])
+  })
+})
+
+describe('con la fuente quieta la ventana no se corre sola', () => {
+  const ventana = { hasta: '2027-01-08' }
+  const filas = [
+    { fecha_de_publicacion_del: '2026-12-22T09:00:00.000' },
+    { fecha_de_publicacion_del: '2026-12-23T10:28:55.970' },
+    {},
+  ]
+
+  it('la marca se queda en la última publicación que vio', () => {
+    expect(ultimaPublicacion(filas)).toBe('2026-12-23')
+    expect(marcaSiguiente(ventana, true, '2027-01-02', [], '2026-12-23')).toBe('2026-12-23')
+  })
+
+  it('con la fuente al día avanza hasta hoy, nunca más allá', () => {
+    expect(marcaSiguiente(ventana, true, '2026-12-23', [], '2027-01-08')).toBe('2027-01-08')
+    expect(marcaSiguiente(ventana, true, '2026-12-23', [], '2027-02-01')).toBe('2027-01-08')
+  })
+
+  it('sin ninguna fila publicada no se mueve', () => {
+    expect(ultimaPublicacion([{}])).toBeNull()
+    expect(marcaSiguiente(ventana, true, '2026-12-23', [], null)).toBe('2026-12-23')
+    expect(marcaSiguiente(ventana, true, null, [], null)).toBe('2027-01-08')
   })
 })

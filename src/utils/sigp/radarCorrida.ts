@@ -1776,19 +1776,41 @@ export function construirRegistroCorrida(
  * clavada, re-leyendo lo mismo para siempre. Y solo avanza si se escribió:
  * una corrida detenida por la guarda no mueve la marca, o el tramo que no
  * entró quedaría saltado sin que nadie lo note.
+ *
+ * Con un tope: la marca no pasa de `publicadoHasta`, la publicación más nueva
+ * que la corrida cosechó. Si la fuente se queda quieta, la ventana no se corre
+ * sola, y cuando vuelva de golpe nada habrá quedado por fuera. Sin filas
+ * publicadas (`null`) la marca se queda donde está.
  */
 export function marcaSiguiente(
   ventana: Pick<VentanaIngesta, 'hasta'>,
   escribio: boolean,
   marcaActual: string | null,
   tramosFallidos: readonly string[] = [],
+  publicadoHasta?: string | null,
 ): string | null {
   if (!escribio) return marcaActual
   // La marca dice «hasta acá está cubierto». Si un tramo se cayó, esta ventana
   // NO quedó cubierta: moverla sería dar por leído lo que nadie leyó, y la
   // siguiente corrida arrancaría más adelante sin volver nunca por lo de hoy.
   if (tramosFallidos.length > 0) return marcaActual
-  return ventana.hasta ?? marcaActual
+  const hasta = ventana.hasta ?? marcaActual
+  if (publicadoHasta === undefined || hasta === null) return hasta
+  if (publicadoHasta === null) return marcaActual ?? hasta
+  return publicadoHasta < hasta ? publicadoHasta : hasta
+}
+
+/** El día de la publicación más nueva de una cosecha, o `null` si no hay. */
+export function ultimaPublicacion(
+  filas: readonly { fecha_de_publicacion_del?: unknown }[],
+): string | null {
+  let max: string | null = null
+  for (const f of filas) {
+    const d = typeof f.fecha_de_publicacion_del === 'string'
+      ? f.fecha_de_publicacion_del.slice(0, 10) : ''
+    if (d !== '' && (max === null || d > max)) max = d
+  }
+  return max
 }
 
 /** ¿Vale la pena guardar el registro de esta corrida? Siempre. */
