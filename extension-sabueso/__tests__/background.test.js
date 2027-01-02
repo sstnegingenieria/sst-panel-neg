@@ -139,13 +139,12 @@ describe('background', () => {
     }
   });
 
-  it('el segundo turno del día busca solo el hueco, sin mover fechas ni rotación', async () => {
+  it('el segundo turno del día va por el hueco y reserva búsquedas para lo de hoy', async () => {
     vi.setSystemTime(new Date('2026-12-28T15:00:00-05:00'));
     const hasta = '2026-12-27T09:00:00-05:00';
     local.datos.dia = '2026-12-28';
     local.datos.turnos = 1;
     local.datos.huecos = { obra: { desde_iso: '2026-12-25T10:00:00-05:00', hasta_iso: hasta } };
-    const { desde_por_palabra, ultimo_turno_iso, rotacion } = structuredClone(local.datos);
     const vistas = [];
     const previa = respuestas.llenarBusqueda;
     respuestas.llenarBusqueda = (a) => { vistas.push([a.palabra, a.hasta]); return previa(); };
@@ -154,14 +153,20 @@ describe('background', () => {
     } finally {
       respuestas.llenarBusqueda = previa;
     }
-    expect(vistas).toEqual([['obra', '27/12/2026 9:01 AM']]);
+    // Nueve palabras de hoy, sin «publicación hasta», y al final la atrasada.
+    expect(vistas).toHaveLength(10);
+    expect(vistas.slice(0, 9).every(([p, h]) => p !== 'obra' && !h)).toBe(true);
+    expect(vistas.at(-1)).toEqual(['obra', '27/12/2026 9:01 AM']);
     const lote = alPanel.at(-1);
-    expect(lote.solo_hueco).toBe(true);
+    expect(lote.solo_hueco).toBe(false);
+    expect(lote.cobertura.filter((c) => c.hueco).map((c) => c.palabra)).toEqual(['obra']);
     // Sin acuse el hueco sigue ahí.
     expect(local.datos.huecos.obra.hasta_iso).toBe(hasta);
     await delPanel({ type: 'NEG_SABUESO_ACUSE_V1', turno_id: lote.turno_id });
-    expect(local.datos.huecos).toEqual({});
-    expect(local.datos).toMatchObject({ desde_por_palabra, ultimo_turno_iso, rotacion });
+    expect(local.datos.huecos.obra).toBeUndefined();
+    // La fecha de «obra» no la mueve el turno del hueco; las de hoy sí avanzan.
+    expect(local.datos.desde_por_palabra.obra).not.toBe(lote.iniciado_en_iso);
+    expect(local.datos.desde_por_palabra[vistas[0][0]]).toBe(lote.iniciado_en_iso);
   });
 
   // Nadie tiene que abrir SECOP ni buscar a mano antes.

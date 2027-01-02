@@ -21,6 +21,7 @@ export function palabrasDelTurno(config, indice = 0) {
   const elegidas = Array.from({ length: cupo }, (_, i) => rotativas[(indice + i) % rotativas.length]);
   return {
     palabras: [...fijas, ...elegidas],
+    rotativas: elegidas,
     siguienteIndice: rotativas.length ? (indice + cupo) % rotativas.length : 0,
   };
 }
