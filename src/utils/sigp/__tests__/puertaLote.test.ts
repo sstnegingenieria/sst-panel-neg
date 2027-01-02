@@ -11,7 +11,7 @@ import { describe, it, expect } from 'vitest'
 import {
   MAX_FILAS_LOTE, noticeUidValido, urlFichaDe, validarFila, noticeUidDeUrl,
   claveEntidadReferencia, indicePorNoticeUid, planearLote,
-  PISO_MINIMO_COP, MAX_FICHAS_TURNO, LA_FICHA_DECIDE_EL_PISO, fechasPorActualizar,
+  PISO_MINIMO_COP, MAX_FICHAS_TURNO, PIDE_COTIZACION, fechasPorActualizar,
   desdeDelLote, fichasDelMensaje,
   type DocExistente, type LoteCrudo, type FichasLeidas, type IndiceBandeja,
 } from '../puertaLote'
@@ -496,7 +496,6 @@ describe('puerta · el plan, fila por fila', () => {
         lote([fila({ cuantia_cop: 30_000_000 })]), BANDEJA_VACIA, medellin)
       expect(conEntidad.renglones[0].departamento).toBe('Cundinamarca')
       // Sola, no decide: ni descarta ni admite hasta el umbral.
-      expect(LA_FICHA_DECIDE_EL_PISO).toBe(false)
       for (const cuantia_cop of [30_000_000, 120_000_000]) {
         const p = planear(lote([fila({ cuantia_cop, entidad: SIN_LUGAR })]),
           BANDEJA_VACIA, medellin)
@@ -532,7 +531,7 @@ describe('puerta · el plan, fila por fila', () => {
       expect(p.renglones[0].motivo).toContain('varios departamentos')
     })
 
-    it('las fichas: primero la franja sin zona, después los nuevos', () => {
+    it('las fichas: primero la franja sin zona; la cuantía no adelanta a nadie', () => {
       const otra = (n: number, extra: Record<string, unknown>) => fila({
         id_secop: `CO1.NTC.${n}`, referencia_sin_fase: `MC-${n}-2026`, ...extra,
       })
@@ -545,7 +544,69 @@ describe('puerta · el plan, fila por fila', () => {
         otra(5, { cuantia_cop: 600_000_000, ofertas_desde_iso: null }),
       ]), BANDEJA_VACIA)
       expect(p.fichas_sugeridas).toEqual(
-        ['CO1.NTC.2', 'CO1.NTC.1', 'CO1.NTC.4', 'CO1.NTC.3'])
+        ['CO1.NTC.1', 'CO1.NTC.2', 'CO1.NTC.3', 'CO1.NTC.4'])
+    })
+
+    it('entre los nuevos van primero los de menor cuantía y los que cierran antes', () => {
+      const otra = (n: number, referencia: string, cierra: string, cuantia_cop: number) => fila({
+        id_secop: `CO1.NTC.${n}`, referencia, referencia_sin_fase: referencia,
+        ofertas_desde_iso: `${cierra}T12:00:00-05:00`, cuantia_cop,
+      })
+      const p = planear(lote([
+        otra(1, 'LP-001-2026', '2027-01-30', 900_000_000),
+        otra(2, 'LP-002-2026', '2027-01-12', 400_000_000),
+        otra(3, 'PN DIEPO SA MC 003 2027', '2027-01-28', 195_000_000),
+        otra(4, 'SAMC-026-2026', '2027-01-20', 497_000_000),
+      ]), BANDEJA_VACIA)
+      expect(p.fichas_sugeridas).toEqual(
+        ['CO1.NTC.4', 'CO1.NTC.3', 'CO1.NTC.2', 'CO1.NTC.1'])
+    })
+
+    describe('la solicitud de cotización', () => {
+      const sip = (extra: Record<string, unknown> = {}) => fila({
+        referencia: 'PN MECUC SIP 005 2027', referencia_sin_fase: 'PN MECUC SIP 005 2027',
+        entidad: 'POLICIA METROPOLITANA DE CUCUTA', cuantia_cop: null,
+        descripcion: 'MANTENIMIENTO DE TORRES DE COMUNICACIÓN', ...extra,
+      })
+
+      it.each([
+        ['por la referencia SIP sin cuantía', sip()],
+        ['por «cotización» en la referencia', sip({
+          referencia_sin_fase: 'SOLICITUD DE COTIZACIÓN 0107-2026',
+          referencia: 'SOLICITUD DE COTIZACIÓN 0107-2026', entidad: SIN_LUGAR,
+          descripcion: 'MANTENIMIENTO DEL CABLEADO DE LA SECRETARÍA DE HACIENDA',
+        })],
+      ])('%s va a «Por verificar» con su motivo', (_n, f) => {
+        const p = planear(lote([f]), BANDEJA_VACIA)
+        expect(p.por_verificar).toBe(1)
+        expect(p.renglones[0].motivo).toBe(PIDE_COTIZACION)
+        expect(p.fichas_sugeridas).toEqual([])
+      })
+
+      it('la ficha también la delata, aunque la referencia no diga nada', () => {
+        const p = planear(lote([sip({ referencia: '2452026', referencia_sin_fase: '2452026' })]),
+          BANDEJA_VACIA,
+          { 'CO1.NTC.11408169': {
+            direccion_ejecucion: null,
+            tipo_proceso: 'Solicitud de información a los Proveedores',
+          } })
+        expect(p.renglones[0].motivo).toBe(PIDE_COTIZACION)
+      })
+
+      it('«SIP» con cuantía es un proceso, no una solicitud', () => {
+        const p = planear(lote([sip({
+          referencia: 'CMA-SIP-009-2026', referencia_sin_fase: 'CMA-SIP-009-2026',
+          entidad: 'ALCALDIA DE CHIA', cuantia_cop: 85_000_000,
+        })]), BANDEJA_VACIA)
+        expect(p.nuevos).toBe(1)
+      })
+
+      it('lo ajeno sigue saliendo aunque sea una cotización', () => {
+        const p = planear(lote([sip({
+          descripcion: 'ADQUISICIÓN DE EQUIPOS AIRES ACONDICIONADOS PARA LA POLICÍA',
+        })]), BANDEJA_VACIA)
+        expect(p.excluidos).toBe(1)
+      })
     })
 
     it('nunca pide más fichas de las que la extensión lee en un turno', () => {

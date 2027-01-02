@@ -231,7 +231,8 @@ export interface RegistroManifestacion {
   por: string
   /** Cuándo se registró. NO es la fecha límite: esa va en el cronograma. */
   en: Timestamp
-  fuente: 'portal' | 'dato_abierto'
+  /** `ficha_buscador`: la leyó el buscador de la ficha; nadie la ha confirmado. */
+  fuente: 'portal' | 'dato_abierto' | 'ficha_buscador'
 }
 
 /**

@@ -59,7 +59,18 @@ export interface Nacimiento {
   readonly automatico?: boolean
   /** El precio de la ficha; se usa solo si el listado no trae cuantía. */
   readonly precio_ficha?: number | null
+  /** La fecha de manifestación de la ficha. Nace marcada por confirmar. */
+  readonly manifestacion_ficha?: string | null
 }
+
+/**
+ * ¿Se escribe la fecha de manifestación que el buscador lee en la ficha?
+ * Apagado hasta haber comparado cinco fichas contra SECOP: una fecha errada
+ * saca el proceso del Radar.
+ */
+export const LA_FECHA_DE_LA_FICHA_SE_ESCRIBE = false
+
+export const LEIDA_POR_EL_BUSCADOR = 'leída por el buscador: confirma en SECOP'
 
 /**
  * Construye el documento. Tipado CONTRA `Licitacion` a propósito: `setDoc`
@@ -84,6 +95,10 @@ export function construirLicitacionDePuerta(
   }
 
   const porVerificar = n.automatico === true && n.renglon.destino === 'por_verificar'
+  const leida = n.manifestacion_ficha ? new Date(n.manifestacion_ficha) : null
+  const manifestacion = leida !== null && !Number.isNaN(leida.getTime())
+    ? Timestamp.fromDate(leida)
+    : null
 
   // REQUIERE_LECTURA cuando la persona admitió una duda, o siempre por la
   // modalidad que no se pudo leer. Es el motivo que ya existe para «hay que
@@ -140,7 +155,7 @@ export function construirLicitacionDePuerta(
       publicacion: f.publicacion_iso === null
         ? null
         : Timestamp.fromDate(new Date(f.publicacion_iso)),
-      manifestacion: null,
+      manifestacion,
       sorteo: null,
       // El plazo de ofertas del listado: sin uno abierto la fila no llega acá.
       cierre: f.ofertas_iso === null
@@ -153,10 +168,11 @@ export function construirLicitacionDePuerta(
     semaforo_version: s.version,
     semaforo_calculado_en: ahora,
     override_manual: null,
-    // Ninguna fecha de manifestación se escribió, así que no hay procedencia
-    // que registrar. Escribir un registro vacío sería afirmar que alguien la
-    // leyó del portal.
-    manifestacion_registro: null,
+    // Sin fecha no hay procedencia que registrar. Con la de la ficha queda
+    // dicho que nadie la ha confirmado todavía.
+    manifestacion_registro: manifestacion === null
+      ? null
+      : { por: uid, en: ahora, fuente: 'ficha_buscador' },
     // `revision_gerencia` NO se escribe: la regla de `update` lee dentro de ese
     // mapa, y con un `null` guardado rechaza cualquier cambio posterior.
     estado: 'detectada',
