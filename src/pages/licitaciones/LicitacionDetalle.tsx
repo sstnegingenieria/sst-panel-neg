@@ -48,6 +48,8 @@ import {
   clasificarManifestacion, compuertaManifestacion, TEXTO_MANIFESTACION,
   sinOfertasAun, cierreIsoDe, TEXTO_ALCANZABLE, fraseCanceladoEnSecop,
 } from '../../utils/sigp/bandejaLicitaciones'
+import { PIDE_COTIZACION } from '../../utils/sigp/puertaLote'
+import { LEIDA_POR_EL_BUSCADOR } from '../../utils/sigp/puertaEscritura'
 import { pideVerificarSiContinua } from '../../utils/sigp/faseSecop'
 import { SEMAFORO_CHIP } from '../../utils/sigp/bandejaLicitaciones'
 import {
@@ -192,6 +194,8 @@ export default function LicitacionDetalle() {
   const pideFechaManif = situacionManif === 'sin_confirmar'
     || salidas.some(d => !compuertaManifestacion(lic, d).permite)
   const puedeCerrarRevision = cierraRevisionGerenciaUI(user?.rol)
+  const esCotizacion = lic.puerta?.motivo_duda === PIDE_COTIZACION
+  const manifSinConfirmar = lic.manifestacion_registro?.fuente === 'ficha_buscador'
 
   const respuesta = respuestaVigente(lic)
 
@@ -337,9 +341,11 @@ export default function LicitacionDetalle() {
           {lic.consecutivo && (
             <span className="font-mono text-sm text-gray-500">{lic.numero_proceso}</span>
           )}
-          <span className={`px-2 py-0.5 rounded text-xs font-semibold ${SEMAFORO_CHIP[lic.semaforo]}`}>
-            {lic.semaforo}
-          </span>
+          {!esCotizacion && (
+            <span className={`px-2 py-0.5 rounded text-xs font-semibold ${SEMAFORO_CHIP[lic.semaforo]}`}>
+              {lic.semaforo}
+            </span>
+          )}
           <span className="px-2 py-0.5 rounded text-xs bg-gray-100 text-gray-700">
             {ESTADO_LICITACION_LABEL[lic.estado]}
           </span>
@@ -497,6 +503,33 @@ export default function LicitacionDetalle() {
             </section>
           )}
 
+          {manifSinConfirmar && (
+            <section className="bg-amber-50 border border-amber-300 rounded-lg p-4 space-y-2">
+              <h2 className="text-sm font-semibold text-amber-900">
+                {`Manifestación ${fFecha(lic.cronograma.manifestacion)}, ${LEIDA_POR_EL_BUSCADOR}`}
+              </h2>
+              {puedeGestionar && (
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="text-xs text-amber-900">
+                    <span className="block mb-1 font-medium">Fecha límite (del portal)</span>
+                    <input
+                      type="date" value={fechaManif}
+                      onChange={e => setFechaManif(e.target.value)}
+                      className="border border-amber-300 rounded px-2 py-1.5 text-sm bg-white"
+                    />
+                  </label>
+                  <button
+                    disabled={aplicando || fechaManif === ''}
+                    onClick={() => void registrarManifestacion()}
+                    className="text-sm px-3 py-1.5 rounded bg-brand-600 text-white disabled:opacity-50"
+                  >
+                    Confirmar fecha
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+
           {/* ══ v1.2 · LA COMPUERTA DE LA MANIFESTACIÓN ══
               No es un bloqueo moral: falta un DATO, y sin él el aviso de la
               ventana fatal mide contra el cierre, que da más tiempo del que
@@ -642,15 +675,19 @@ export default function LicitacionDetalle() {
           <section className="bg-white border border-gray-300 rounded-lg p-4 space-y-2">
             <h2 className="text-sm font-semibold text-gray-800">Semáforo y ventana</h2>
             <div className="flex flex-wrap gap-2 text-xs">
-              <span className={`px-2 py-0.5 rounded font-semibold ${SEMAFORO_CHIP[lic.semaforo]}`}>
-                {lic.semaforo} · {lic.semaforo_version}
-              </span>
-              {lic.semaforo_motivos.map(m => (
+              {!esCotizacion && (
+                <span className={`px-2 py-0.5 rounded font-semibold ${SEMAFORO_CHIP[lic.semaforo]}`}>
+                  {lic.semaforo} · {lic.semaforo_version}
+                </span>
+              )}
+              {!esCotizacion && lic.semaforo_motivos.map(m => (
                 <span key={m} className="px-2 py-0.5 rounded bg-gray-100 text-gray-700">
                   {MOTIVO_SEMAFORO_LABEL[m]}
                 </span>
               ))}
-              {lic.semaforo_motivos.length === 0 && (
+              {esCotizacion ? (
+                <span className="text-gray-500">{PIDE_COTIZACION}</span>
+              ) : lic.semaforo_motivos.length === 0 && (
                 <span className="text-gray-500">sin banderas</span>
               )}
             </div>

@@ -14,10 +14,13 @@
  * usa la fecha de hoy, como en producción. En las dos se borra de la proyección
  * lo anotado ese día en adelante, para medirlo como si aún no hubiera corrido.
  * El emulador se reinicia entre una medición y otra: la siembra no borra.
+ * Con `--sin-siembra` corre otra vez sobre lo que dejó la corrida anterior: no
+ * puede salir ningún aviso repetido.
  */
 import { initializeApp, getApps } from 'firebase-admin/app'
 import { getFirestore, Timestamp } from 'firebase-admin/firestore'
 import { readFileSync } from 'node:fs'
+import { comparar as compararFotos, fotografiar } from './_segunda'
 import {
   ESTADOS_VIGILADOS, isoEnBogota, planearAviso, planearAvisoManifestacion,
   resolverDestinatarios, proyectarUsuario, proyeccionVacia,
@@ -80,12 +83,17 @@ export async function main(): Promise<void> {
     }
     return ids.length
   }
-  const n = await sembrar('licitaciones', datos.licitaciones)
-  await sembrar('avisos_licitacion', antesDe(datos.avisos, isoEnBogota(new Date())))
-  await sembrar('users', datos.usuarios)
-  await sembrar('configuracion', datos.configuracion)
-  console.log(`sembrado: ${n} licitaciones · ${Object.keys(datos.usuarios).length} usuarios`
-    + ` · ${Object.keys(datos.avisos).length} proyecciones`)
+  if (process.argv.includes('--sin-siembra')) {
+    console.log('sin siembra: corre sobre lo que quedó')
+  } else {
+    const n = await sembrar('licitaciones', datos.licitaciones)
+    await sembrar('avisos_licitacion', antesDe(datos.avisos, isoEnBogota(new Date())))
+    await sembrar('users', datos.usuarios)
+    await sembrar('configuracion', datos.configuracion)
+    console.log(`sembrado: ${n} licitaciones · ${Object.keys(datos.usuarios).length} usuarios`
+      + ` · ${Object.keys(datos.avisos).length} proyecciones`)
+  }
+  const antes = await fotografiar(db, ['licitaciones', 'notificaciones'])
 
   let picoRss = 0
   const muestra = setInterval(() => {
@@ -108,6 +116,7 @@ export async function main(): Promise<void> {
   const estado = (await db.doc('configuracion/obligacion_cierre').get()).data() ?? {}
   const escritos = (await db.collection('notificaciones').get()).docs.map((d) => d.data())
   console.log('\n── CORRIDA ──')
+  console.log(`  cambios: ${compararFotos(antes, await fotografiar(db, ['licitaciones', 'notificaciones']))}`)
   console.log(`  ${murio === null ? 'TERMINÓ' : `MURIÓ: ${String(murio)}`}`)
   console.log(`  segundos: ${segundos.toFixed(1)} de ${TOPE_SEGUNDOS}`)
   console.log(`  pico RSS: ${picoMib.toFixed(0)} de ${TOPE_MIB} MiB`)

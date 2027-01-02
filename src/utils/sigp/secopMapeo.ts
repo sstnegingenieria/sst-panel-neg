@@ -1012,6 +1012,8 @@ export function clasificarProceso(
   contexto?: {
     departamento?: string
     secundarios?: readonly string[]
+    /** Nombre de quien contrata: decide la interventoría del Invías. */
+    entidad?: string
     /**
      * El presupuesto TAL COMO QUEDA EN EL DOCUMENTO (0 ante cualquier
      * problema de lectura). Omitirlo significa «no preguntes por el umbral»,
@@ -1035,7 +1037,9 @@ export function clasificarProceso(
   // todas las ramas. Declararlo junto a su puerta de salida lo dejaría en la
   // zona muerta temporal de `base`: un `const` usado antes de su línea rompe
   // el módulo AL CARGAR, no al llamar, y no hay test que lo vea venir.
-  const objetoLeido = leerObjeto(objeto, { delBuscador: true })
+  const objetoLeido = leerObjeto(objeto, {
+    delBuscador: true, entidad: contexto?.entidad,
+  })
 
   const base = {
     familia, origen_codigo, habria_calificado: false,
@@ -1892,6 +1896,7 @@ export function mapearProceso(
     categoria_unspsc, objeto, terminos,
     {
       departamento,
+      entidad: texto(f, CAMPO_SECOP['entidad.nombre']),
       secundarios: categoriasSecundarias(f),
       presupuesto: presupuesto_para_admision,
     }, negativos)

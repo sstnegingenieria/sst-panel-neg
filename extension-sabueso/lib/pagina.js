@@ -1,5 +1,5 @@
 // Operaciones sobre el DOM del buscador. Se ejecutan dentro de la pestaña.
-import { CAMPOS, ESTADO_PUBLICADO } from './constantes.js';
+import { CAMPOS, CAMPOS_RESERVADOS, ESTADO_PUBLICADO } from './constantes.js';
 import { filasDeResultados, leerResultados } from './parser.js';
 import { detectarCaptcha } from './captcha.js';
 import { fechaParaBuscador, plano, visible } from './texto.js';
@@ -37,14 +37,29 @@ export function enlaceVerMas(doc) {
   );
 }
 
+/**
+ * Vacía los filtros que el turno no llena. Sirve para seguir en el mismo
+ * formulario sin recargar: recargar puede provocar otro captcha.
+ */
+export function limpiarFiltros(doc) {
+  const sobrantes = [CAMPOS.publicacionHasta, CAMPOS.region, ...Object.values(CAMPOS_RESERVADOS)];
+  for (const id of sobrantes) {
+    const el = doc.getElementById(id);
+    if (el?.value) escribirCampo(el, '');
+  }
+  const tipo = doc.getElementById(CAMPOS.tipoProceso);
+  if (tipo?.selectedIndex > 0) escribirCampo(tipo, tipo.options[0].value);
+}
+
 /** Llena el formulario y marca lo que ya estaba en pantalla. El clic lo hace el llamador. */
-export function llenarBusqueda(doc, { palabra, desde, ahora = new Date() }) {
+export function llenarBusqueda(doc, { palabra, desde, hasta, ahora = new Date() }) {
   const faltantes = camposFaltantes(doc);
   if (faltantes.length) return { faltantes };
   const estado = doc.getElementById(CAMPOS.estado);
   escribirCampo(estado, ESTADO_PUBLICADO);
   if (estado.value !== ESTADO_PUBLICADO) return { faltantes: [`${CAMPOS.estado}=${ESTADO_PUBLICADO}`] };
   escribirCampo(doc.getElementById(CAMPOS.publicacionDesde), desde);
+  if (hasta) escribirCampo(doc.getElementById(CAMPOS.publicacionHasta), hasta);
   // Solo lo que todavía recibe ofertas, desde hoy.
   escribirCampo(doc.getElementById(CAMPOS.ofertasDesde), fechaParaBuscador(new Date(ahora)));
   escribirCampo(doc.getElementById(CAMPOS.descripcion), palabra);

@@ -9,7 +9,9 @@
 
 import { describe, it, expect } from 'vitest'
 import { Timestamp } from 'firebase/firestore'
-import { construirLicitacionDePuerta, docIdPuerta } from '../puertaEscritura'
+import {
+  construirLicitacionDePuerta, docIdPuerta, LA_FECHA_DE_LA_FICHA_SE_ESCRIBE,
+} from '../puertaEscritura'
 import { planearLote, indicePorNoticeUid } from '../puertaLote'
 import type { Renglon } from '../puertaLote'
 
@@ -221,5 +223,21 @@ describe('puerta · se niega a construir lo que no debe', () => {
     expect(() => construirLicitacionDePuerta(
       { renglon: malo, admitido_con_duda: false }, PLAN, UID, AHORA))
       .toThrow(/fila válida/)
+  })
+})
+
+describe('puerta · la fecha de manifestación leída en la ficha', () => {
+  it('nace marcada como leída por el buscador, firmada por quien confirma', () => {
+    const d = construirLicitacionDePuerta({
+      renglon: renglonQueNace(), admitido_con_duda: false,
+      manifestacion_ficha: '2027-01-21T18:00:00-05:00',
+    }, PLAN, UID, AHORA)
+    expect(d.cronograma.manifestacion?.toDate().toISOString())
+      .toBe('2027-01-21T23:00:00.000Z')
+    expect(d.manifestacion_registro).toEqual({ por: UID, en: AHORA, fuente: 'ficha_buscador' })
+  })
+
+  it('el interruptor sigue apagado hasta comparar cinco', () => {
+    expect(LA_FECHA_DE_LA_FICHA_SE_ESCRIBE).toBe(false)
   })
 })

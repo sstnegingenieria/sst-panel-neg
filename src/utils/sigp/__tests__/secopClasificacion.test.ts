@@ -1706,10 +1706,10 @@ describe('el filtro por objeto dentro del clasificador — la inversión de orde
     expect(dentro.veredicto).toBe('si')
     expect(dentro.es_interventoria).toBe(true)
 
-    // La de vías la decide una persona: NEG no persigue vías.
+    // La de vías sale: NEG no persigue vías.
     const vial = clasificarProceso(
       'V1.72101500', 'INTERVENTORIA AL MEJORAMIENTO DE LA MALLA VIAL', TERMINOS_NEG)
-    expect(vial.senal).toBe('objeto_por_verificar')
+    expect(vial.senal).toBe('objeto_fuera_de_alcance')
     expect(vial.es_interventoria).toBe(true)
 
     // Y también cuando el proceso se descarta por OTRO motivo: la marca
