@@ -101,6 +101,11 @@ export interface FamiliaAjena {
    * trabajo ni más de `PALABRAS_DE_CABECERA` palabras.
    */
   readonly solo_al_abrir?: boolean
+  /**
+   * Nunca descarta: lo que habría salido queda «por verificar». Y si el objeto
+   * nombra además una familia que sí descarta, manda esa otra.
+   */
+  readonly solo_duda?: boolean
 }
 
 export const FAMILIAS_AJENAS: readonly FamiliaAjena[] = [
@@ -247,12 +252,12 @@ export const FAMILIAS_AJENAS: readonly FamiliaAjena[] = [
 ] as const
 
 /**
- * ── LO QUE SOLO DESCARTA LA PUERTA DEL BUSCADOR ──────────────────────────
+ * ── REGLAS DE ENTRADA ────────────────────────────────────────────────────
  *
- * El radar lee el dato abierto con el código de la entidad, y hay clases con
- * adjudicación probada que se llaman «adquisición de elementos…». La puerta
- * no tiene código: solo el texto del listado. Estas reglas salieron de una
- * lectura real y no cambian lo que el radar clasifica.
+ * Deciden lo que ENTRA hoy: la puerta del buscador y el radar. Nacieron en la
+ * puerta, que no tiene código y solo lee el texto del listado, y pasaron al
+ * radar después de medirlas sobre lo que ya había traído. El aviso sobre los
+ * documentos que ya existen (`avisoPorObjeto`) no las usa.
  */
 export const FAMILIAS_DEL_BUSCADOR: readonly FamiliaAjena[] = [
   {
@@ -269,8 +274,15 @@ export const FAMILIAS_DEL_BUSCADOR: readonly FamiliaAjena[] = [
     nombre: 'acueducto',
     terminos: [
       'LINEA DE CONDUCCION', 'LINEAS DE CONDUCCION', 'TUBERIA IMPULSION',
-      'TUBERIA DE IMPULSION', 'AGUAS LLUVIAS',
+      'TUBERIA DE IMPULSION',
     ],
+  },
+  {
+    // Un canal de aguas lluvias puede ser de la cubierta de una sede.
+    clave: 'aguas_lluvias',
+    nombre: 'aguas lluvias',
+    solo_duda: true,
+    terminos: ['AGUAS LLUVIAS'],
   },
   {
     clave: 'alcantarillado',
@@ -727,6 +739,14 @@ const COMPRA_CON_OBRA: readonly string[] = [
   'E INSTALACION', 'E INSTALAR', 'Y MONTAJE', 'MANO DE OBRA', 'Y OBRAS',
 ] as const
 
+/** Comprar repuestos Y prestar el mantenimiento no es solo una compra. */
+const REPUESTOS_CON_SERVICIO: readonly string[] = [
+  'REPUESTOS Y MANTENIMIENTO', 'Y MANTENIMIENTO PREVENTIVO',
+  'Y SERVICIO DE MANTENIMIENTO', 'Y EL SERVICIO DE MANTENIMIENTO',
+  'Y PRESTACION DEL SERVICIO DE MANTENIMIENTO',
+  'Y PRESTACION DE SERVICIOS DE MANTENIMIENTO',
+] as const
+
 /** Verbos de trabajo que, antes de la frase, le quitan el papel de apertura. */
 const TRABAJO_ANTES: readonly string[] = VERBOS_DE_TRABAJO.filter(
   v => v !== 'OBRA' && v !== 'OBRAS')
@@ -747,12 +767,23 @@ function indiceDeFamilia(norm: string, f: FamiliaAjena): number {
 const VIVIENDA: readonly string[] = ['VIVIENDA', 'VIVIENDAS'] as const
 
 /**
+ * La vivienda es el objeto, y no una más de las cosas que hay que mantener:
+ * «instalaciones policiales, viviendas fiscales y demás» no es vivienda.
+ */
+function indiceViviendaComoObjeto(norm: string): number {
+  const i = primerIndice(norm, VIVIENDA)
+  if (i < 0) return -1
+  const edificio = primerIndice(norm, ANCLAS_EDIFICACION)
+  return edificio >= 0 && edificio < i ? -1 : i
+}
+
+/**
  * Lee el objeto y dice qué hacer con él. Función PURA: mismo texto, misma
  * respuesta, sin fecha, sin configuración y sin red.
  */
 export function leerObjeto(
   objeto: string | null | undefined,
-  /** `delBuscador`: suma las reglas que solo aplica la puerta del buscador. */
+  /** `delBuscador`: suma las reglas de entrada (puerta del buscador y radar). */
   { delBuscador = false }: { delBuscador?: boolean } = {},
 ): LecturaObjeto {
   const familias = delBuscador
@@ -798,23 +829,30 @@ export function leerObjeto(
   let idxFamilia = -1
   for (const f of familias) {
     const i = indiceDeFamilia(norm, f)
-    if (i >= 0 && (idxFamilia < 0 || i < idxFamilia)) {
+    if (i < 0) continue
+    // Una familia que solo deja la duda cede ante cualquiera que sí decide.
+    const manda = familia === null
+      || (familia.solo_duda === true && f.solo_duda !== true)
+      || (familia.solo_duda === f.solo_duda && i < idxFamilia)
+    if (manda) {
       familia = f
       idxFamilia = i
     }
   }
-  if (familia === null) {
-    if (delBuscador && primerIndice(norm, VIVIENDA) >= 0) {
-      return {
-        veredicto: 'por_verificar',
-        familia: null,
-        motivo: 'es vivienda: está por definir si NEG la persigue',
-        es_interventoria: false,
-        ilegible: false,
-      }
+
+  // La vivienda, cuando es el objeto, la mira una persona aunque después se
+  // nombre algo ajeno («mejoramiento de vivienda… saneamiento básico»).
+  const idxVivienda = delBuscador ? indiceViviendaComoObjeto(norm) : -1
+  if (idxVivienda >= 0 && (familia === null || idxVivienda < idxFamilia)) {
+    return {
+      veredicto: 'por_verificar',
+      familia: familia?.clave ?? null,
+      motivo: 'es vivienda: está por definir si NEG la persigue',
+      es_interventoria: false,
+      ilegible: false,
     }
-    return LIMPIO
   }
+  if (familia === null) return LIMPIO
 
   const idxConector = primerIndice(norm, CONECTORES_SUBORDINANTES)
   const idxAncla = primerIndice(norm, ANCLAS_NEG)
@@ -836,14 +874,19 @@ export function leerObjeto(
 
   // 1.b La familia dice qué se contrata: el resto del objeto no la cambia.
   if (familia.sin_rescate === true) {
-    const conObra = familia.clave === 'compras'
-      && primerIndice(norm, COMPRA_CON_OBRA) >= 0
+    const esCompra = familia.clave === 'compras'
+    const conObra = esCompra && primerIndice(norm, COMPRA_CON_OBRA) >= 0
+    const conServicio = esCompra && delBuscador
+      && indiceDePalabra(norm, 'REPUESTOS') >= 0
+      && primerIndice(norm, REPUESTOS_CON_SERVICIO) >= 0
     return {
-      veredicto: conObra ? 'por_verificar' : 'fuera_por_objeto',
+      veredicto: conObra || conServicio ? 'por_verificar' : 'fuera_por_objeto',
       familia: familia.clave,
       motivo: conObra
         ? `es ${familia.nombre} con instalación u obra: hay que leer el alcance`
-        : `fuera del alcance de NEG por objeto: ${familia.nombre}`,
+        : conServicio
+          ? 'compra repuestos y además presta el mantenimiento: hay que leer el alcance'
+          : `fuera del alcance de NEG por objeto: ${familia.nombre}`,
       es_interventoria: false,
       ilegible: false,
     }
@@ -900,6 +943,16 @@ export function leerObjeto(
       veredicto: 'por_verificar',
       familia: familia.clave,
       motivo: `empieza por obra de infraestructura y después habla de ${familia.nombre}: hay que leer el alcance`,
+      es_interventoria: false,
+      ilegible: false,
+    }
+  }
+
+  if (familia.solo_duda === true) {
+    return {
+      veredicto: 'por_verificar',
+      familia: familia.clave,
+      motivo: `habla de ${familia.nombre}: hay que leer el alcance`,
       es_interventoria: false,
       ilegible: false,
     }

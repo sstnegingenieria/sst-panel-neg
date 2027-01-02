@@ -50,7 +50,8 @@ describe('la familia 7212 entra por código', () => {
 
 describe('código ajeno, objeto de obra: a «Por verificar»', () => {
   it.each([
-    ['V1.86141700', SIMIJACA], ['V1.22101500', TORRE], ['V1.72141000', SOGAMOSO],
+    // Sin el «, META»: el departamento del objeto manda y la sacaría por territorio.
+    ['V1.86141700', SIMIJACA], ['V1.22101500', TORRE.replace(', META', '')], ['V1.72141000', SOGAMOSO],
   ])('%s se queda a la vista', (codigo, objeto) => {
     const c = clasificar(codigo, objeto)
     expect(c.senal).toBe('obra_con_codigo_ajeno')
@@ -147,15 +148,16 @@ describe('el botón no mira el código y ya los deja nacer', () => {
 })
 
 describe('el Radar los separa en su propio grupo', () => {
-  it('«obra_con_codigo_ajeno» va a porVerificar y no a vigentes', () => {
+  it('los dudosos, por código o por objeto, van a porVerificar y no a vigentes', () => {
     const doc = (id: string, senal: string) => ({
-      id, estado: 'detectada', entidad: { nombre: 'x', departamento: 'Cundinamarca' },
+      id, numero_proceso: id, estado: 'detectada', entidad: { nombre: 'x', departamento: 'Cundinamarca' },
       cronograma: { cierre: null, publicacion: null, manifestacion: null, sorteo: null },
       radar: { senal, origen_fecha: 'publicacion' },
     }) as unknown as LicitacionConId
     const r = repartirRadar(
-      [doc('a', 'obra_con_codigo_ajeno'), doc('b', 'codigo_en_familia')], '2026-12-29', 8)
-    expect(r.porVerificar.map(l => l.id)).toEqual(['a'])
+      [doc('a', 'obra_con_codigo_ajeno'), doc('b', 'codigo_en_familia'),
+        doc('c', 'objeto_por_verificar')], '2026-12-29', 8)
+    expect(r.porVerificar.map(l => l.id).sort()).toEqual(['a', 'c'])
     expect([...r.vigentes, ...r.noAlcanza.map(x => x.l), ...r.sinFecha].map(l => l.id))
       .toEqual(['b'])
   })

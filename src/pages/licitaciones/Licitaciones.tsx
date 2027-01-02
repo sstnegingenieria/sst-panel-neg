@@ -812,7 +812,7 @@ export default function Licitaciones() {
             />
           ))}
 
-          {/* ── Por verificar: código ajeno, objeto de obra ── */}
+          {/* ── Por verificar: lo que el radar no puede decidir solo ── */}
           {radar.porVerificar.length > 0 && (
             <section className="space-y-2 pt-4">
               <h2 className="text-sm font-semibold text-gray-700">
@@ -820,9 +820,9 @@ export default function Licitaciones() {
                 <span className="ml-2 font-normal text-gray-400">{radar.porVerificar.length}</span>
               </h2>
               <p className="text-xs text-gray-500">
-                La entidad los publicó con un código que no es de NEG, pero el objeto habla de
-                obra en una edificación, una torre de comunicaciones o espacio público. Lee el
-                alcance y admite o descarta.
+                El radar no puede decidir solo: el código es de otra cosa pero el objeto parece
+                obra, o el objeto es dudoso (vivienda, aguas lluvias, compra con instalación o
+                mantenimiento). Lee el alcance y admite o descarta.
               </p>
               {radar.porVerificar.map(l => (
                 <Fila
