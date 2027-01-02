@@ -1237,6 +1237,7 @@ export function repartirRadar(
     }
     const dudoso = l.radar?.senal === 'obra_con_codigo_ajeno'
       || l.puerta?.por_verificar === true
+      || l.radar?.senal === 'objeto_por_verificar'
     const grande = superaCapacidadNeg(l)
     if (sinFechaEnElOrigen(l)) {
       (grande ? sobreCapacidad : dudoso ? porVerificar : sinFecha).push(l)

@@ -818,7 +818,7 @@ export default function Licitaciones() {
             />
           ))}
 
-          {/* ── Por verificar: código ajeno, objeto de obra ── */}
+          {/* ── Por verificar: lo que el radar no puede decidir solo ── */}
           {radar.porVerificar.length > 0 && (
             <section className="space-y-2 pt-4">
               <h2 className="text-sm font-semibold text-gray-700">
@@ -826,9 +826,9 @@ export default function Licitaciones() {
                 <span className="ml-2 font-normal text-gray-400">{radar.porVerificar.length}</span>
               </h2>
               <p className="text-xs text-gray-500">
-                No se pudo decidir solos si son de NEG: el código que puso la entidad es de otra
-                cosa, o el buscador los trajo con la duda que dice cada fila. Lee el alcance y
-                admite o descarta.
+                No se pudo decidir solos si son de NEG: el código es de otra cosa, o el objeto es
+                dudoso (vivienda, aguas lluvias, compra con instalación o mantenimiento). Los del
+                buscador dicen en cada fila la duda. Lee el alcance y admite o descarta.
               </p>
               {radar.porVerificar.map(l => (
                 <Fila

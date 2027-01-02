@@ -51,6 +51,10 @@
  * vías es interventoría —trabajo de oficina técnica— y no la obra de vías
  * que no perseguimos, así que la marca se evalúa ANTES que las familias.
  *
+ * La excepción son las REGLAS DE ENTRADA (`delBuscador`): ahí la interventoría
+ * de vías, agua, saneamiento o restauración ambiental sí sale, porque NEG no
+ * persigue esas obras tampoco vigilándolas. Ver `obraAjenaVigilada`.
+ *
  * **ANDENES SÍ.** `ANDEN`/`SARDINEL`/`BORDILLO` son anclas del oficio, no
  * familia ajena. Un andén se construye junto a una vía y lo dirá el objeto;
  * si `VIA` fuera término de exclusión, los andenes morirían con ella. Por eso
@@ -101,6 +105,11 @@ export interface FamiliaAjena {
    * trabajo ni más de `PALABRAS_DE_CABECERA` palabras.
    */
   readonly solo_al_abrir?: boolean
+  /**
+   * Nunca descarta: lo que habría salido queda «por verificar». Y si el objeto
+   * nombra además una familia que sí descarta, manda esa otra.
+   */
+  readonly solo_duda?: boolean
 }
 
 export const FAMILIAS_AJENAS: readonly FamiliaAjena[] = [
@@ -247,12 +256,12 @@ export const FAMILIAS_AJENAS: readonly FamiliaAjena[] = [
 ] as const
 
 /**
- * ── LO QUE SOLO DESCARTA LA PUERTA DEL BUSCADOR ──────────────────────────
+ * ── REGLAS DE ENTRADA ────────────────────────────────────────────────────
  *
- * El radar lee el dato abierto con el código de la entidad, y hay clases con
- * adjudicación probada que se llaman «adquisición de elementos…». La puerta
- * no tiene código: solo el texto del listado. Estas reglas salieron de una
- * lectura real y no cambian lo que el radar clasifica.
+ * Deciden lo que ENTRA hoy: la puerta del buscador y el radar. Nacieron en la
+ * puerta, que no tiene código y solo lee el texto del listado, y pasaron al
+ * radar después de medirlas sobre lo que ya había traído. El aviso sobre los
+ * documentos que ya existen (`avisoPorObjeto`) no las usa.
  */
 export const FAMILIAS_DEL_BUSCADOR: readonly FamiliaAjena[] = [
   {
@@ -269,14 +278,66 @@ export const FAMILIAS_DEL_BUSCADOR: readonly FamiliaAjena[] = [
     nombre: 'acueducto',
     terminos: [
       'LINEA DE CONDUCCION', 'LINEAS DE CONDUCCION', 'TUBERIA IMPULSION',
-      'TUBERIA DE IMPULSION', 'AGUAS LLUVIAS',
+      'TUBERIA DE IMPULSION',
     ],
+  },
+  {
+    // Un canal de aguas lluvias puede ser de la cubierta de una sede.
+    clave: 'aguas_lluvias',
+    nombre: 'aguas lluvias',
+    solo_duda: true,
+    terminos: ['AGUAS LLUVIAS'],
   },
   {
     clave: 'alcantarillado',
     nombre: 'saneamiento',
     terminos: [
       'OBRAS DE SANEAMIENTO', 'SANEAMIENTO BASICO', 'ALIVIADEROS', 'INTERCEPTORES',
+    ],
+  },
+  {
+    clave: 'planta_tratamiento',
+    nombre: 'plantas de tratamiento',
+    terminos: [
+      'SISTEMA DE TRATAMIENTO DE AGUA', 'TRATAMIENTO DE AGUA POTABLE',
+      'SISTEMA DE AGUA POTABLE',
+    ],
+  },
+  {
+    clave: 'ecosistemas',
+    nombre: 'restauración ambiental',
+    // `RESTAURACION` a secas se llevaría la restauración de una fachada.
+    terminos: [
+      'ACCIONES DE RESTAURACION', 'RESTAURACION ECOLOGICA',
+      'ECOSISTEMAS ESTRATEGICOS', 'REFORESTACION',
+    ],
+  },
+  {
+    // «Áreas intervenidas» es como lo nombra una corporación ambiental, pero
+    // también lo dice cualquier obra: solo deja la duda.
+    clave: 'areas_intervenidas',
+    nombre: 'áreas intervenidas',
+    solo_duda: true,
+    terminos: ['AREAS INTERVENIDAS'],
+  },
+  {
+    clave: 'armamento',
+    nombre: 'armamento',
+    // `ARMAS` queda fuera: «plaza de armas» es obra. Y solo cuenta al abrir:
+    // el «Control de Armas y Municiones» es una dependencia que contrata redes.
+    solo_al_abrir: true,
+    terminos: ['ARMAMENTO', 'MUNICION', 'MUNICIONES'],
+  },
+  {
+    clave: 'bienestar',
+    nombre: 'actividades de bienestar',
+    // «Construcción del centro de bienestar social» es obra: solo cuenta
+    // cuando abre el objeto, sin un verbo de trabajo antes.
+    sin_rescate: true,
+    solo_al_abrir: true,
+    terminos: [
+      'BIENESTAR SOCIAL', 'ACTIVIDADES DE BIENESTAR', 'ACTIVIDAD DE BIENESTAR',
+      'JORNADAS DE BIENESTAR',
     ],
   },
   {
@@ -340,6 +401,75 @@ export const FAMILIAS_DEL_BUSCADOR: readonly FamiliaAjena[] = [
     terminos: ['GUADANA', 'GUADANAS', 'MOTOSIERRA', 'MOTOSIERRAS'],
   },
 ]
+
+/**
+ * ── INTERVENTORÍA DE UNA OBRA QUE NEG NO PERSIGUE ────────────────────────
+ *
+ * Reglas de entrada: la interventoría sigue la suerte de la obra que vigila
+ * cuando esa obra es de vías, agua, saneamiento o restauración ambiental.
+ */
+const FAMILIAS_QUE_ARRASTRAN_INTERVENTORIA: readonly string[] = [
+  'vias', 'acueducto', 'alcantarillado', 'planta_tratamiento', 'ecosistemas',
+] as const
+
+/** Cómo se nombra una obra vial sin decir «vía». Solo junto a interventoría. */
+const VIAL_DE_INTERVENTORIA: readonly string[] = [
+  'RED VIAL', 'INSTITUTO NACIONAL DE VIAS', 'INVIAS', 'SEGUNDA CALZADA',
+  'DOBLE CALZADA', 'CALZADA EXISTENTE', 'TRANSITABILIDAD',
+] as const
+
+/**
+ * «Ruta 7007», «vías 8004A» (código de vía nacional) y «variante … K0+000»
+ * (abscisado). Ni «ruta», ni «variante», ni «corredor» solos dicen nada.
+ */
+const CODIGO_DE_VIA = / (?:RUTAS?|VIAS?) \d{4}[A-Z]?(?= |$)| VARIANTE (?:\S+ ){0,8}K\d+ \d{3}(?= |$)/
+
+/** Quien contrata es el Instituto Nacional de Vías. */
+const ENTIDAD_VIAL: readonly string[] = [
+  'INVIAS', 'INSTITUTO NACIONAL DE VIAS',
+] as const
+
+/**
+ * Lo que vuelve nuestra una obra junto a una vía: se ilumina un viaducto o se
+ * hace el alumbrado de un corredor. Cuenta cuando va ANTES de lo vial.
+ */
+const ALUMBRADO: readonly string[] = [
+  'ALUMBRADO', 'ILUMINACION',
+] as const
+
+const OFICIO_EN_INTERVENTORIA: readonly string[] = [
+  ...ALUMBRADO, 'ELECTRICA', 'ELECTRICAS', 'ELECTRICO', 'ELECTRICOS',
+  'SUBESTACION', 'SUBESTACIONES', 'FIBRA OPTICA',
+  'SEDE', 'SEDES', 'EDIFICIO', 'EDIFICIOS', 'EDIFICACION', 'EDIFICACIONES',
+  'ANDEN', 'ANDENES', 'ESPACIO PUBLICO',
+] as const
+
+/** La familia ajena de la obra vigilada y dónde aparece, o `null`. */
+function obraAjenaVigilada(
+  norm: string, familias: readonly FamiliaAjena[], entidad: string,
+): FamiliaAjena | null {
+  let familia: FamiliaAjena | null = null
+  let idx = -1
+  const anotar = (f: FamiliaAjena, i: number) => {
+    if (i >= 0 && (idx < 0 || i < idx)) { familia = f; idx = i }
+  }
+  for (const f of familias) {
+    if (!FAMILIAS_QUE_ARRASTRAN_INTERVENTORIA.includes(f.clave)) continue
+    anotar(f, primerIndice(norm, f.terminos))
+  }
+  const vias = familias.find(f => f.clave === 'vias') as FamiliaAjena
+  anotar(vias, primerIndice(norm, VIAL_DE_INTERVENTORIA))
+  anotar(vias, ` ${norm} `.search(CODIGO_DE_VIA))
+  // Por la entidad solo cuando el objeto no dijo nada: no tiene posición.
+  if (familia === null
+      && primerIndice(normalizarObjeto(entidad), ENTIDAD_VIAL) >= 0) {
+    familia = vias
+    idx = Number.POSITIVE_INFINITY
+  }
+  if (familia === null) return null
+  const nuestro = primerIndice(norm, OFICIO_EN_INTERVENTORIA)
+  return nuestro >= 0 && nuestro < idx ? null : familia
+}
 
 /**
  * ANCLAS DEL OFICIO DE NEG — EN DOS CLASES
@@ -727,6 +857,14 @@ const COMPRA_CON_OBRA: readonly string[] = [
   'E INSTALACION', 'E INSTALAR', 'Y MONTAJE', 'MANO DE OBRA', 'Y OBRAS',
 ] as const
 
+/** Comprar repuestos Y prestar el mantenimiento no es solo una compra. */
+const REPUESTOS_CON_SERVICIO: readonly string[] = [
+  'REPUESTOS Y MANTENIMIENTO', 'Y MANTENIMIENTO PREVENTIVO',
+  'Y SERVICIO DE MANTENIMIENTO', 'Y EL SERVICIO DE MANTENIMIENTO',
+  'Y PRESTACION DEL SERVICIO DE MANTENIMIENTO',
+  'Y PRESTACION DE SERVICIOS DE MANTENIMIENTO',
+] as const
+
 /** Verbos de trabajo que, antes de la frase, le quitan el papel de apertura. */
 const TRABAJO_ANTES: readonly string[] = VERBOS_DE_TRABAJO.filter(
   v => v !== 'OBRA' && v !== 'OBRAS')
@@ -747,13 +885,28 @@ function indiceDeFamilia(norm: string, f: FamiliaAjena): number {
 const VIVIENDA: readonly string[] = ['VIVIENDA', 'VIVIENDAS'] as const
 
 /**
+ * La vivienda es el objeto, y no una más de las cosas que hay que mantener:
+ * «instalaciones policiales, viviendas fiscales y demás» no es vivienda.
+ */
+function indiceViviendaComoObjeto(norm: string): number {
+  const i = primerIndice(norm, VIVIENDA)
+  if (i < 0) return -1
+  const edificio = primerIndice(norm, ANCLAS_EDIFICACION)
+  return edificio >= 0 && edificio < i ? -1 : i
+}
+
+/**
  * Lee el objeto y dice qué hacer con él. Función PURA: mismo texto, misma
  * respuesta, sin fecha, sin configuración y sin red.
  */
 export function leerObjeto(
   objeto: string | null | undefined,
-  /** `delBuscador`: suma las reglas que solo aplica la puerta del buscador. */
-  { delBuscador = false }: { delBuscador?: boolean } = {},
+  /**
+   * `delBuscador`: suma las reglas de entrada (puerta del buscador y radar).
+   * `entidad`: quién contrata; solo se mira en la interventoría.
+   */
+  { delBuscador = false, entidad = '' }:
+    { delBuscador?: boolean, entidad?: string } = {},
 ): LecturaObjeto {
   const familias = delBuscador
     ? [...FAMILIAS_AJENAS, ...FAMILIAS_DEL_BUSCADOR] : FAMILIAS_AJENAS
@@ -777,15 +930,14 @@ export function leerObjeto(
   // familias primero la descartaría por la obra que vigila, que es justo lo
   // contrario de lo que se decidió.
   if (es_interventoria) {
-    // La de vías no es como las demás: vías no se persiguen, pero la
-    // interventoría sí. La decide una persona.
-    const esVial = delBuscador && familias.some(
-      f => f.clave === 'vias' && primerIndice(norm, f.terminos) >= 0)
-    if (esVial) {
+    // Salvo la que vigila una obra que NEG no persigue (reglas de entrada).
+    const ajena = delBuscador
+      ? obraAjenaVigilada(norm, familias, entidad) : null
+    if (ajena !== null) {
       return {
-        veredicto: 'por_verificar',
-        familia: 'vias',
-        motivo: 'interventoría de obra vial: NEG no persigue vías, revise si interesa',
+        veredicto: 'fuera_por_objeto',
+        familia: ajena.clave,
+        motivo: `interventoría de una obra fuera del alcance de NEG: ${ajena.nombre}`,
         es_interventoria: true,
         ilegible: false,
       }
@@ -798,22 +950,37 @@ export function leerObjeto(
   let idxFamilia = -1
   for (const f of familias) {
     const i = indiceDeFamilia(norm, f)
-    if (i >= 0 && (idxFamilia < 0 || i < idxFamilia)) {
+    if (i < 0) continue
+    // Una familia que solo deja la duda cede ante cualquiera que sí decide.
+    const manda = familia === null
+      || (familia.solo_duda === true && f.solo_duda !== true)
+      || (familia.solo_duda === f.solo_duda && i < idxFamilia)
+    if (manda) {
       familia = f
       idxFamilia = i
     }
   }
-  if (familia === null) {
-    if (delBuscador && primerIndice(norm, VIVIENDA) >= 0) {
-      return {
-        veredicto: 'por_verificar',
-        familia: null,
-        motivo: 'es vivienda: está por definir si NEG la persigue',
-        es_interventoria: false,
-        ilegible: false,
-      }
+
+  // La vivienda, cuando es el objeto, la mira una persona aunque después se
+  // nombre algo ajeno («mejoramiento de vivienda… saneamiento básico»).
+  const idxVivienda = delBuscador ? indiceViviendaComoObjeto(norm) : -1
+  if (idxVivienda >= 0 && (familia === null || idxVivienda < idxFamilia)) {
+    return {
+      veredicto: 'por_verificar',
+      familia: familia?.clave ?? null,
+      motivo: 'es vivienda: está por definir si NEG la persigue',
+      es_interventoria: false,
+      ilegible: false,
     }
-    return LIMPIO
+  }
+  if (familia === null) return LIMPIO
+
+  // El alumbrado de un corredor vial es alumbrado, no vía.
+  if (delBuscador && familia.clave === 'vias') {
+    const idxLuz = primerIndice(norm, ALUMBRADO)
+    if (idxLuz >= 0 && idxLuz < idxFamilia) {
+      return { ...LIMPIO, familia: familia.clave }
+    }
   }
 
   const idxConector = primerIndice(norm, CONECTORES_SUBORDINANTES)
@@ -836,14 +1003,19 @@ export function leerObjeto(
 
   // 1.b La familia dice qué se contrata: el resto del objeto no la cambia.
   if (familia.sin_rescate === true) {
-    const conObra = familia.clave === 'compras'
-      && primerIndice(norm, COMPRA_CON_OBRA) >= 0
+    const esCompra = familia.clave === 'compras'
+    const conObra = esCompra && primerIndice(norm, COMPRA_CON_OBRA) >= 0
+    const conServicio = esCompra && delBuscador
+      && indiceDePalabra(norm, 'REPUESTOS') >= 0
+      && primerIndice(norm, REPUESTOS_CON_SERVICIO) >= 0
     return {
-      veredicto: conObra ? 'por_verificar' : 'fuera_por_objeto',
+      veredicto: conObra || conServicio ? 'por_verificar' : 'fuera_por_objeto',
       familia: familia.clave,
       motivo: conObra
         ? `es ${familia.nombre} con instalación u obra: hay que leer el alcance`
-        : `fuera del alcance de NEG por objeto: ${familia.nombre}`,
+        : conServicio
+          ? 'compra repuestos y además presta el mantenimiento: hay que leer el alcance'
+          : `fuera del alcance de NEG por objeto: ${familia.nombre}`,
       es_interventoria: false,
       ilegible: false,
     }
@@ -900,6 +1072,16 @@ export function leerObjeto(
       veredicto: 'por_verificar',
       familia: familia.clave,
       motivo: `empieza por obra de infraestructura y después habla de ${familia.nombre}: hay que leer el alcance`,
+      es_interventoria: false,
+      ilegible: false,
+    }
+  }
+
+  if (familia.solo_duda === true) {
+    return {
+      veredicto: 'por_verificar',
+      familia: familia.clave,
+      motivo: `habla de ${familia.nombre}: hay que leer el alcance`,
       es_interventoria: false,
       ilegible: false,
     }

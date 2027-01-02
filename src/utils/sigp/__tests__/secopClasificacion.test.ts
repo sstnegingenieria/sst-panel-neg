@@ -382,7 +382,7 @@ describe('las tres CLASES con adjudicación probada (B.1c)', () => {
   it('clase SIN que el léxico diga nada: entra por evidencia, con señal aparte', () => {
     // Los 24 de ferretería pura de 2025: NEG ganó bajo ese código, así que
     // entran; pero el texto no habla de mantenimiento y eso queda marcado.
-    const c = clasificarProceso('V1.31162800', 'ADQUISICION DE ELEMENTOS DE ENCIERRO',
+    const c = clasificarProceso('V1.31162800', 'ELEMENTOS DE ENCIERRO PARA EL CENTRO',
       TERMINOS_NEG, { departamento: 'Cundinamarca' })
     expect(c.veredicto).toBe('si')
     expect(c.senal).toBe('codigo_en_clase_sin_texto')
@@ -390,9 +390,26 @@ describe('las tres CLASES con adjudicación probada (B.1c)', () => {
     expect(c.terminos).toEqual([])
   })
 
+  it('una COMPRA en una clase donde NEG ya ganó no se descarta: queda por verificar', () => {
+    for (const objeto of [
+      'ADQUISICION DE ELEMENTOS DE ENCIERRO',
+      'SUMINISTRO DE FERRETERIA PARA EL MANTENIMIENTO DE LA INFRAESTRUCTURA FISICA',
+    ]) {
+      const c = clasificarProceso('V1.31162800', objeto, TERMINOS_NEG,
+        { departamento: 'Cundinamarca' })
+      expect(c.veredicto, objeto).toBe('probable')
+      expect(c.senal, objeto).toBe('objeto_por_verificar')
+    }
+    // Fuera de esas clases, la misma compra sale.
+    const otra = clasificarProceso('V1.72101500',
+      'SUMINISTRO DE FERRETERIA PARA EL MANTENIMIENTO DE LA INFRAESTRUCTURA FISICA',
+      TERMINOS_NEG, { departamento: 'Cundinamarca' })
+    expect(otra.senal).toBe('objeto_fuera_de_alcance')
+  })
+
   it('clase CON el léxico de acuerdo: señal distinta, para poder separarlos', () => {
     const c = clasificarProceso('V1.31162800',
-      'SUMINISTRO DE FERRETERIA PARA EL MANTENIMIENTO DE LA INFRAESTRUCTURA FISICA',
+      'FERRETERIA PARA EL MANTENIMIENTO DE LA INFRAESTRUCTURA FISICA',
       TERMINOS_NEG, { departamento: 'Cundinamarca' })
     expect(c.veredicto).toBe('si')
     expect(c.senal).toBe('codigo_en_clase_con_texto')
@@ -459,7 +476,7 @@ describe('los que entran por evidencia sin que el texto lo diga', () => {
     ...una('minima_limpia'),
     id_del_proceso: `CO1.REQ.FERR${i}`,
     codigo_principal_de_categoria: 'V1.31162800',
-    descripci_n_del_procedimiento: 'ADQUISICION DE ELEMENTOS DE ENCIERRO PARA EL CENTRO',
+    descripci_n_del_procedimiento: 'ELEMENTOS DE ENCIERRO PARA EL CENTRO',
   })
 
   it('se persisten, con su señal, y el reporte los SEPARA con muestra', () => {
@@ -708,7 +725,6 @@ describe('agregado de la corrida', () => {
       + rep.descartes.texto_vetado
       + rep.descartes.clase_excluida
       + rep.descartes.objeto_fuera_de_alcance
-      + rep.descartes.objeto_por_verificar
       + rep.descartes.fuera_de_territorio).toBe(rep.descartes.total)
     // Y las señales cuadran con los vistos.
     const sumaSenales = Object.values(rep.por_senal).reduce((a, b) => a + b, 0)
@@ -751,7 +767,6 @@ describe('agregado de la corrida', () => {
       + rep.descartes.texto_vetado
       + rep.descartes.clase_excluida
       + rep.descartes.objeto_fuera_de_alcance
-      + rep.descartes.objeto_por_verificar
       + rep.descartes.fuera_de_territorio).toBe(rep.descartes.total)
     expect(rep.procesos_vistos).toBe(rep.procesos + rep.descartes.total)
     const sumaSenales = Object.values(rep.por_senal).reduce((a, b) => a + b, 0)
@@ -1302,7 +1317,8 @@ describe('codigo_en_secundarios — el cajon de menor confianza', () => {
     // NO entre— se cumple igual, y por un motivo más preciso: si algún día la
     // familia 43 se abriera por código, este proceso tendría que seguir fuera.
     expect(c.senal).toBe('objeto_fuera_de_alcance')
-    expect(c.familia_objeto).toBe('computo')
+    // Sale como compra: es la primera familia que el objeto nombra.
+    expect(c.familia_objeto).toBe('compras')
     expect(sePersiste(c.veredicto)).toBe(false)
   })
 
@@ -1613,18 +1629,88 @@ describe('el filtro por objeto dentro del clasificador — la inversión de orde
     expect(equipos.senal).toBe('codigo_fuera_de_familia')
   })
 
-  it('el objeto ilegible no nace, y se distingue del que sí se decidió', () => {
+  it('el objeto ilegible nace en «por verificar», no como un «sí»', () => {
     const c = clasificarProceso('V1.72101500', 'LICITACION PUBLICA', TERMINOS_NEG)
-    expect(c.veredicto).toBe('no')
+    expect(c.veredicto).toBe('probable')
     expect(c.senal).toBe('objeto_por_verificar')
     expect(c.familia_objeto).toBeNull()
   })
 
+  it('la duda sobre el objeto no mete un código ajeno sin una palabra nuestra', () => {
+    const c = clasificarProceso('V1.43211500', 'LICITACION PUBLICA', TERMINOS_NEG)
+    expect(c.veredicto).toBe('no')
+    expect(c.senal).toBe('codigo_fuera_de_familia')
+  })
+
+  const DUDOSOS = [
+    'MEJORAMIENTO DE VIVIENDAS EN EL MUNICIPIO DE CORRALES',
+    'OBRAS DE MEJORAMIENTO DE VIVIENDA CON SANEAMIENTO BASICO PARA FAMILIAS VULNERABLES',
+    'REALIZAR EL MANTENIMIENTO DE CANALES PARA EL MANEJO DE AGUAS LLUVIAS',
+    'SUMINISTRO DE REPUESTOS Y PRESTACION DEL SERVICIO DE MANTENIMIENTO PREVENTIVO Y CORRECTIVO DE LOS EQUIPOS',
+  ]
+  it.each(DUDOSOS)('lo dudoso nace para que alguien lo lea: %s', objeto => {
+    const c = clasificarProceso('V1.72101500', objeto, TERMINOS_NEG)
+    expect(c.veredicto).toBe('probable')
+    expect(c.senal).toBe('objeto_por_verificar')
+  })
+
+  it('las viviendas fiscales, en una lista de instalaciones, no son vivienda', () => {
+    const c = clasificarProceso('V1.72101500',
+      'MANTENIMIENTO DE LAS INSTALACIONES DE LA POLICIA METROPOLITANA, VIVIENDAS FISCALES Y DEMAS UNIDADES',
+      TERMINOS_NEG)
+    expect(c.veredicto).toBe('si')
+    expect(c.senal).toBe('codigo_en_familia')
+  })
+
+  it('las aguas lluvias no tapan una obra nuestra ni rescatan un acueducto', () => {
+    const cubierta = clasificarProceso('V1.72101500',
+      'MANTENIMIENTO DE LA CUBIERTA Y CANALES DE AGUAS LLUVIAS DE LA SEDE', TERMINOS_NEG)
+    expect(cubierta.veredicto).toBe('si')
+    const redes = clasificarProceso('V1.72101500',
+      'CONSTRUCCION DE REDES DE AGUAS LLUVIAS Y LINEA DE CONDUCCION DEL ACUEDUCTO', TERMINOS_NEG)
+    expect(redes.senal).toBe('objeto_fuera_de_alcance')
+  })
+
+  it('las reglas de entrada también descartan en el radar', () => {
+    for (const objeto of [
+      'MEJORAMIENTO DE LA VIA QUE CONDUCE DEL CASCO URBANO A LA VEREDA SALINAS',
+      'SUMINISTRO DE MATERIALES PARA EL MANTENIMIENTO DE LA SEDE',
+    ]) {
+      const c = clasificarProceso('V1.72101500', objeto, TERMINOS_NEG)
+      expect(c.senal, objeto).toBe('objeto_fuera_de_alcance')
+    }
+  })
+
+  it('el departamento que nombra el objeto manda sobre el de la entidad', () => {
+    const contexto = { departamento: 'Distrito Capital de Bogotá', presupuesto: 8_000_000, anio: 2026 }
+    const lejos = clasificarProceso('V1.72101500',
+      'ADECUACION Y MANTENIMIENTO DE LA SEDE DE LA DELEGACION DEPARTAMENTAL DEL CAQUETA',
+      TERMINOS_NEG, contexto)
+    expect(lejos.veredicto).toBe('no')
+    expect(lejos.senal).toBe('fuera_de_territorio')
+    const aqui = clasificarProceso('V1.72101500',
+      'ADECUACION Y MANTENIMIENTO DE LA SEDE PRINCIPAL', TERMINOS_NEG, contexto)
+    expect(aqui.veredicto).toBe('si')
+  })
+
+  it('el departamento del objeto no mete lo que la entidad dejaba afuera', () => {
+    const c = clasificarProceso('V1.72101500',
+      'CERCA ELECTRICA DE LA SEDE DE LA CORPORACION AUTONOMA REGIONAL DEL ALTO MAGDALENA',
+      TERMINOS_NEG, { departamento: 'Huila', presupuesto: 8_000_000, anio: 2026 })
+    expect(c.senal).toBe('fuera_de_territorio')
+  })
+
   it('la interventoría NO la saca el filtro, y queda marcada en toda rama', () => {
     const dentro = clasificarProceso(
-      'V1.72101500', 'INTERVENTORIA AL MEJORAMIENTO DE LA MALLA VIAL', TERMINOS_NEG)
+      'V1.72101500', 'INTERVENTORIA AL MEJORAMIENTO DE LA SEDE', TERMINOS_NEG)
     expect(dentro.veredicto).toBe('si')
     expect(dentro.es_interventoria).toBe(true)
+
+    // La de vías sale: NEG no persigue vías.
+    const vial = clasificarProceso(
+      'V1.72101500', 'INTERVENTORIA AL MEJORAMIENTO DE LA MALLA VIAL', TERMINOS_NEG)
+    expect(vial.senal).toBe('objeto_fuera_de_alcance')
+    expect(vial.es_interventoria).toBe(true)
 
     // Y también cuando el proceso se descarta por OTRO motivo: la marca
     // describe el objeto, no el veredicto.
