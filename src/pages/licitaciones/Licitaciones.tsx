@@ -33,7 +33,7 @@ import {
   ORIGEN_FECHA_LABEL,
   lexicoParticipo, patchAvanzarLicitacion, patchDescartarLicitacion,
   patchCronogramaManual, tieneAsignacionFormal, patchAsignarResponsable,
-  patchRegistrarManifestacion, esLicitacionActiva,
+  patchRegistrarManifestacion, esLicitacionActiva, patchDejarSinFecha,
 } from '../../types/sigp/licitacion'
 import { avisarLimitacionMipyme, probabilidadSorteo } from '../../utils/sigp/semaforo'
 import { avisoPorObjeto } from '../../utils/sigp/filtroObjeto'
@@ -59,7 +59,7 @@ import {
   repartirVencidas, pideVerificarManifestacion, enRevisionDeGerencia, cierreIsoDe,
   fraseCanceladoEnSecop, conAvisosSinAtender,
   sinOfertasAun,
-  fechaEnPalabras, TEXTO_ALCANZABLE, fechaQueGobierna,
+  fechaEnPalabras, TEXTO_ALCANZABLE, fechaQueGobierna, motivoSigueAbierto, DIAS_SIN_FECHA,
 } from '../../utils/sigp/bandejaLicitaciones'
 import type {
   LicitacionConId, SeccionBandeja, NoAlcanza, FiltroAsignacion, FilaVencida,
@@ -206,7 +206,7 @@ export default function Licitaciones() {
     () => repartirRadar(esColaDeEntrada ? filtradas : [], hoy, horasUtilesDia),
     [filtradas, esColaDeEntrada, hoy, horasUtilesDia],
   )
-  const hayEnRadar = radar.sinFecha.length + radar.vigentes.length
+  const hayEnRadar = radar.sinFecha.length + radar.sigueAbierto.length + radar.vigentes.length
     + radar.porVerificar.length + radar.sobreCapacidad.length + radar.noAlcanza.length
   // La sección de «llegaron tarde» también se muestra sin documentos en la
   // cola, cuando la última corrida dejó de crear alguno: la cifra de los que
@@ -450,6 +450,15 @@ export default function Licitaciones() {
       l,
       patchDescartarLicitacion(l, { uid: user.uid }, Timestamp.now(), motivo, nota),
       `${l.numero_proceso} descartado · ${MOTIVO_DESCARTE_LABEL[motivo]}`,
+    )
+  }
+
+  const dejarSinFecha = async (l: LicitacionConId) => {
+    if (!user?.uid) return
+    await persistirTriage(
+      l,
+      patchDejarSinFecha(l, { uid: user.uid }, Timestamp.now()),
+      `${l.numero_proceso} se queda ${DIAS_SIN_FECHA} días hábiles más`,
     )
   }
 
@@ -817,6 +826,33 @@ export default function Licitaciones() {
               ocupado={guardando}
             />
           ))}
+
+          {/* ── Sin fecha de cierre: nada se esconde solo, alguien decide ── */}
+          {radar.sigueAbierto.length > 0 && (
+            <section className="space-y-2 pt-4">
+              <h2 className="text-sm font-semibold text-gray-700">
+                Sin fecha: ¿sigue abierto?
+                <span className="ml-2 font-normal text-gray-400">{radar.sigueAbierto.length}</span>
+              </h2>
+              <p className="text-xs text-gray-500">
+                No tienen fecha de cierre. Míralos en SECOP: descarta los que ya cerraron o
+                déjalos {DIAS_SIN_FECHA} días hábiles más.
+              </p>
+              {radar.sigueAbierto.map(l => (
+                <Fila
+                  key={l.id} l={l} hoy={hoy} horasUtilesDia={horasUtilesDia}
+                  puedeGestionar={puedeGestionar} uidQueMira={user?.uid} enRadar
+                  motivoSinFecha={motivoSigueAbierto(l, hoy)}
+                  onDejarSinFecha={puedeGestionar ? () => dejarSinFecha(l) : undefined}
+                  onConfirmarSecop={puedeGestionar ? r => responderSecop(l, r) : undefined}
+                  onAdmitir={puedeGestionar ? () => setAdmitiendo(l) : undefined}
+                  onDescartar={puedeGestionar ? () => setDescartando(l) : undefined}
+                  onManifestacion={puedeGestionar ? iso => registrarManifestacion(l, iso) : undefined}
+                  ocupado={guardando}
+                />
+              ))}
+            </section>
+          )}
 
           {/* ── Por verificar: lo que el radar no puede decidir solo ── */}
           {radar.porVerificar.length > 0 && (
@@ -1213,6 +1249,9 @@ interface FilaProps {
   /** Responder «¿ya está en SECOP?». */
   onConfirmarSecop?: (r: RespuestaSecop) => void
   onDescartar?: () => void
+  /** Por qué se pregunta si sigue abierto. */
+  motivoSinFecha?: string | null
+  onDejarSinFecha?: () => void
   /** Hay una escritura en vuelo: no se acepta un segundo clic. */
   ocupado?: boolean
 }
@@ -1220,6 +1259,7 @@ interface FilaProps {
 function Fila({
   l, hoy, horasUtilesDia, enCapacidad, atenuada, enRadar, noAlcanza, uidQueMira,
   onSubir, onLiberar, onAdmitir, onDescartar, onManifestacion, onConfirmarSecop, ocupado,
+  motivoSinFecha, onDejarSinFecha,
 }: FilaProps) {
   const [fechaManif, setFechaManif] = useState('')
   // Una solicitud de cotización aún no es proceso: sin semáforo.
@@ -1326,6 +1366,14 @@ function Fila({
               Subir a capacidad
             </button>
           )}
+          {onDejarSinFecha && (
+            <button onClick={onDejarSinFecha} disabled={ocupado}
+              className="px-2.5 py-1 rounded border border-gray-300 text-gray-600 text-xs
+                         font-medium hover:border-brand-600 hover:text-brand-700 disabled:opacity-50"
+              title={`Sigue abierto: se vuelve a preguntar en ${DIAS_SIN_FECHA} días hábiles`}>
+              Dejar {DIAS_SIN_FECHA} días más
+            </button>
+          )}
           {onDescartar && (
             <button onClick={onDescartar} disabled={ocupado}
               className="px-2.5 py-1 rounded border border-gray-300 text-gray-600 text-xs
@@ -1345,6 +1393,9 @@ function Fila({
         </div>
       </div>
 
+      {motivoSinFecha && (
+        <p className="mt-1.5 text-[11px] font-medium text-amber-800">{motivoSinFecha}</p>
+      )}
       <p className="mt-1.5 text-sm text-gray-800 line-clamp-2">{l.objeto || '—'}</p>
       <p className="text-xs text-gray-500">
         {l.entidad.nombre || 'Entidad sin registrar'}
