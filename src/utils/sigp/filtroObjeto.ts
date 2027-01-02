@@ -51,6 +51,10 @@
  * vías es interventoría —trabajo de oficina técnica— y no la obra de vías
  * que no perseguimos, así que la marca se evalúa ANTES que las familias.
  *
+ * La excepción son las REGLAS DE ENTRADA (`delBuscador`): ahí la interventoría
+ * de vías, agua, saneamiento o restauración ambiental sí sale, porque NEG no
+ * persigue esas obras tampoco vigilándolas. Ver `obraAjenaVigilada`.
+ *
  * **ANDENES SÍ.** `ANDEN`/`SARDINEL`/`BORDILLO` son anclas del oficio, no
  * familia ajena. Un andén se construye junto a una vía y lo dirá el objeto;
  * si `VIA` fuera término de exclusión, los andenes morirían con ella. Por eso
@@ -292,6 +296,51 @@ export const FAMILIAS_DEL_BUSCADOR: readonly FamiliaAjena[] = [
     ],
   },
   {
+    clave: 'planta_tratamiento',
+    nombre: 'plantas de tratamiento',
+    terminos: [
+      'SISTEMA DE TRATAMIENTO DE AGUA', 'TRATAMIENTO DE AGUA POTABLE',
+      'SISTEMA DE AGUA POTABLE',
+    ],
+  },
+  {
+    clave: 'ecosistemas',
+    nombre: 'restauración ambiental',
+    // `RESTAURACION` a secas se llevaría la restauración de una fachada.
+    terminos: [
+      'ACCIONES DE RESTAURACION', 'RESTAURACION ECOLOGICA',
+      'ECOSISTEMAS ESTRATEGICOS', 'REFORESTACION',
+    ],
+  },
+  {
+    // «Áreas intervenidas» es como lo nombra una corporación ambiental, pero
+    // también lo dice cualquier obra: solo deja la duda.
+    clave: 'areas_intervenidas',
+    nombre: 'áreas intervenidas',
+    solo_duda: true,
+    terminos: ['AREAS INTERVENIDAS'],
+  },
+  {
+    clave: 'armamento',
+    nombre: 'armamento',
+    // `ARMAS` queda fuera: «plaza de armas» es obra. Y solo cuenta al abrir:
+    // el «Control de Armas y Municiones» es una dependencia que contrata redes.
+    solo_al_abrir: true,
+    terminos: ['ARMAMENTO', 'MUNICION', 'MUNICIONES'],
+  },
+  {
+    clave: 'bienestar',
+    nombre: 'actividades de bienestar',
+    // «Construcción del centro de bienestar social» es obra: solo cuenta
+    // cuando abre el objeto, sin un verbo de trabajo antes.
+    sin_rescate: true,
+    solo_al_abrir: true,
+    terminos: [
+      'BIENESTAR SOCIAL', 'ACTIVIDADES DE BIENESTAR', 'ACTIVIDAD DE BIENESTAR',
+      'JORNADAS DE BIENESTAR',
+    ],
+  },
+  {
     clave: 'servicios_personales',
     nombre: 'servicios de una persona',
     sin_rescate: true,
@@ -352,6 +401,75 @@ export const FAMILIAS_DEL_BUSCADOR: readonly FamiliaAjena[] = [
     terminos: ['GUADANA', 'GUADANAS', 'MOTOSIERRA', 'MOTOSIERRAS'],
   },
 ]
+
+/**
+ * ── INTERVENTORÍA DE UNA OBRA QUE NEG NO PERSIGUE ────────────────────────
+ *
+ * Reglas de entrada: la interventoría sigue la suerte de la obra que vigila
+ * cuando esa obra es de vías, agua, saneamiento o restauración ambiental.
+ */
+const FAMILIAS_QUE_ARRASTRAN_INTERVENTORIA: readonly string[] = [
+  'vias', 'acueducto', 'alcantarillado', 'planta_tratamiento', 'ecosistemas',
+] as const
+
+/** Cómo se nombra una obra vial sin decir «vía». Solo junto a interventoría. */
+const VIAL_DE_INTERVENTORIA: readonly string[] = [
+  'RED VIAL', 'INSTITUTO NACIONAL DE VIAS', 'INVIAS', 'SEGUNDA CALZADA',
+  'DOBLE CALZADA', 'CALZADA EXISTENTE', 'TRANSITABILIDAD',
+] as const
+
+/**
+ * «Ruta 7007», «vías 8004A» (código de vía nacional) y «variante … K0+000»
+ * (abscisado). Ni «ruta», ni «variante», ni «corredor» solos dicen nada.
+ */
+const CODIGO_DE_VIA = / (?:RUTAS?|VIAS?) \d{4}[A-Z]?(?= |$)| VARIANTE (?:\S+ ){0,8}K\d+ \d{3}(?= |$)/
+
+/** Quien contrata es el Instituto Nacional de Vías. */
+const ENTIDAD_VIAL: readonly string[] = [
+  'INVIAS', 'INSTITUTO NACIONAL DE VIAS',
+] as const
+
+/**
+ * Lo que vuelve nuestra una obra junto a una vía: se ilumina un viaducto o se
+ * hace el alumbrado de un corredor. Cuenta cuando va ANTES de lo vial.
+ */
+const ALUMBRADO: readonly string[] = [
+  'ALUMBRADO', 'ILUMINACION',
+] as const
+
+const OFICIO_EN_INTERVENTORIA: readonly string[] = [
+  ...ALUMBRADO, 'ELECTRICA', 'ELECTRICAS', 'ELECTRICO', 'ELECTRICOS',
+  'SUBESTACION', 'SUBESTACIONES', 'FIBRA OPTICA',
+  'SEDE', 'SEDES', 'EDIFICIO', 'EDIFICIOS', 'EDIFICACION', 'EDIFICACIONES',
+  'ANDEN', 'ANDENES', 'ESPACIO PUBLICO',
+] as const
+
+/** La familia ajena de la obra vigilada y dónde aparece, o `null`. */
+function obraAjenaVigilada(
+  norm: string, familias: readonly FamiliaAjena[], entidad: string,
+): FamiliaAjena | null {
+  let familia: FamiliaAjena | null = null
+  let idx = -1
+  const anotar = (f: FamiliaAjena, i: number) => {
+    if (i >= 0 && (idx < 0 || i < idx)) { familia = f; idx = i }
+  }
+  for (const f of familias) {
+    if (!FAMILIAS_QUE_ARRASTRAN_INTERVENTORIA.includes(f.clave)) continue
+    anotar(f, primerIndice(norm, f.terminos))
+  }
+  const vias = familias.find(f => f.clave === 'vias') as FamiliaAjena
+  anotar(vias, primerIndice(norm, VIAL_DE_INTERVENTORIA))
+  anotar(vias, ` ${norm} `.search(CODIGO_DE_VIA))
+  // Por la entidad solo cuando el objeto no dijo nada: no tiene posición.
+  if (familia === null
+      && primerIndice(normalizarObjeto(entidad), ENTIDAD_VIAL) >= 0) {
+    familia = vias
+    idx = Number.POSITIVE_INFINITY
+  }
+  if (familia === null) return null
+  const nuestro = primerIndice(norm, OFICIO_EN_INTERVENTORIA)
+  return nuestro >= 0 && nuestro < idx ? null : familia
+}
 
 /**
  * ANCLAS DEL OFICIO DE NEG — EN DOS CLASES
@@ -783,8 +901,12 @@ function indiceViviendaComoObjeto(norm: string): number {
  */
 export function leerObjeto(
   objeto: string | null | undefined,
-  /** `delBuscador`: suma las reglas de entrada (puerta del buscador y radar). */
-  { delBuscador = false }: { delBuscador?: boolean } = {},
+  /**
+   * `delBuscador`: suma las reglas de entrada (puerta del buscador y radar).
+   * `entidad`: quién contrata; solo se mira en la interventoría.
+   */
+  { delBuscador = false, entidad = '' }:
+    { delBuscador?: boolean, entidad?: string } = {},
 ): LecturaObjeto {
   const familias = delBuscador
     ? [...FAMILIAS_AJENAS, ...FAMILIAS_DEL_BUSCADOR] : FAMILIAS_AJENAS
@@ -808,15 +930,14 @@ export function leerObjeto(
   // familias primero la descartaría por la obra que vigila, que es justo lo
   // contrario de lo que se decidió.
   if (es_interventoria) {
-    // La de vías no es como las demás: vías no se persiguen, pero la
-    // interventoría sí. La decide una persona.
-    const esVial = delBuscador && familias.some(
-      f => f.clave === 'vias' && primerIndice(norm, f.terminos) >= 0)
-    if (esVial) {
+    // Salvo la que vigila una obra que NEG no persigue (reglas de entrada).
+    const ajena = delBuscador
+      ? obraAjenaVigilada(norm, familias, entidad) : null
+    if (ajena !== null) {
       return {
-        veredicto: 'por_verificar',
-        familia: 'vias',
-        motivo: 'interventoría de obra vial: NEG no persigue vías, revise si interesa',
+        veredicto: 'fuera_por_objeto',
+        familia: ajena.clave,
+        motivo: `interventoría de una obra fuera del alcance de NEG: ${ajena.nombre}`,
         es_interventoria: true,
         ilegible: false,
       }
@@ -853,6 +974,14 @@ export function leerObjeto(
     }
   }
   if (familia === null) return LIMPIO
+
+  // El alumbrado de un corredor vial es alumbrado, no vía.
+  if (delBuscador && familia.clave === 'vias') {
+    const idxLuz = primerIndice(norm, ALUMBRADO)
+    if (idxLuz >= 0 && idxLuz < idxFamilia) {
+      return { ...LIMPIO, familia: familia.clave }
+    }
+  }
 
   const idxConector = primerIndice(norm, CONECTORES_SUBORDINANTES)
   const idxAncla = primerIndice(norm, ANCLAS_NEG)

@@ -765,7 +765,7 @@ export function planearLote(
       })
       continue
     }
-    const l = leerObjeto(fila.objeto, { delBuscador: true })
+    const l = leerObjeto(fila.objeto, { delBuscador: true, entidad: fila.entidad })
     const destinoObjeto: Record<VeredictoObjeto, DestinoFila> = {
       adentro: 'nace', fuera_por_objeto: 'excluido', por_verificar: 'por_verificar',
     }

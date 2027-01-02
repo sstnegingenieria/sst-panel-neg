@@ -377,12 +377,12 @@ describe('puerta · el plan, fila por fila', () => {
     expect(p.renglones[0].es_interventoria).toBe(true)
   })
 
-  it('la interventoría de vías la decide una persona', () => {
+  it('la interventoría de vías sale, marcada como interventoría', () => {
     const p = planear(lote([
       fila({ descripcion: 'INTERVENTORIA AL MEJORAMIENTO DE LA MALLA VIAL DEL MUNICIPIO' }),
     ]), BANDEJA_VACIA)
     expect(p.nuevos).toBe(0)
-    expect(p.por_verificar).toBe(1)
+    expect(p.excluidos).toBe(1)
     expect(p.renglones[0].es_interventoria).toBe(true)
   })
 
