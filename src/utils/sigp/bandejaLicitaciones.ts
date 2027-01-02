@@ -15,7 +15,7 @@ import type {
   Timestamp,
 } from '../../types/sigp/licitacion'
 import {
-  ESTADOS_FUENTE_DETENIDOS, esDelRadar, esLicitacionTerminal,
+  ESTADOS_FUENTE_DETENIDOS, esDelRadar, esLicitacionTerminal, llegoSolo,
   ESTADOS_TRAS_PORTERO, tieneAsignacionFormal,
 } from '../../types/sigp/licitacion'
 import { avisosSinAtender } from '../../types/sigp/licitacion'
@@ -135,7 +135,7 @@ export function seccionDe(
   l: Pick<Licitacion, 'estado'>
     & Partial<Pick<Licitacion,
       'radar' | 'migrado' | 'de_prueba' | 'cronograma' | 'fase_actual' | 'estado_fuente'
-      | 'origen' | 'url_proceso' | 'id_secop' | 'confirmacion_secop'>>,
+      | 'origen' | 'url_proceso' | 'id_secop' | 'confirmacion_secop' | 'puerta'>>,
   hoy: string = isoLocal(new Date()),
 ): SeccionBandeja {
   // ── `migrado` SE EVALÚA PRIMERO, y el orden es el cambio (26-dic-2026) ─────
@@ -149,7 +149,7 @@ export function seccionDe(
   if (esLicitacionTerminal(l.estado)) return 'cerradas'
   // Los de `codigo_en_secundarios` entran al Radar NORMAL: la señal sigue en el
   // dato, pero no parte la cola en dos (ver `SECCION_LABEL`).
-  if (l.estado === 'detectada' && esDelRadar(l)) {
+  if (l.estado === 'detectada' && llegoSolo(l)) {
     // ── CANCELADO EN SECOP, antes que vencido (27-dic-2026) ─────────────────
     // Un proceso que la entidad canceló no es trabajable, y el motivo por el
     // que salió de la cola importa: «lo cancelaron» explica más que «nadie lo
@@ -1236,6 +1236,7 @@ export function repartirRadar(
       continue
     }
     const dudoso = l.radar?.senal === 'obra_con_codigo_ajeno'
+      || l.puerta?.por_verificar === true
       || l.radar?.senal === 'objeto_por_verificar'
     const grande = superaCapacidadNeg(l)
     if (sinFechaEnElOrigen(l)) {

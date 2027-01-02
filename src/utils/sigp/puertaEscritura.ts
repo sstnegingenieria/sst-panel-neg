@@ -55,7 +55,22 @@ export interface Nacimiento {
    * sentido en un renglón `por_verificar`.
    */
   readonly admitido_con_duda: boolean
+  /** Entra solo, sin revisión del turno. */
+  readonly automatico?: boolean
+  /** El precio de la ficha; se usa solo si el listado no trae cuantía. */
+  readonly precio_ficha?: number | null
+  /** La fecha de manifestación de la ficha. Nace marcada por confirmar. */
+  readonly manifestacion_ficha?: string | null
 }
+
+/**
+ * ¿Se escribe la fecha de manifestación que el buscador lee en la ficha?
+ * Apagado hasta haber comparado cinco fichas contra SECOP: una fecha errada
+ * saca el proceso del Radar.
+ */
+export const LA_FECHA_DE_LA_FICHA_SE_ESCRIBE = false
+
+export const LEIDA_POR_EL_BUSCADOR = 'leída por el buscador: confirma en SECOP'
 
 /**
  * Construye el documento. Tipado CONTRA `Licitacion` a propósito: `setDoc`
@@ -78,6 +93,12 @@ export function construirLicitacionDePuerta(
   if (f.notice_uid === null) {
     throw new Error('construirLicitacionDePuerta: sin identificador del aviso')
   }
+
+  const porVerificar = n.automatico === true && n.renglon.destino === 'por_verificar'
+  const leida = n.manifestacion_ficha ? new Date(n.manifestacion_ficha) : null
+  const manifestacion = leida !== null && !Number.isNaN(leida.getTime())
+    ? Timestamp.fromDate(leida)
+    : null
 
   // REQUIERE_LECTURA cuando la persona admitió una duda, o siempre por la
   // modalidad que no se pudo leer. Es el motivo que ya existe para «hay que
@@ -112,7 +133,8 @@ export function construirLicitacionDePuerta(
       confirmado_por: uid,
       palabra_origen: f.palabra_origen,
       admitido_con_duda: n.admitido_con_duda,
-      motivo_duda: n.admitido_con_duda ? n.renglon.motivo : null,
+      motivo_duda: n.admitido_con_duda || porVerificar ? n.renglon.motivo : null,
+      ...(n.automatico ? { automatico: true, por_verificar: porVerificar } : {}),
     },
     revisado_por: null,
     revisado_en: null,
@@ -127,13 +149,13 @@ export function construirLicitacionDePuerta(
     objeto: f.objeto,
     categoria_unspsc: null,
     modalidad: 'minima_cuantia',
-    presupuesto_oficial: f.cuantia_cop ?? 0,
+    presupuesto_oficial: f.cuantia_cop ?? n.precio_ficha ?? 0,
     lotes: 1,
     cronograma: {
       publicacion: f.publicacion_iso === null
         ? null
         : Timestamp.fromDate(new Date(f.publicacion_iso)),
-      manifestacion: null,
+      manifestacion,
       sorteo: null,
       // El plazo de ofertas del listado: sin uno abierto la fila no llega acá.
       cierre: f.ofertas_iso === null
@@ -146,11 +168,13 @@ export function construirLicitacionDePuerta(
     semaforo_version: s.version,
     semaforo_calculado_en: ahora,
     override_manual: null,
-    // Ninguna fecha de manifestación se escribió, así que no hay procedencia
-    // que registrar. Escribir un registro vacío sería afirmar que alguien la
-    // leyó del portal.
-    manifestacion_registro: null,
-    revision_gerencia: null,
+    // Sin fecha no hay procedencia que registrar. Con la de la ficha queda
+    // dicho que nadie la ha confirmado todavía.
+    manifestacion_registro: manifestacion === null
+      ? null
+      : { por: uid, en: ahora, fuente: 'ficha_buscador' },
+    // `revision_gerencia` NO se escribe: la regla de `update` lee dentro de ese
+    // mapa, y con un `null` guardado rechaza cualquier cambio posterior.
     estado: 'detectada',
     motivo_descarte: null,
     oferta_neg: null,

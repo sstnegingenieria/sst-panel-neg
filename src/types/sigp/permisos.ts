@@ -480,6 +480,14 @@ export const ROLES_ASIGNA_LICITACION: Rol[] = [
 export const asignaLicitacionUI = (rol: string | undefined) =>
   en(rol, ROLES_ASIGNA_LICITACION)
 
+// El registro de turnos del buscador público y el «deshacer un turno»: revisión
+// del filtro, no trabajo diario. Espejo de la lectura de `turnos_buscador`.
+export const ROLES_REGISTRO_BUSCADOR: Rol[] = [
+  'gerencia_general', 'gerencia_administrativa', 'admin',
+]
+export const veRegistroBuscadorUI = (rol: string | undefined) =>
+  en(rol, ROLES_REGISTRO_BUSCADOR)
+
 // A QUIÉN se le puede asignar un proceso. No es lo mismo que quién asigna:
 // el universo de asignables son los roles que PUEDEN ABRIR el proceso.
 //

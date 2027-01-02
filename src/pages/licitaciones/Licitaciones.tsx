@@ -22,6 +22,7 @@ import {
 } from '../../hooks/sigp/useLicitaciones'
 import {
   gestionaLicitacionesUI, asignaLicitacionUI, esAsignableALicitacion, veVencidosUI,
+  veRegistroBuscadorUI,
 } from '../../types/sigp/permisos'
 import { listarAsignables } from '../../utils/sigp/tareas'
 import type { PersonaAsignable } from '../../utils/sigp/tareas'
@@ -38,6 +39,8 @@ import { avisarLimitacionMipyme, probabilidadSorteo } from '../../utils/sigp/sem
 import { avisoPorObjeto } from '../../utils/sigp/filtroObjeto'
 import { anioDeHoy } from '../../utils/sigp/secopMapeo'
 import type { MotivoDescarte, ProcedenciaRadar } from '../../types/sigp/licitacion'
+import { EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO, PIDE_COTIZACION } from '../../utils/sigp/puertaLote'
+import { LEIDA_POR_EL_BUSCADOR } from '../../utils/sigp/puertaEscritura'
 import ModalDescartar from '../../components/sigp/licitaciones/ModalDescartar'
 import ModalAdmitir from '../../components/sigp/licitaciones/ModalAdmitir'
 import type { FechasFormulario } from '../../components/sigp/licitaciones/ModalAdmitir'
@@ -472,12 +475,15 @@ export default function Licitaciones() {
         </div>
         {puedeGestionar && (
           <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
-          <Link
-            to="/licitaciones/puerta"
-            className="px-4 py-2 rounded-lg border border-brand-600 text-brand-700 hover:bg-brand-50 text-sm font-semibold"
-          >
-            Procesos nuevos del buscador
-          </Link>
+          {(!EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO || veRegistroBuscadorUI(user?.rol)) && (
+            <Link
+              to="/licitaciones/puerta"
+              className="px-4 py-2 rounded-lg border border-brand-600 text-brand-700 hover:bg-brand-50 text-sm font-semibold"
+            >
+              {EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO
+                ? 'Registro del buscador' : 'Procesos nuevos del buscador'}
+            </Link>
+          )}
           <Link
             to="/licitaciones/nueva"
             className="px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold"
@@ -820,9 +826,9 @@ export default function Licitaciones() {
                 <span className="ml-2 font-normal text-gray-400">{radar.porVerificar.length}</span>
               </h2>
               <p className="text-xs text-gray-500">
-                El radar no puede decidir solo: el código es de otra cosa pero el objeto parece
-                obra, o el objeto es dudoso (vivienda, aguas lluvias, compra con instalación o
-                mantenimiento). Lee el alcance y admite o descarta.
+                No se pudo decidir solos si son de NEG: el código es de otra cosa, o el objeto es
+                dudoso (vivienda, aguas lluvias, compra con instalación o mantenimiento). Los del
+                buscador dicen en cada fila la duda. Lee el alcance y admite o descarta.
               </p>
               {radar.porVerificar.map(l => (
                 <Fila
@@ -1216,6 +1222,8 @@ function Fila({
   onSubir, onLiberar, onAdmitir, onDescartar, onManifestacion, onConfirmarSecop, ocupado,
 }: FilaProps) {
   const [fechaManif, setFechaManif] = useState('')
+  // Una solicitud de cotización aún no es proceso: sin semáforo.
+  const esCotizacion = l.puerta?.motivo_duda === PIDE_COTIZACION
   const sinOfertas = sinOfertasAun(l, hoy)
   // En pliego confirmado la manifestación todavía no abre: no hay qué verificar.
   const situacionSecop = situacionEnSecop(l, hoy)
@@ -1259,9 +1267,11 @@ function Fila({
         {l.consecutivo && (
           <span className="font-mono text-xs text-gray-500">{l.numero_proceso}</span>
         )}
-        <span className={`px-2 py-0.5 rounded text-[11px] font-semibold ${SEMAFORO_CHIP[l.semaforo]}`}>
-          {l.semaforo}
-        </span>
+        {!esCotizacion && (
+          <span className={`px-2 py-0.5 rounded text-[11px] font-semibold ${SEMAFORO_CHIP[l.semaforo]}`}>
+            {l.semaforo}
+          </span>
+        )}
         <span className="px-2 py-0.5 rounded text-[11px] bg-gray-100 text-gray-700">
           {ESTADO_LICITACION_LABEL[l.estado]}
         </span>
@@ -1401,6 +1411,12 @@ function Fila({
       )}
 
       {enRadar && l.radar && <Procedencia radar={l.radar} />}
+      {enRadar && l.puerta?.por_verificar && l.puerta.motivo_duda && (
+        <p className="mt-1 px-2 py-0.5 rounded text-[11px] bg-amber-50 text-amber-800
+                      border border-amber-200">
+          Por verificar: {l.puerta.motivo_duda}
+        </p>
+      )}
 
       <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
         {/* Lo que dice la FUENTE (4-dic-2026). Va PRIMERO entre los chips: si
@@ -1520,6 +1536,11 @@ function Fila({
       {difieren && (
         <p className="mt-1 text-[11px] text-gray-500">
           {`Manda la registrada: ${fManifestacion(manif, manifAbierta)} · Dato abierto: ${fFechaHora(manifAbierta)} (no coincide con la registrada)`}
+        </p>
+      )}
+      {manif && l.manifestacion_registro?.fuente === 'ficha_buscador' && (
+        <p className="mt-1 text-[11px] text-amber-800">
+          {`Fecha de manifestación ${LEIDA_POR_EL_BUSCADOR}`}
         </p>
       )}
       {leidoEn && (

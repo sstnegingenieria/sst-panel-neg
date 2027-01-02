@@ -38,6 +38,14 @@ export function fechaParaBuscador(fecha) {
   return `${d.getUTCDate()}/${dos(d.getUTCMonth() + 1)}/${d.getUTCFullYear()} 12:00 AM`;
 }
 
+/** El mismo formato, con la hora: `d/MM/aaaa h:mm PM`. */
+export function fechaHoraParaBuscador(fecha) {
+  const d = new Date(fecha.getTime() - DESFASE_COLOMBIA_MS);
+  const h = d.getUTCHours();
+  return `${d.getUTCDate()}/${dos(d.getUTCMonth() + 1)}/${d.getUTCFullYear()} `
+    + `${h % 12 || 12}:${dos(d.getUTCMinutes())} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
 /** «27/12/2026 3:21 PM (UTC -5 horas)» -> «2026-12-27T15:21:00-05:00»; null si no hay fecha. */
 export function fechaAIso(cruda) {
   const texto = limpiar(cruda);

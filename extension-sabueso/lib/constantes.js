@@ -11,7 +11,7 @@ export const PATRON_PANEL = 'https://sst-panel-neg.vercel.app/*';
 export const CAMPOS = Object.freeze({
   descripcion: 'txtDescription',
   publicacionDesde: 'dtmbPublishDateFrom_txt',
-  publicacionHasta: 'dtmbPublishDateTo_txt', // opcional, no se llena
+  publicacionHasta: 'dtmbPublishDateTo_txt', // solo en el turno del hueco
   // Se llena con la fecha de hoy: deja por fuera lo que sale con «-», que es
   // como se publica un contrato ya hecho.
   ofertasDesde: 'dtmbTendersDeadlineFrom_txt',
@@ -56,8 +56,11 @@ export const ROTATIVAS_POR_TURNO = 2;
 
 // Ventana del primer turno, cuando todavía no hay un turno confirmado.
 export const DIAS_PRIMER_TURNO = 2;
-/** Tras un captcha antes de la primera búsqueda. */
-export const PAUSA_POR_CAPTCHA_MS = 2 * 3600 * 1000;
+// Captcha: la extensión solo espera a la persona. Al tercero del mismo turno,
+// SECOP está pidiendo parar.
+export const MAX_CAPTCHAS_TURNO = 3;
+export const ESPERA_TRAS_CAPTCHA_MS = 10000;
+export const MAX_ESPERA_CAPTCHA_MS = 15 * 60 * 1000;
 
 export const TIPOS = Object.freeze({
   LOTE: 'NEG_SABUESO_LOTE_V1',
@@ -66,4 +69,5 @@ export const TIPOS = Object.freeze({
   CONFIG: 'NEG_SABUESO_CONFIG_V1',
   PEDIR_FICHAS: 'NEG_SABUESO_PEDIR_FICHAS_V1',
   FICHAS: 'NEG_SABUESO_FICHAS_V1',
+  GUARDADO: 'NEG_SABUESO_GUARDADO_V1',
 });
