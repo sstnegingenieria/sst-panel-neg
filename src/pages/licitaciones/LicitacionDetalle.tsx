@@ -59,6 +59,7 @@ import { useConsecutivo } from '../../hooks/sigp/useConsecutivo'
 import { fmtMoney, fmtNum } from '../../utils/sigp/formato'
 import EconomiaLicitacion from '../../components/sigp/licitaciones/EconomiaLicitacion'
 import AdjuntosLicitacion from '../../components/sigp/licitaciones/AdjuntosLicitacion'
+import ProcesosParecidos from '../../components/sigp/licitaciones/ProcesosParecidos'
 import ChecklistRequisitos from '../../components/sigp/licitaciones/ChecklistRequisitos'
 import { useRequisitos } from '../../hooks/sigp/useRequisitos'
 import ModalPresentar from '../../components/sigp/licitaciones/ModalPresentar'
@@ -891,6 +892,9 @@ export default function LicitacionDetalle() {
               )}
             </section>
           )}
+
+          {/* `key`: al saltar a un parecido la sección arranca de cero. */}
+          <ProcesosParecidos key={lic.id} id={lic.id} objeto={lic.objeto} entidad={lic.entidad} />
 
           {/* ── Adjuntos ── */}
           <AdjuntosLicitacion licitacionId={lic.id} puedeSubir={puedeGestionar} />
