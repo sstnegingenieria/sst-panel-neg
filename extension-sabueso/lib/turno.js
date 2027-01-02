@@ -36,8 +36,9 @@ class Alto extends Error {
  *                se ha buscado (o cuando no hay nada guardado).
  * @param desdePorPalabra  { [palabra]: iso } — hasta dónde se cubrió CADA
  *                palabra. Ver el bloque de abajo.
- * @param huecos  { [palabra]: { desde_iso, hasta_iso } } — si viene, el turno
- *                busca solo esos tramos (`palabras` son las que tienen hueco).
+ * @param huecos  { [palabra]: { desde_iso, hasta_iso } } — las palabras de
+ *                `palabras` que estén acá buscan solo ese tramo; las demás, lo
+ *                de siempre.
  * @param reanudar  el `estado` que devolvió un turno pausado por captcha.
  * @returns el lote, o `{ pausado: true, estado }` si hay que esperar a la
  *          persona. `estado` es serializable: el service worker puede dormirse.
@@ -77,13 +78,13 @@ export async function ejecutarTurno({
   const porPalabra = estado.por_palabra;
   /** Desde cuándo le toca a ESTA palabra. Sin registro, la ventana de respaldo. */
   const desdeDe = (palabra) => {
-    const iso = estado.huecos ? estado.huecos[palabra]?.desde_iso : estado.desde_por_palabra[palabra];
+    const iso = estado.huecos?.[palabra]?.desde_iso ?? estado.desde_por_palabra[palabra];
     const d = typeof iso === 'string' ? new Date(iso) : null;
     return d !== null && !Number.isNaN(d.getTime()) ? d : new Date(estado.desde_iso);
   };
   // Un minuto de más: la fila más vieja ya vista puede volver a salir, pero
   // ninguna publicada en ese mismo minuto se queda por fuera.
-  const hastaDe = (palabra) => (estado.huecos
+  const hastaDe = (palabra) => (estado.huecos?.[palabra]
     ? fechaHoraParaBuscador(new Date(Date.parse(estado.huecos[palabra].hasta_iso) + 60000)) : undefined);
   let motivo = null;
 
@@ -113,6 +114,7 @@ export async function ejecutarTurno({
       porPalabra[i] ??= {
         palabra, procesos: [], desde_iso: aIsoColombia(desdePalabra),
         completa: false, vacia: false, cubierta: false, queda_hasta_iso: null, clics: 0,
+        hueco: !!estado.huecos?.[palabra],
       };
       const acumulado = porPalabra[i];
       const guardadas = acumulado.procesos;
@@ -231,9 +233,10 @@ export function cerrarTurno(estado, motivo, fin) {
       procesos: p.procesos.length,
       cubierta: p.cubierta,
       queda_hasta_iso: p.queda_hasta_iso,
+      ...(p.hueco ? { hueco: true } : {}),
     })),
     /** El turno buscó solo lo que había quedado sin ver: no mueve fechas. */
-    solo_hueco: !!estado.huecos,
+    solo_hueco: !!estado.huecos && estado.lista.every((p) => estado.huecos[p]),
     /** La página respondió bien y no había nada nuevo. No es una falla. */
     sin_novedades: sinNovedades,
     procesos,

@@ -7,7 +7,8 @@ import {
   PATRON_PANEL, TIPOS, URL_BUSCADOR, URL_PANEL, urlFicha,
 } from './lib/constantes.js';
 import { palabrasDelTurno } from './lib/palabras.js';
-import { anotarHuecos, palabrasConHueco } from './lib/huecos.js';
+import { anotarCubiertas, armarAtraso, conAtraso } from './lib/atraso.js';
+import { anotarHuecos, repartirTurno } from './lib/huecos.js';
 import { cerrarTurno, ejecutarTurno, MENSAJES } from './lib/turno.js';
 import { aIsoColombia } from './lib/texto.js';
 
@@ -208,7 +209,7 @@ async function iniciarTurno(abrirPestana) {
     const hoy = aIsoColombia(ahora).slice(0, 10);
     const g = await chrome.storage.local.get([
       'dia', 'turnos', 'rotacion', 'ultimo_turno_iso', 'config_palabras', 'desde_por_palabra',
-      'huecos',
+      'huecos', 'atraso',
     ]);
     const turnos = g.dia === hoy ? g.turnos : 0;
     if (turnos >= LIMITES.MAX_TURNOS_DIA) return { ok: false, motivo: 'limite_turnos_dia' };
@@ -216,13 +217,16 @@ async function iniciarTurno(abrirPestana) {
     const tabId = await abrirPestana();
     const automatico = await esAutomatico();
     if (automatico) await chrome.storage.session.set({ tab_secop: tabId });
-    // El segundo turno del día busca solo lo que quedó sin ver, si hay.
-    const conHueco = turnos === 1 ? palabrasConHueco(g.huecos) : [];
-    const { palabras, siguienteIndice } = conHueco.length
-      ? { palabras: conHueco, siguienteIndice: g.rotacion ?? 0 }
-      : palabrasDelTurno(g.config_palabras, g.rotacion ?? 0);
+    // El segundo turno del día va además por lo que quedó sin ver, si hay.
+    const normal = palabrasDelTurno(g.config_palabras, g.rotacion ?? 0);
+    const { palabras, huecos } = turnos === 1
+      ? repartirTurno(g.huecos, normal.palabras, g.desde_por_palabra)
+      : { palabras: normal.palabras, huecos: null };
+    // Las rotativas avanzan solo si de verdad les tocó buscar.
+    const rotacion = normal.rotativas.every((p) => palabras.includes(p))
+      ? normal.siguienteIndice : g.rotacion ?? 0;
     // El turno se cuenta al empezar, aunque falle: así un fallo no invita a insistir.
-    await chrome.storage.local.set({ dia: hoy, turnos: turnos + 1, rotacion: siguienteIndice });
+    await chrome.storage.local.set({ dia: hoy, turnos: turnos + 1, rotacion });
 
     // Respaldo para una palabra que nunca se ha buscado. `ultimo_turno_iso` se
     // conserva porque es lo que tienen las instalaciones que ya venían
@@ -236,8 +240,9 @@ async function iniciarTurno(abrirPestana) {
     return await seguirBusqueda(tabId, { turnos, rotacion: g.rotacion ?? 0 }, {
       palabras,
       desde,
-      desdePorPalabra: g.desde_por_palabra ?? {},
-      huecos: conHueco.length ? g.huecos : null,
+      // En modo de revisión no se guarda nada: el atraso no se gasta ahí.
+      desdePorPalabra: conAtraso(g.desde_por_palabra, automatico ? g.atraso : null, palabras, desde),
+      huecos,
       turnoId: crypto.randomUUID(),
     });
   } finally {
@@ -573,26 +578,33 @@ async function delPanel(m, tabId) {
     if (typeof m.leidos === 'number' && m.leidos !== lote_pendiente.procesos.length) return;
     // La ventana solo avanza cuando el panel confirma un turno completo. El
     // envío manual no es un turno: no mueve fechas.
-    if (lote_pendiente.solo_hueco) {
+    const todas = lote_pendiente.cobertura ?? [];
+    const delHueco = lote_pendiente.solo_hueco ? todas : todas.filter((c) => c.hueco);
+    const deHoy = lote_pendiente.solo_hueco ? [] : todas.filter((c) => !c.hueco);
+    if (delHueco.length) {
       // Lo que se alcanzó a ver quedó guardado aunque el turno se haya cortado.
       const { huecos } = await chrome.storage.local.get('huecos');
       await chrome.storage.local.set({
-        huecos: anotarHuecos(huecos, lote_pendiente.cobertura, { soloHueco: true }),
+        huecos: anotarHuecos(huecos, delHueco, { soloHueco: true }),
       });
-    } else if (lote_pendiente.ok && !lote_pendiente.manual) {
+    }
+    if (!lote_pendiente.solo_hueco && lote_pendiente.ok && !lote_pendiente.manual) {
       // La cobertura avanza PALABRA POR PALABRA, y solo las completas. Una
       // cortada por una falla conserva su fecha vieja; si todavía no tenía una
       // propia se le anota la que usó, para que no herede la del turno.
-      const { desde_por_palabra: previo, huecos } = await chrome.storage.local.get(['desde_por_palabra', 'huecos']);
+      const { desde_por_palabra: previo, huecos, atraso } = await chrome.storage.local.get(
+        ['desde_por_palabra', 'huecos', 'atraso'],
+      );
       const cobertura = { ...(previo ?? {}) };
-      for (const c of lote_pendiente.cobertura ?? []) {
+      for (const c of deHoy) {
         if (c.completa) cobertura[c.palabra] = lote_pendiente.iniciado_en_iso;
         else cobertura[c.palabra] ??= c.desde_iso;
       }
       await chrome.storage.local.set({
         ultimo_turno_iso: lote_pendiente.iniciado_en_iso,
         desde_por_palabra: cobertura,
-        huecos: anotarHuecos(huecos, lote_pendiente.cobertura),
+        huecos: anotarHuecos(huecos, deHoy, { atrasoDesde: atraso?.desde_iso }),
+        ...(atraso ? { atraso: anotarCubiertas(atraso, deHoy) } : {}),
       });
     }
     await quitar('lote_pendiente');
@@ -603,7 +615,15 @@ async function delPanel(m, tabId) {
     const config = {};
     if (Array.isArray(m.palabras_fijas)) config.palabras_fijas = m.palabras_fijas;
     if (Array.isArray(m.palabras_rotativas)) config.palabras_rotativas = m.palabras_rotativas;
-    await chrome.storage.local.set({ config_palabras: config });
+    // Un mensaje que solo trae el atraso no borra las palabras guardadas.
+    if (!m.cubrir_desde_iso || Object.keys(config).length) {
+      await chrome.storage.local.set({ config_palabras: config });
+    }
+    if (m.cubrir_desde_iso) {
+      const { atraso } = await chrome.storage.local.get('atraso');
+      const armado = armarAtraso(atraso, m.cubrir_desde_iso, Date.now());
+      if (armado) await chrome.storage.local.set({ atraso: armado });
+    }
   } else if (m?.type === TIPOS.PEDIR_FICHAS) {
     const respuesta = await leerFichas(m, tabId);
     if (respuesta) await responderFichas(tabId, respuesta);

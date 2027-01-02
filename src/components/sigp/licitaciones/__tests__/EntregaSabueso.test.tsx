@@ -9,6 +9,7 @@ const estado = vi.hoisted(() => ({
   rol: 'operacion_comercial',
   ok: true,
   pedirFichas: false,
+  radarHasta: null as string | null,
   turnos: [] as string[],
   fichas: [] as unknown[],
 }))
@@ -22,6 +23,7 @@ vi.mock('../../../../contexts/AuthContext', () => ({
   useAuth: () => ({ user: { uid: 'u1', nombre: 'Persona', rol: estado.rol } }),
 }))
 vi.mock('../../../../utils/sigp/entregaSabueso', () => ({
+  hastaDondeVioElRadar: async () => estado.radarHasta,
   guardarEntrega: async (
     _db: unknown, lote: { turno_id: string }, _actor: unknown,
     leerFichas: (t: string, ids: string[]) => Promise<unknown>,
@@ -46,7 +48,7 @@ const lote = { type: 'NEG_SABUESO_LOTE_V1', turno_id: 't1', procesos: [{}, {}] }
 
 beforeEach(() => {
   Object.assign(estado, {
-    encendido: true, rol: 'operacion_comercial', ok: true, pedirFichas: false,
+    encendido: true, rol: 'operacion_comercial', ok: true, pedirFichas: false, radarHasta: null,
   })
   estado.turnos.length = 0
   estado.fichas.length = 0
@@ -106,6 +108,15 @@ describe('EntregaSabueso', () => {
       { motivo: 'captcha', fichas: { 'CO1.NTC.1': { adjudicado: true } } },
     ])
     expect(tipo('NEG_SABUESO_ACUSE_V1')).toHaveLength(1)
+  })
+
+  it('dice hasta dónde vio el radar antes de avisar que escucha', async () => {
+    estado.radarHasta = '2026-12-23T00:00:00-05:00'
+    render(<EntregaSabueso />)
+    await pausa()
+    expect(enviados.map(m => m.type))
+      .toEqual(['NEG_SABUESO_CONFIG_V1', 'NEG_SABUESO_PANEL_LISTO_V1'])
+    expect(enviados[0].cubrir_desde_iso).toBe('2026-12-23T00:00:00-05:00')
   })
 
   it('no atiende mensajes de otro origen', async () => {

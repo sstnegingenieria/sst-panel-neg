@@ -340,7 +340,8 @@ export function desdeDelLote(lote: LoteCrudo): string | null {
   if ((lote as { solo_hueco?: unknown }).solo_hueco === true) return null
   if (!Array.isArray(lote.cobertura)) return null
   const fechas = lote.cobertura
-    .map(c => (c !== null && typeof c === 'object'
+    // Las palabras que fueron por un tramo atrasado no dicen «desde cuándo hasta hoy».
+    .map(c => (c !== null && typeof c === 'object' && (c as Record<string, unknown>).hueco !== true
       ? (c as Record<string, unknown>).desde_iso : null))
     .filter((d): d is string => typeof d === 'string' && d !== '')
     .sort()

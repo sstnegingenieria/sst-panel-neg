@@ -7,12 +7,12 @@
 // Entregar dos veces el mismo turno no duplica: el id del documento sale del
 // aviso y se lee dentro de la transacción antes de crear.
 import {
-  Timestamp, collection, doc, getDoc, getDocs, query, runTransaction, serverTimestamp, setDoc,
-  where,
+  Timestamp, collection, doc, getDoc, getDocs, limit, orderBy, query, runTransaction,
+  serverTimestamp, setDoc, where,
   type Firestore,
 } from 'firebase/firestore'
 import {
-  patchDescartarLicitacion, type Licitacion,
+  esDelRadar, patchDescartarLicitacion, type Licitacion,
 } from '../../types/sigp/licitacion'
 import {
   planearLote, indicePorNoticeUid, confirmadosPorElLote, fechasPorActualizar, PIDE_COTIZACION,
@@ -25,6 +25,25 @@ import { sinConfirmarEnSecop } from './publicacionSecop'
 import { desmintieronAlBuscador, patchConfirmacionDelBuscador } from './confirmacionBuscador'
 import { isoEnBogota } from './calendarioColombia'
 import type { LicitacionConId } from './bandejaLicitaciones'
+
+/**
+ * El día de la publicación más reciente que el radar SÍ vio, o `null`. Desde ahí
+ * tiene que cubrir el buscador la primera vez: si la fuente del radar lleva días
+ * quieta, lo publicado después no lo ha visto nadie. Lo que trajo el propio
+ * buscador no cuenta, porque diría que ya está al día.
+ */
+export async function hastaDondeVioElRadar(base: Firestore): Promise<string | null> {
+  const s = await getDocs(query(
+    collection(base, 'licitaciones'), orderBy('cronograma.publicacion', 'desc'), limit(100)))
+  for (const d of s.docs) {
+    const l = d.data() as Licitacion
+    const p = l.cronograma?.publicacion
+    if (p && esDelRadar(l) && !l.puerta && !l.de_prueba) {
+      return `${isoEnBogota(p.toDate())}T00:00:00-05:00`
+    }
+  }
+  return null
+}
 
 export const COL_TURNOS = 'turnos_buscador'
 const NOTA_DESHECHO = 'Turno del buscador deshecho'

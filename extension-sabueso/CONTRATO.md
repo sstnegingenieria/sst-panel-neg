@@ -59,7 +59,7 @@ acusar, lo visto **se le suma** (mismo `turno_id`, con `agregadas_a_mano`) en ve
 | `NEG_SABUESO_PANEL_LISTO_V1` | panel → extensión | «ya estoy escuchando» |
 | `NEG_SABUESO_LOTE_V1` | extensión → panel | resultado de un turno |
 | `NEG_SABUESO_ACUSE_V1` | panel → extensión | «lote recibido y guardado» |
-| `NEG_SABUESO_CONFIG_V1` | panel → extensión | lista de palabras (opcional) |
+| `NEG_SABUESO_CONFIG_V1` | panel → extensión | palabras y desde cuándo cubrir (todo opcional) |
 | `NEG_SABUESO_PEDIR_FICHAS_V1` | panel → extensión | pedir fichas (opcional) |
 | `NEG_SABUESO_FICHAS_V1` | extensión → panel | fichas leídas |
 | `NEG_SABUESO_GUARDADO_V1` | panel → extensión | cómo va el guardado (solo modo automático) |
@@ -154,12 +154,21 @@ Cada palabra de `cobertura` trae además `cubierta` (se vio hasta su fecha) y
 `queda_hasta_iso` (si no, la publicación más vieja que se alcanzó a ver). Con el
 acuse, la extensión guarda por palabra el tramo que faltó, con sus dos fechas.
 
-El segundo turno del día, si hay huecos, busca **solo esos tramos** usando
-«publicación hasta», y el lote sale con `solo_hueco: true`: no mueve las fechas
-por palabra ni la rotación. Un hueco se borra únicamente cuando quedó cubierto;
-si no alcanzó, se recorta hasta lo más viejo visto. Si una pasada no avanza
-(más de 25 filas que el filtro no puede separar), se conserva marcado y, cuando
-solo quedan de esos, el segundo turno vuelve a ser uno normal.
+El segundo turno del día, si hay huecos, va por esos tramos usando «publicación
+hasta», **como mucho en 6 de sus 10 búsquedas**: las demás son de palabras del
+turno normal y van primero. En `cobertura`, las del tramo llevan `hueco: true` y
+no mueven la fecha de la palabra; `solo_hueco: true` solo si todas son de tramo.
+Un hueco se borra únicamente cuando quedó cubierto; si no alcanzó, se recorta
+hasta lo más viejo visto. Si una pasada no avanza (más de 25 filas que el filtro
+no puede separar), se conserva marcado y no se insiste en él.
+
+### Lo publicado antes de encender
+
+El panel manda, antes de `PANEL_LISTO`, `NEG_SABUESO_CONFIG_V1` con
+`cubrir_desde_iso`: el día de la publicación más reciente que el radar vio. La
+extensión lo toma **una sola vez** (máximo 30 días atrás) y cada palabra busca
+desde ahí la primera vez que le toca en modo automático. Lo que no quepa queda
+como hueco marcado, que va por delante de los desbordes de cada día.
 
 Los límites no cambian: cuenta como turno, con el mismo tope de palabras y de
 «Ver más».
@@ -231,7 +240,8 @@ Objeto con `codigo` y datos según el caso. Ignorar códigos desconocidos.
 ## 4. `NEG_SABUESO_CONFIG_V1`
 
 ```jsonc
-{ "type": "NEG_SABUESO_CONFIG_V1", "palabras_fijas": ["…"], "palabras_rotativas": ["…"] }
+{ "type": "NEG_SABUESO_CONFIG_V1", "palabras_fijas": ["…"], "palabras_rotativas": ["…"],
+  "cubrir_desde_iso": "2026-01-15T00:00:00-05:00" }
 ```
 
 Reemplaza la configuración guardada. Lista ausente o `palabras_fijas` vacía = valor por

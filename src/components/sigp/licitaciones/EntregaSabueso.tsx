@@ -14,10 +14,13 @@ import { veLicitacionesUI } from '../../../types/sigp/permisos'
 import {
   EL_RADAR_QUE_ADOPTA_ESTA_DESPLEGADO, fichasDelMensaje,
 } from '../../../utils/sigp/puertaLote'
-import { guardarEntrega, type FichasDelTurno } from '../../../utils/sigp/entregaSabueso'
+import {
+  guardarEntrega, hastaDondeVioElRadar, type FichasDelTurno,
+} from '../../../utils/sigp/entregaSabueso'
 
 /** Ocho fichas con sus pausas tardan unos dos minutos. */
 const ESPERA_FICHAS_MS = 4 * 60_000
+const ESPERA_RADAR_MS = 5_000
 
 export default function EntregaSabueso() {
   const { user } = useAuth()
@@ -93,8 +96,21 @@ function Oyente({ uid, nombre }: { uid: string, nombre: string }) {
     }
 
     window.addEventListener('message', oir)
-    enviar({ type: 'NEG_SABUESO_PANEL_LISTO_V1', automatico: true })
-    return () => window.removeEventListener('message', oir)
+    // Primero hasta dónde vio el radar y después «aquí estoy»: así el turno no
+    // se guarda antes de saber qué quedó sin ver. Si no contesta, se sigue.
+    let montado = true
+    const tope = new Promise<null>(r => setTimeout(() => r(null), ESPERA_RADAR_MS))
+    void Promise.race([hastaDondeVioElRadar(db), tope])
+      .catch(() => null)
+      .then(desde => {
+        if (!montado) return
+        if (desde) enviar({ type: 'NEG_SABUESO_CONFIG_V1', cubrir_desde_iso: desde })
+        enviar({ type: 'NEG_SABUESO_PANEL_LISTO_V1', automatico: true })
+      })
+    return () => {
+      montado = false
+      window.removeEventListener('message', oir)
+    }
   }, [uid, nombre])
 
   return null

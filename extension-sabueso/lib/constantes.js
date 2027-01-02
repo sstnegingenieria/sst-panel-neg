@@ -56,6 +56,12 @@ export const ROTATIVAS_POR_TURNO = 2;
 
 // Ventana del primer turno, cuando todavía no hay un turno confirmado.
 export const DIAS_PRIMER_TURNO = 2;
+// Mientras quede algo atrasado, el segundo turno del día le deja como mucho 6 de
+// sus 10 búsquedas: las otras son siempre de lo publicado ahora.
+export const MAX_HUECO_POR_TURNO = 6;
+// Lo más atrás que se acepta empezar a cubrir al encender.
+export const MAX_DIAS_ATRASO = 30;
+
 // Captcha: la extensión solo espera a la persona. Al tercero del mismo turno,
 // SECOP está pidiendo parar.
 export const MAX_CAPTCHAS_TURNO = 3;
